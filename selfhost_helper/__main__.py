@@ -1,0 +1,183 @@
+"""CLI entrypoint for selfhost-helper."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import signal
+import sys
+import threading
+
+from .browser_manager import BrowserManager
+from .cards import CardVault
+from .config import load_config
+from .engine import TaskEngine
+from .mail_locator import MailLocator
+from .privacy import RedactingFilter
+from .resources import ResourceVault
+from .server import AssistantHTTPServer
+from .store import EncryptedStateStore
+from .telegram_bot import TelegramBot, TelegramClient
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Self-hosted helper panel service")
+    parser.add_argument(
+        "--import-cards",
+        metavar="PATH",
+        help="Import cards from a local file (format: Name, Number, CVV, MM/YYYY) into the encrypted vault and exit",
+    )
+    args = parser.parse_args(argv)
+
+    cfg = load_config()
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(asctime)s level=%(levelname)s logger=%(name)s msg=%(message)s"))
+    handler.addFilter(
+        RedactingFilter((
+            cfg.admin_password,
+            cfg.vault_password,
+            cfg.mailhub_token,
+            cfg.telegram_bot_token,
+            cfg.captcha_api_key,
+        ))
+    )
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+    store = EncryptedStateStore(cfg.data_dir, cfg.vault_password)
+    cards = CardVault(store)
+
+    if args.import_cards:
+        res = cards.import_file(args.import_cards)
+        # Counts only. Card numbers, CVV, names, and expiry never leave the process.
+        summary = {
+            "imported_count": res["imported_count"],
+            "skipped_count": res["skipped_count"],
+            "error_count": res["error_count"],
+            "stored_count": len(cards.list_cards()),
+        }
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
+
+    resources = ResourceVault(store, allow_non_local=cfg.allow_non_local)
+    locator = (
+        MailLocator(cfg.mailhub_url, cfg.mailhub_token, allow_non_local=cfg.allow_non_local)
+        if cfg.mailhub_enabled
+        else None
+    )
+    engine = TaskEngine(cfg, store, cards, resources=resources, mail_locator=locator)
+
+    screenshots_dir = cfg.data_dir / "screenshots"
+    screenshots_dir.mkdir(parents=True, exist_ok=True)
+
+    browser: BrowserManager | None = None
+    if cfg.browser_enabled:
+        bridge = solver = None
+        if cfg.captcha_solver_active:
+            from .captcha_agent import CaptchaSolver, VisionClient
+            from .mcp_captcha import CaptchaBridge
+
+            bridge = CaptchaBridge()
+            vision = VisionClient(
+                cfg.captcha_api_base,
+                cfg.captcha_api_key,
+                cfg.captcha_model,
+                provider=cfg.captcha_api_provider,
+                proxy_url=cfg.captcha_api_proxy,
+            )
+            solver = CaptchaSolver(bridge, vision, max_rounds=cfg.captcha_max_rounds)
+            logging.getLogger("selfhost_helper.captcha").info(
+                "hCaptcha solver enabled via %s Vision API (%s, model=%s, max_rounds=%s)",
+                vision.provider,
+                cfg.captcha_api_base,
+                cfg.captcha_model,
+                cfg.captcha_max_rounds,
+            )
+        else:
+            logging.getLogger("selfhost_helper.captcha").info(
+                "hCaptcha solver disabled; the challenge waits for the human"
+            )
+
+        browser = BrowserManager(
+            proxy_url=cfg.browser_proxy_url,
+            novnc_url=(
+                "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000"
+                "&quality=6&compression=2&path=novnc/websockify"
+                if cfg.novnc_url
+                else ""
+            ),
+            display=cfg.novnc_display,
+            headless=cfg.browser_headless,
+            screenshots_dir=screenshots_dir,
+            on_event=lambda level, message: logging.getLogger("selfhost_helper.browser").info("%s", message),
+            on_state=engine.on_browser_state,
+            bridge=bridge,
+            solver=solver,
+            mail=locator,
+        )
+        engine.set_browser(browser)
+
+    bot: TelegramBot | None = None
+    if cfg.telegram_enabled:
+        tg_client = TelegramClient(
+            token=cfg.telegram_bot_token,
+            api_base=cfg.telegram_api_base,
+            proxy_url=cfg.telegram_proxy_url,
+        )
+        bot = TelegramBot(
+            client=tg_client,
+            allowed_chat_id=cfg.telegram_allowed_chat_id,
+            on_status=engine.telegram_status_text,
+            on_resume=engine.telegram_resume_text,
+            on_pause=engine.telegram_pause_text,
+            on_purge=engine.telegram_purge_text,
+            poll_seconds=cfg.telegram_poll_seconds,
+        )
+        engine.set_notifier(bot.notify)
+        bot.start()
+
+    engine.start_reaper()
+    httpd = AssistantHTTPServer(cfg, engine, store.session_secret, browser=browser)
+
+    stop_event = threading.Event()
+
+    def _shutdown(signum: int, _frame: object) -> None:
+        logging.info("received signal %s, shutting down", signum)
+        stop_event.set()
+        engine.stop_reaper()
+        httpd.close_streams()
+        if browser:
+            browser.stop()
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
+
+    logging.info(
+        "listening addr=%s:%s mailhub=%s captcha_solver=%s novnc=%s scheduler=True default_proxy=%s",
+        cfg.listen_host,
+        cfg.listen_port,
+        cfg.mailhub_enabled,
+        cfg.captcha_solver_active,
+        bool(cfg.novnc_url),
+        cfg.browser_proxy_url or "direct",
+    )
+    try:
+        httpd.serve_forever(poll_interval=0.5)
+    finally:
+        httpd.close_streams()
+        if browser:
+            browser.stop()
+        if bot:
+            bot.stop()
+        engine.stop_reaper()
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

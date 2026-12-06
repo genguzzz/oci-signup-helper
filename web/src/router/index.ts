@@ -1,0 +1,26 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import LiveView from '@/views/LiveView.vue'
+import TasksView from '@/views/TasksView.vue'
+import PresetsView from '@/views/PresetsView.vue'
+import VaultView from '@/views/VaultView.vue'
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', redirect: '/live' },
+    { path: '/live', name: 'live', component: LiveView, meta: { title: '控制台' } },
+    { path: '/tasks', name: 'tasks', component: TasksView, meta: { title: '任务' } },
+    { path: '/presets', name: 'presets', component: PresetsView, meta: { title: '预设' } },
+    { path: '/vault', name: 'vault', component: VaultView, meta: { title: '资料库' } },
+    { path: '/cards', redirect: { path: '/vault', query: { tab: 'cards' } } },
+    { path: '/addresses', redirect: { path: '/vault', query: { tab: 'addresses' } } },
+    { path: '/contacts', redirect: { path: '/vault', query: { tab: 'contacts' } } },
+    { path: '/system', redirect: { path: '/vault', query: { tab: 'proxies' } } },
+    { path: '/:pathMatch(.*)*', redirect: '/live' },
+  ],
+})
+
+router.afterEach((to) => {
+  const title = to.meta?.title ? `${String(to.meta.title)} · Selfhost Helper` : 'Selfhost Helper'
+  document.title = title
+})

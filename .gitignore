@@ -1,0 +1,17 @@
+bin/
+*.env
+!*.env.example
+draft-profile.json
+data/
+.DS_Store
+__pycache__/
+*.pyc
+.venv*/
+.pytest_cache/
+web/node_modules/
+web/dist/
+    
+# holds the account password in plaintext - local only, never commit
+FORM_DETAILS.md
+aaaa.txt
+

@@ -1,0 +1,13 @@
+[Unit]
+Description=noVNC live view for the self-hosted helper browser
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/selfhost-helper-novnc
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

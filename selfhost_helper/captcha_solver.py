@@ -1,0 +1,437 @@
+"""hCaptcha challenge extraction and actuation using native Playwright/Patchright APIs.
+
+Everything in this module runs ON the browser thread: Playwright's sync API is
+bound to the thread that created the page, so other threads must go through
+BrowserCommandQueue (see mcp_captcha.py).
+
+Verified page structure:
+- Checkbox frame URL contains `frame=checkbox`; challenge frame contains `frame=challenge`.
+- Tiles are `.task` or `[aria-label^='Challenge Image']` elements with `aria-pressed`
+  flipping `false` -> `true` when selected.
+- `.button-submit` reads "Skip" with nothing selected, "Next" once tiles are selected,
+  and "Verify" after the first submit.
+- The solved token lands in `textarea[name='h-captcha-response']`.
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+log = logging.getLogger("selfhost_helper.captcha")
+
+CHECKBOX_FRAME_MARK = "frame=checkbox"
+CHALLENGE_FRAME_MARK = "frame=challenge"
+TOKEN_SELECTOR = "textarea[name='h-captcha-response']"
+TILE_SELECTORS = (".task", "[aria-label^='Challenge Image']")
+PROMPT_SELECTORS = (".prompt-text", ".challenge-prompt", "body")
+EXAMPLE_SELECTOR = ".example-wrapper img, .examples img"
+
+
+@dataclass
+class Challenge:
+    """One hCaptcha challenge as the model needs to see it."""
+
+    prompt: str
+    tiles: list[bytes] = field(default_factory=list)
+    examples: list[bytes] = field(default_factory=list)
+    attempt: int = 1
+    grid: str = "3x3"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "prompt": self.prompt,
+            "tile_count": len(self.tiles),
+            "example_count": len(self.examples),
+            "attempt": self.attempt,
+            "grid": self.grid,
+        }
+
+
+def is_frame_attached(frame: Any) -> bool:
+    """Return True if frame exists and has not been detached."""
+    if frame is None:
+        return False
+    is_detached = getattr(frame, "is_detached", None)
+    if callable(is_detached):
+        try:
+            return not bool(is_detached())
+        except Exception:
+            return False
+    return True
+
+
+def is_challenge_visible(frame: Any) -> bool:
+    """Return True only when an hCaptcha challenge frame is visibly open on screen.
+
+    hCaptcha pre-mounts a hidden `frame=challenge` iframe as soon as the widget
+    loads, BEFORE the checkbox is clicked. Checking visibility & bounding box on
+    `frame_element()` prevents treating the hidden pre-mounted iframe as an open
+    challenge (which would skip clicking the checkbox).
+    """
+    if not is_frame_attached(frame):
+        return False
+    frame_el_fn = getattr(frame, "frame_element", None)
+    if callable(frame_el_fn):
+        try:
+            el = frame_el_fn()
+            if hasattr(el, "is_visible") and not el.is_visible():
+                return False
+            if hasattr(el, "bounding_box"):
+                box = el.bounding_box()
+                if not box:
+                    return False
+                if box.get("width", 0) < 80 or box.get("height", 0) < 80:
+                    return False
+                if box.get("x", 0) < -500 or box.get("y", 0) < -500:
+                    return False
+        except Exception:
+            return False
+    return True
+
+
+def find_challenge_frame(page: Any) -> Any | None:
+    if page is None:
+        return None
+    try:
+        frames = list(page.frames)
+    except Exception:
+        return None
+    for frame in frames:
+        try:
+            if is_frame_attached(frame) and CHALLENGE_FRAME_MARK in (frame.url or ""):
+                return frame
+        except Exception:
+            continue
+    return None
+
+
+def find_open_challenge_frame(page: Any) -> Any | None:
+    """Return the hCaptcha challenge frame only if it is visibly open on screen."""
+    if page is None:
+        return None
+    try:
+        frames = list(page.frames)
+    except Exception:
+        return None
+    for frame in frames:
+        try:
+            if (
+                is_frame_attached(frame)
+                and CHALLENGE_FRAME_MARK in (frame.url or "")
+                and is_challenge_visible(frame)
+            ):
+                return frame
+        except Exception:
+            continue
+    return None
+
+
+def tile_count(frame: Any) -> int:
+    """Return the current count of rendered challenge tiles in `frame` without waiting."""
+    if not is_frame_attached(frame):
+        return 0
+    for selector in TILE_SELECTORS:
+        try:
+            cnt = frame.locator(selector).count()
+            if cnt > 0:
+                return cnt
+        except Exception:
+            continue
+    return 0
+
+
+def has_canvas_challenge(frame: Any) -> bool:
+    """Return True if `frame` displays a non-tile interactive canvas challenge."""
+    if not is_frame_attached(frame):
+        return False
+    try:
+        loc = frame.locator("canvas").first
+        if loc.count() > 0:
+            if hasattr(loc, "is_visible"):
+                return bool(loc.is_visible())
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def click_refresh(frame: Any) -> bool:
+    """Click the hCaptcha challenge refresh button to request a fresh tile board."""
+    if not is_frame_attached(frame):
+        return False
+    for selector in (".refresh.button", "[aria-label*='Refresh']", "[aria-label*='refresh']"):
+        try:
+            loc = frame.locator(selector).first
+            if loc.count() > 0:
+                loc.click(timeout=5_000)
+                return True
+        except Exception as exc:
+            log.debug("challenge refresh via %s failed: %s", selector, exc)
+    return False
+
+
+def find_checkbox_frame(page: Any) -> Any | None:
+    if page is None:
+        return None
+    try:
+        frames = list(page.frames)
+    except Exception:
+        return None
+    for frame in frames:
+        try:
+            if is_frame_attached(frame) and CHECKBOX_FRAME_MARK in (frame.url or ""):
+                return frame
+        except Exception:
+            continue
+    return None
+
+
+def click_checkbox(page: Any) -> bool:
+    frame = find_checkbox_frame(page)
+    if frame is None:
+        return False
+    frame_el_fn = getattr(frame, "frame_element", None)
+    if callable(frame_el_fn):
+        try:
+            el = frame_el_fn()
+            if hasattr(el, "scroll_into_view_if_needed"):
+                el.scroll_into_view_if_needed(timeout=4_000)
+        except Exception:
+            pass
+    for selector in ("#checkbox", "#anchor"):
+        try:
+            loc = frame.locator(selector).first
+            if loc.count() > 0:
+                if hasattr(loc, "scroll_into_view_if_needed"):
+                    try:
+                        loc.scroll_into_view_if_needed(timeout=4_000)
+                    except Exception:
+                        pass
+                loc.click(timeout=8_000)
+                return True
+        except Exception as exc:
+            log.debug("checkbox click via %s failed: %s", selector, exc)
+    return False
+
+
+def token_length(page: Any) -> int:
+    """Read the hCaptcha response token length using native Locator API."""
+    if page is None:
+        return 0
+    try:
+        loc = page.locator(TOKEN_SELECTOR).first
+        if loc.count() > 0:
+            val = loc.input_value(timeout=1500) or ""
+            return len(val)
+    except Exception:
+        return 0
+    return 0
+
+
+def wait_for_tiles(frame: Any, timeout: float = 8.0) -> tuple[str, int]:
+    """Wait until challenge tiles appear in an attached frame; return (selector, count)."""
+    if not is_frame_attached(frame):
+        return (TILE_SELECTORS[0], 0)
+    deadline = time.monotonic() + max(0.2, timeout)
+    while True:
+        if not is_frame_attached(frame):
+            return (TILE_SELECTORS[0], 0)
+        for selector in TILE_SELECTORS:
+            try:
+                cnt = frame.locator(selector).count()
+                if cnt > 0:
+                    return (selector, cnt)
+            except Exception:
+                continue
+        if time.monotonic() >= deadline:
+            return (TILE_SELECTORS[0], 0)
+        try:
+            frame.wait_for_timeout(300)
+        except Exception:
+            time.sleep(0.3)
+
+
+def tile_selector(frame: Any, timeout: float = 6.0) -> str:
+    """Wait briefly for challenge tiles to appear, then return the matching selector."""
+    selector, _ = wait_for_tiles(frame, timeout=timeout)
+    return selector
+
+
+def _capture_locator_png(locator: Any, timeout: int = 5000) -> bytes:
+    """Capture a bounded PNG screenshot of a single locator with animations disabled."""
+    try:
+        return locator.screenshot(timeout=timeout, animations="disabled")
+    except TypeError:
+        return locator.screenshot(timeout=timeout)
+
+
+def read_challenge(frame: Any, *, attempt: int = 1) -> Challenge:
+    """Screenshot every tile plus any example images, and read the prompt text."""
+    if not is_frame_attached(frame):
+        return Challenge(prompt="", tiles=[], examples=[], attempt=attempt, grid="0 tiles")
+
+    prompt = ""
+    for selector in PROMPT_SELECTORS:
+        try:
+            loc = frame.locator(selector).first
+            if loc.count() > 0:
+                prompt = (loc.inner_text(timeout=4000) or "").strip()
+                if prompt:
+                    break
+        except Exception:
+            continue
+
+    selector, count = wait_for_tiles(frame, timeout=6.0)
+    tiles: list[bytes] = []
+    tile_locator = frame.locator(selector)
+    for i in range(count):
+        if not is_frame_attached(frame):
+            break
+        try:
+            tile = tile_locator.nth(i)
+            tile.wait_for(state="visible", timeout=4000)
+            tiles.append(_capture_locator_png(tile, timeout=5000))
+        except Exception as exc:
+            log.debug("tile %s screenshot failed: %s", i + 1, exc)
+
+    examples: list[bytes] = []
+    if is_frame_attached(frame):
+        try:
+            ex_loc = frame.locator(EXAMPLE_SELECTOR)
+            ex_count = ex_loc.count()
+        except Exception:
+            ex_loc = None
+            ex_count = 0
+        for i in range(min(ex_count, 4)):
+            if not is_frame_attached(frame) or ex_loc is None:
+                break
+            try:
+                ex = ex_loc.nth(i)
+                ex.wait_for(state="visible", timeout=4000)
+                examples.append(_capture_locator_png(ex, timeout=5000))
+            except Exception:
+                continue
+
+    grid = "3x3" if len(tiles) == 9 else ("2x2" if len(tiles) == 4 else f"{len(tiles)} tiles")
+    first_line = prompt.split("\n")[0].strip() if prompt else ""
+    return Challenge(prompt=first_line, tiles=tiles, examples=examples, attempt=attempt, grid=grid)
+
+
+def selected_tiles(frame: Any) -> list[int]:
+    """Return 1-based indices of currently selected tiles using native Locator attributes."""
+    if not is_frame_attached(frame):
+        return []
+    selector = tile_selector(frame, timeout=3.0)
+    try:
+        loc = frame.locator(selector)
+        count = loc.count()
+    except Exception:
+        return []
+    selected: list[int] = []
+    for i in range(count):
+        try:
+            if loc.nth(i).get_attribute("aria-pressed", timeout=1500) == "true":
+                selected.append(i + 1)
+        except Exception:
+            continue
+    return selected
+
+
+def clear_selection(frame: Any) -> None:
+    if not is_frame_attached(frame):
+        return
+    selector = tile_selector(frame, timeout=3.0)
+    for idx in selected_tiles(frame):
+        try:
+            frame.locator(selector).nth(idx - 1).click(timeout=4000)
+        except Exception as exc:
+            log.debug("clearing tile %s failed: %s", idx, exc)
+
+
+def select_tiles(frame: Any, indices: list[int]) -> dict[str, Any]:
+    """Select exactly `indices` (1-based, reading order). Idempotent."""
+    if not is_frame_attached(frame):
+        return {"requested": [], "selected": []}
+    selector = tile_selector(frame, timeout=4.0)
+    try:
+        count = frame.locator(selector).count()
+    except Exception:
+        count = 0
+    wanted = {int(i) for i in indices if 1 <= int(i) <= count}
+    current = set(selected_tiles(frame))
+    for idx in sorted(current - wanted):
+        try:
+            frame.locator(selector).nth(idx - 1).click(timeout=4000)
+        except Exception as exc:
+            log.debug("deselect tile %s failed: %s", idx, exc)
+    for idx in sorted(wanted - current):
+        try:
+            frame.locator(selector).nth(idx - 1).click(timeout=4000)
+        except Exception as exc:
+            log.debug("select tile %s failed: %s", idx, exc)
+    return {"requested": sorted(wanted), "selected": selected_tiles(frame)}
+
+
+def submit(frame: Any) -> dict[str, Any]:
+    """Press the challenge's submit button and report whether hCaptcha accepted it."""
+    if not is_frame_attached(frame):
+        return {"clicked": False, "error": "challenge frame detached before submit"}
+
+    label_before = ""
+    try:
+        label_before = (frame.locator(".button-submit").first.inner_text(timeout=4000) or "").strip()
+    except Exception:
+        pass
+    try:
+        frame.locator(".button-submit").first.click(timeout=8_000)
+    except Exception as exc:
+        return {"clicked": False, "error": str(exc)[:200]}
+
+    page = frame.page
+    deadline = time.monotonic() + 4.5
+    while time.monotonic() < deadline:
+        if find_challenge_frame(page) is None:
+            return {"clicked": True, "accepted": True, "button": label_before, "challenge_gone": True}
+        token = token_length(page)
+        if token > 20:
+            return {"clicked": True, "accepted": True, "button": label_before, "token_length": token}
+        try:
+            page.wait_for_timeout(300)
+        except Exception:
+            time.sleep(0.3)
+
+    frame_after = find_challenge_frame(page)
+    if frame_after is None:
+        return {"clicked": True, "accepted": True, "button": label_before, "challenge_gone": True}
+
+    token = token_length(page)
+    if token > 20:
+        return {"clicked": True, "accepted": True, "button": label_before, "token_length": token}
+
+    text = ""
+    try:
+        text = (frame_after.locator("body").first.inner_text(timeout=4000) or "")[:400]
+    except Exception:
+        pass
+
+    retry = "please try again" in text.lower()
+    button = ""
+    try:
+        button = (frame_after.locator(".button-submit").first.inner_text(timeout=4000) or "").strip()
+    except Exception:
+        pass
+    return {
+        "clicked": True,
+        "accepted": False,
+        "button": button,
+        "retry": retry,
+        "challenge_text": text.replace("\n", " ")[:300],
+    }
+
+
+def b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")

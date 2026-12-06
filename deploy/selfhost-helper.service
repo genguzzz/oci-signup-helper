@@ -1,0 +1,26 @@
+[Unit]
+Description=Self-hosted helper panel (accessibility-focused, human-in-the-loop)
+After=network-online.target xray.service selfhost-helper-novnc.service
+Wants=network-online.target selfhost-helper-novnc.service
+
+[Service]
+Type=simple
+User=selfhost
+Group=selfhost
+EnvironmentFile=/etc/selfhost-helper/assist.env
+ExecStart=/opt/selfhost-helper/venv/bin/python -m selfhost_helper
+WorkingDirectory=/opt/selfhost-helper/app
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/selfhost /tmp
+PrivateTmp=false
+Environment=HOME=/var/lib/selfhost
+Environment=TMPDIR=/var/lib/selfhost/tmp
+Environment=DISPLAY=:99
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

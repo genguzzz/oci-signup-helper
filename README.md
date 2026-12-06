@@ -1,0 +1,133 @@
+# selfhost-helper
+
+A self-hosted, human-in-the-loop browser form automation panel with a Vue 3 + Naive UI workspace, encrypted card & resource vaults, concurrent Patchright Chromium sessions, embedded noVNC live takeover, and direct OpenAI / Anthropic Vision API hCaptcha solving.
+
+---
+
+## Features
+
+- **Vue 3 + Naive UI SPA** — Four-section navigation (`控制台` Live Workspace, `任务` Tasks, `预设` Presets, `资料库` Cards / Addresses / Contacts / Proxies & System), dark/light theme, dual-mode pick-or-type form editors.
+- **Interactive 7-Stage Automation Engine** — `stage1_basic` → `stage1_captcha` → `stage1_email` → `stage2_account` → `stage2_address` → `stage3_payment` → `stage3_submit`, with Pause, Resume, Retry Stage, Skip Stage, prerequisite validation, structured per-stage outputs, and milestone screenshots.
+- **Native Playwright / Patchright Locators Only** — Zero `page.evaluate(...)` calls in all production automation modules (`browser_engine.py`, `captcha_solver.py`, `mcp_captcha.py`), enforced by an AST static test.
+- **Direct OpenAI & Anthropic Vision hCaptcha Solver** — Sends challenge prompts, example images, and tile PNGs directly to any standard OpenAI Chat Completions (`/v1/chat/completions`) or Anthropic Messages (`/v1/messages`) endpoint (including local gateways like CLIProxyAPI, OpenAI, Anthropic, or OpenRouter). No external agent runtime or MCP port required.
+- **Multi-Session Concurrency + Embedded noVNC** — Run up to 4 concurrent browser sessions with independent per-task proxies, instant session pill switching, and zero-reconnect WebSocket noVNC live viewing for human takeover at any step.
+- **Encrypted Vaults & Built-in Scheduler** — AES-256-GCM encryption for cards (write-only PAN/CVV), tasks, addresses, phones, emails, and multi-group presets, plus a pure-Python scheduler (`manual`, `once`, `interval`, `daily`, and 5-field `cron`).
+- **Online Live Debugger CLI (`tools/live_debug.py`)** — Inspect live frames, buttons, inputs, alerts, stage outputs, and interact with active browser sessions directly from the terminal.
+
+---
+
+## Quick Start (Docker Compose with mailhub-oss)
+
+The recommended full-stack setup runs `selfhost-helper` alongside [mailhub-oss](https://github.com/genguzzz/mailhub-oss) (`ghcr.io/genguzzz/mailhub-oss:v1.0.0`) for automated email verification link retrieval.
+
+### 1. Prepare environment file
+
+```bash
+git clone https://github.com/genguzzz/selfhost-helper.git
+cd selfhost-helper
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` and fill in:
+- `SELFHOST_PASSWORD` (vault encryption key, >= 8 chars) & `SELFHOST_ADMIN_PASSWORD` (panel login password)
+- `MAILHUB_TOKEN` (shared bearer token between `selfhost-helper` and `mailhub`) + your `NODESEEK_API_KEY` or `IMAP_*` credentials
+- `CAPTCHA_API_PROVIDER` (`openai` or `anthropic`), `CAPTCHA_API_BASE`, `CAPTCHA_API_KEY`, and `CAPTCHA_MODEL`
+
+### 2. Start the stack
+
+```bash
+docker compose up -d
+```
+
+The panel listens on `http://127.0.0.1:8098` (publish it behind nginx/Caddy with HTTPS using `deploy/nginx-panel.conf` as a reference). Embedded Xvfb + x11vnc + noVNC + Patchright Chromium are bundled inside the image.
+
+---
+
+## Host-Network Deployment (Existing Host mailhub & Proxies)
+
+If your server already runs `mailhub`, local SOCKS5/HTTP proxies (e.g. Xray / sing-box), or a local OpenAI proxy (e.g. `CLIProxyAPI` on `127.0.0.1:8317`), deploy only `selfhost-helper` in Docker **host network mode** without starting a separate `mailhub` container:
+
+```bash
+cp deploy/assist.env.example /etc/selfhost-helper/assist.env
+chmod 600 /etc/selfhost-helper/assist.env
+# Edit /etc/selfhost-helper/assist.env
+
+mkdir -p /opt/selfhost-helper/data && chmod 700 /opt/selfhost-helper/data
+docker compose -f docker-compose.host.yml up -d
+```
+
+In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`mailhub`), `127.0.0.1:8317` (local OpenAI proxy), and `127.0.0.1:10808` (local SOCKS5 proxy), while running its own isolated Patchright Chromium + Xvfb + noVNC stack inside the container.
+
+---
+
+## Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `SELFHOST_LISTEN` | `127.0.0.1:8098` | Bind address (`0.0.0.0:8098` in bridge Docker) |
+| `SELFHOST_ALLOW_NON_LOCAL` | `false` | Set `true` in bridge Docker to allow `0.0.0.0` bind and container service hostnames |
+| `SELFHOST_PASSWORD` | *(required)* | Vault master encryption passphrase (>= 8 chars) |
+| `SELFHOST_ADMIN_PASSWORD` | `SELFHOST_PASSWORD` | Separate panel login password |
+| `SELFHOST_DATA_DIR` | `/var/lib/selfhost` | Persistent encrypted vault & screenshots directory (`/data` in Docker) |
+| `MAILHUB_URL` | *(empty)* | Mailhub endpoint (e.g. `http://mailhub:8096` or `http://127.0.0.1:8096`) |
+| `MAILHUB_TOKEN` | *(empty)* | Mailhub bearer token |
+| `CAPTCHA_API_PROVIDER` | `auto` | `openai`, `anthropic`, or `auto` |
+| `CAPTCHA_API_BASE` | *(empty)* | OpenAI-compatible base URL (e.g. `https://api.openai.com/v1` or `http://127.0.0.1:8317/v1`) or Anthropic base (`https://api.anthropic.com`) |
+| `CAPTCHA_API_KEY` | *(empty)* | API key for the Vision LLM endpoint (never logged) |
+| `CAPTCHA_MODEL` | *(empty)* | Vision-capable model ID (e.g. `gpt-4o-mini`, `claude-sonnet-4-5`, `cursor/claude-sonnet-5@300k`) |
+| `CAPTCHA_API_PROXY` | *(empty)* | Optional proxy for external Vision APIs (automatically bypassed for local/container hosts) |
+| `CAPTCHA_MAX_ROUNDS` | `5` | Max hCaptcha challenge boards/retries per solve cycle |
+| `SELFHOST_BROWSER_PROXY_URL` | `socks5://127.0.0.1:10808` | Default per-task browser proxy (empty for direct) |
+| `SELFHOST_PROXY_PRESETS` | *(generic defaults)* | Optional custom presets: `Label=url;Label2=url2` or JSON array |
+| `SELFHOST_NOVNC_EMBEDDED` | `true` *(Docker)* | Run Xvfb + x11vnc + websockify inside the container |
+| `SELFHOST_NOVNC_URL` | `http://127.0.0.1:6080/vnc.html` | Internal noVNC backend proxied over `/novnc/` |
+| `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`selfhost_helper/targets.py`) |
+
+---
+
+## Live Debugging CLI
+
+Inspect running browser sessions without restarting or losing state:
+
+```bash
+python tools/live_debug.py sessions
+python tools/live_debug.py inspect
+python tools/live_debug.py logs --limit 30
+python tools/live_debug.py query "button:has-text('Continue')"
+python tools/live_debug.py screenshot --out /tmp/live.png
+```
+
+Inside Docker:
+
+```bash
+docker exec selfhost-helper python tools/live_debug.py --env-file /dev/null sessions
+```
+
+---
+
+## Security
+
+- Card numbers, security codes, account passwords, API keys, and verification link query strings are redacted from logs and never returned in API responses.
+- Vault files (`cards.db`, `tasks.enc`, `resources.enc`) are encrypted at rest with AES-256-GCM using a per-vault salt (`state.salt`).
+- Panel API requires an authenticated HTTP-only session cookie with brute-force rate limiting.
+
+---
+
+## Local Development & Tests
+
+```bash
+# Backend tests (22 tests, including static zero-evaluate AST check & Vision API wire tests)
+pip install -r requirements-dev.txt
+pytest -v
+
+# Frontend build & unit tests
+cd web
+npm ci
+npm run build
+npm test
+```
+
+## License
+
+[MIT](LICENSE)

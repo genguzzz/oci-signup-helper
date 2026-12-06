@@ -1,0 +1,79 @@
+services:
+  mailhub:
+    image: ghcr.io/genguzzz/mailhub-oss:v1.0.0
+    container_name: mailhub
+    restart: unless-stopped
+    environment:
+      MAILHUB_LISTEN: "0.0.0.0:8096"
+      MAILHUB_DATA: "/data"
+      MAILHUB_TOKEN: "${MAILHUB_TOKEN:?MAILHUB_TOKEN is required}"
+      MAILHUB_PROXY: "${MAILHUB_PROXY:-direct}"
+      NODESEEK_API_KEY: "${NODESEEK_API_KEY:-}"
+      IMAP_ACCOUNTS: "${IMAP_ACCOUNTS:-}"
+      IMAP_GMAIL_USER: "${IMAP_GMAIL_USER:-}"
+      IMAP_GMAIL_PASS: "${IMAP_GMAIL_PASS:-}"
+    volumes:
+      - ./mailhub-data:/data
+    networks:
+      - selfhost-net
+
+  selfhost-helper:
+    image: ghcr.io/genguzzz/selfhost-helper:latest
+    # Uncomment to build locally instead of pulling from GHCR:
+    # build: .
+    container_name: selfhost-helper
+    restart: unless-stopped
+    shm_size: "1gb"
+    depends_on:
+      mailhub:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8098:8098"
+    environment:
+      SELFHOST_LISTEN: "0.0.0.0:8098"
+      SELFHOST_ALLOW_NON_LOCAL: "true"
+      SELFHOST_PASSWORD: "${SELFHOST_PASSWORD:?SELFHOST_PASSWORD (>=8 chars) is required}"
+      SELFHOST_ADMIN_PASSWORD: "${SELFHOST_ADMIN_PASSWORD:-}"
+      SELFHOST_DATA_DIR: "/data"
+      SELFHOST_PUBLIC_URL: "${SELFHOST_PUBLIC_URL:-http://127.0.0.1:8098}"
+
+      # Companion mailhub service (internal Docker network)
+      MAILHUB_URL: "http://mailhub:8096"
+      MAILHUB_TOKEN: "${MAILHUB_TOKEN}"
+
+      # Direct Vision LLM hCaptcha solver (OpenAI Chat Completions or Anthropic Messages API)
+      CAPTCHA_API_PROVIDER: "${CAPTCHA_API_PROVIDER:-openai}"
+      CAPTCHA_API_BASE: "${CAPTCHA_API_BASE:-https://api.openai.com/v1}"
+      CAPTCHA_API_KEY: "${CAPTCHA_API_KEY:-}"
+      CAPTCHA_MODEL: "${CAPTCHA_MODEL:-gpt-4o-mini}"
+      CAPTCHA_API_PROXY: "${CAPTCHA_API_PROXY:-}"
+      CAPTCHA_MAX_ROUNDS: "${CAPTCHA_MAX_ROUNDS:-5}"
+      SELFHOST_CAPTCHA_SOLVE: "${SELFHOST_CAPTCHA_SOLVE:-true}"
+
+      # Embedded noVNC virtual display
+      SELFHOST_NOVNC_EMBEDDED: "true"
+      SELFHOST_NOVNC_URL: "http://127.0.0.1:6080/vnc.html"
+      SELFHOST_NOVNC_DISPLAY: ":99"
+      SELFHOST_BROWSER_HEADLESS: "false"
+
+      # Browser proxy (use host.docker.internal for a proxy running on the Docker host, or empty for direct)
+      SELFHOST_BROWSER_PROXY_URL: "${SELFHOST_BROWSER_PROXY_URL:-}"
+      SELFHOST_PROXY_PRESETS: "${SELFHOST_PROXY_PRESETS:-}"
+
+      # Optional site overrides (defaults live in selfhost_helper/targets.py)
+      SITE_PAGE_URL: "${SITE_PAGE_URL:-}"
+      SITE_LINK_HOST: "${SITE_LINK_HOST:-}"
+      SITE_MAIL_FROM: "${SITE_MAIL_FROM:-}"
+      SITE_DONE_HOST: "${SITE_DONE_HOST:-}"
+      SITE_AGREEMENT_LABEL: "${SITE_AGREEMENT_LABEL:-}"
+      SITE_WELCOME_MARKER: "${SITE_WELCOME_MARKER:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/data
+    networks:
+      - selfhost-net
+
+networks:
+  selfhost-net:
+    driver: bridge

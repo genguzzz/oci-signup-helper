@@ -1,0 +1,1127 @@
+"""HTTP server, HMAC cookie auth, login rate limiter, REST API, SSE stream, SPA serving, and noVNC WS proxy."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import http.client
+import json
+import logging
+import mimetypes
+import queue
+import re
+import select
+import socket
+import threading
+import time
+import urllib.parse
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
+
+from . import __version__
+from .cards import CardNotFoundError, CardVaultError
+from .catalog import generate_auto_password
+from .config import Config
+from .engine import ConflictError, NotFoundError, TaskEngine, ValidationError
+from .privacy import ProhibitedDataError
+from .resources import ResourceError, ResourceNotFoundError
+from .scheduler import ScheduleError
+
+if TYPE_CHECKING:
+    from .browser_manager import BrowserManager
+
+log = logging.getLogger("selfhost_helper.server")
+
+SESSION_COOKIE = "selfhost_session"
+SESSION_TTL_SECONDS = 24 * 3600
+MAX_BODY_BYTES = 256 * 1024
+WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
+
+SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+EXTRA_MIME_TYPES: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".map": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".wasm": "application/wasm",
+}
+
+BAD_REQUEST_ERRORS = (
+    ProhibitedDataError,
+    ValidationError,
+    CardVaultError,
+    ResourceError,
+    ScheduleError,
+)
+NOT_FOUND_ERRORS = (
+    NotFoundError,
+    CardNotFoundError,
+    ResourceNotFoundError,
+)
+
+
+def _static_root() -> Path:
+    return WEB_DIST_DIR
+
+
+def _guess_content_type(target: Path) -> str:
+    ext = target.suffix.lower()
+    if ext in EXTRA_MIME_TYPES:
+        return EXTRA_MIME_TYPES[ext]
+    ctype, _ = mimetypes.guess_type(str(target))
+    if not ctype:
+        return "application/octet-stream"
+    if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+        return f"{ctype}; charset=utf-8"
+    return ctype
+
+
+class LoginLimiter:
+    """Sliding-window brute-force limiter (max 8 failures per 5 minutes per IP)."""
+
+    def __init__(self, max_attempts: int = 8, window_seconds: int = 300) -> None:
+        self._lock = threading.Lock()
+        self._attempts: dict[str, list[float]] = {}
+        self.max_attempts = max_attempts
+        self.window = window_seconds
+
+    def allowed(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            hits = [t for t in self._attempts.get(key, []) if now - t < self.window]
+            self._attempts[key] = hits
+            return len(hits) < self.max_attempts
+
+    def record_failure(self, key: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            hits = [t for t in self._attempts.get(key, []) if now - t < self.window]
+            hits.append(now)
+            self._attempts[key] = hits
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._attempts.pop(key, None)
+
+
+class AssistantHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(
+        self,
+        cfg: Config,
+        engine: TaskEngine,
+        session_secret: bytes,
+        browser: BrowserManager | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.engine = engine
+        self.session_secret = session_secret
+        self.browser = browser
+        self.limiter = LoginLimiter()
+        self.streams_closed = threading.Event()
+        self._novnc_cache_lock = threading.Lock()
+        self._novnc_cache: dict[str, tuple[int, str, bytes]] = {}
+        super().__init__((cfg.listen_host, cfg.listen_port), RequestHandler)
+
+    def close_streams(self) -> None:
+        self.streams_closed.set()
+
+    def sign_session(self, expires_unix: int) -> str:
+        raw = str(expires_unix).encode("ascii")
+        sig = hmac.new(self.session_secret, raw, hashlib.sha256).hexdigest()
+        return f"{expires_unix}.{sig}"
+
+    def valid_session(self, cookie_header: str) -> bool:
+        if not cookie_header:
+            return False
+        jar = cookies.SimpleCookie()
+        try:
+            jar.load(cookie_header)
+        except cookies.CookieError:
+            return False
+        morsel = jar.get(SESSION_COOKIE)
+        if not morsel or "." not in morsel.value:
+            return False
+        exp_s, _ = morsel.value.split(".", 1)
+        try:
+            exp = int(exp_s)
+        except ValueError:
+            return False
+        if int(time.time()) > exp:
+            return False
+        expected = self.sign_session(exp)
+        return hmac.compare_digest(morsel.value, expected)
+
+
+class RequestHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: AssistantHTTPServer
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        log.info("http %s", fmt % args)
+
+    def _client_ip(self) -> str:
+        return self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def _security_headers(self, *, allow_novnc: bool = False) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if not allow_novnc:
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if not allow_novnc:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "connect-src 'self' ws: wss:; img-src 'self' data: blob:; font-src 'self' data:; "
+                "frame-src 'self'; base-uri 'none'; frame-ancestors 'self'",
+            )
+
+    def _send_json(self, status: int, data: Any, extra_headers: list[tuple[str, str]] | None = None) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._security_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (extra_headers or []):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_error_json(self, status: int, message: str) -> None:
+        self._send_json(status, {"error": message})
+
+    def _read_json(self) -> dict[str, Any]:
+        length_raw = self.headers.get("Content-Length", "0").strip()
+        try:
+            length = int(length_raw)
+        except ValueError:
+            raise ValidationError("invalid Content-Length") from None
+        if length < 0 or length > MAX_BODY_BYTES:
+            raise ValidationError("request body too large")
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        if not raw.strip():
+            return {}
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise ValidationError("body must be valid JSON") from None
+        if not isinstance(parsed, dict):
+            raise ValidationError("body must be a JSON object")
+        return parsed
+
+    def _is_authenticated(self) -> bool:
+        return self.server.valid_session(self.headers.get("Cookie", ""))
+
+    def _require_auth(self) -> bool:
+        if not self._is_authenticated():
+            self._send_error_json(401, "authentication required")
+            return False
+        return True
+
+    # ------------------------------------------------------------ GET
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path == "/healthz":
+            body = b"ok"
+            self.send_response(200)
+            self._security_headers()
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path == "/api/me":
+            if not self._require_auth():
+                return
+            self._send_json(200, {"ok": True, "version": __version__})
+            return
+
+        if path.startswith("/novnc/") or path == "/novnc":
+            if not self._require_auth():
+                return
+            self._proxy_novnc(path, parsed.query)
+            return
+
+        if path.startswith("/api/"):
+            if not self._require_auth():
+                return
+            try:
+                if path == "/api/bootstrap":
+                    self._send_json(200, self.server.engine.bootstrap_snapshot())
+                    return
+
+                # ---- Tasks ----
+                if path == "/api/tasks":
+                    self._send_json(200, {"tasks": self.server.engine.list_tasks()})
+                    return
+                if path.startswith("/api/tasks/"):
+                    parts = [p for p in path[len("/api/tasks/"):].split("/") if p]
+                    if len(parts) == 1:
+                        self._send_json(200, self.server.engine.get_task(parts[0]))
+                        return
+                    if len(parts) == 2 and parts[1] == "runs":
+                        self._send_json(200, {"runs": self.server.engine.get_task_runs(parts[0])})
+                        return
+
+                # ---- Presets ----
+                if path == "/api/presets":
+                    self._send_json(200, {"presets": self.server.engine.list_presets()})
+                    return
+                if path.startswith("/api/presets/"):
+                    preset_id = path[len("/api/presets/"):].strip("/")
+                    if "/" not in preset_id and preset_id:
+                        self._send_json(200, self.server.engine.get_preset(preset_id))
+                        return
+
+                # ---- Resource Vaults ----
+                if path == "/api/addresses":
+                    self._send_json(200, {"addresses": self.server.engine.list_addresses()})
+                    return
+                if path == "/api/phones":
+                    self._send_json(200, {"phones": self.server.engine.list_phones()})
+                    return
+                if path == "/api/emails":
+                    self._send_json(200, {"emails": self.server.engine.list_emails()})
+                    return
+
+                # ---- Cards / Proxies / Events ----
+                if path == "/api/cards":
+                    self._send_json(200, {"cards": self.server.engine.cards.list_cards()})
+                    return
+                if path == "/api/proxies":
+                    self._send_json(200, {"proxies": self.server.engine.list_proxies()})
+                    return
+                if path == "/api/events":
+                    self._send_json(200, {"events": self.server.engine.events()})
+                    return
+
+                # ---- Browser & Screenshots ----
+                if path == "/api/browser":
+                    br = self.server.browser.snapshot() if self.server.browser else None
+                    sessions = (
+                        self.server.browser.sessions_snapshot()
+                        if self.server.browser and hasattr(self.server.browser, "sessions_snapshot")
+                        else ([br] if br and br.get("task_id") else [])
+                    )
+                    self._send_json(200, {"browser": br, "sessions": sessions})
+                    return
+                if path == "/api/browser/debug/inspect":
+                    if not self.server.browser:
+                        self._send_error_json(404, "browser not enabled")
+                        return
+                    tid = (qs.get("task_id") or [""])[0]
+                    info = self.server.browser.inspect_live(task_id=tid)
+                    self._send_json(200, info)
+                    return
+                if path == "/api/browser/screenshot":
+                    if not self.server.browser:
+                        self._send_error_json(404, "browser not enabled")
+                        return
+                    tid = (qs.get("task_id") or [""])[0]
+                    data = self.server.browser.screenshot_bytes(tid)
+                    if not data:
+                        self._send_error_json(404, "no screenshot available yet")
+                        return
+                    self.send_response(200)
+                    self._security_headers()
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                if path.startswith("/api/screenshots/"):
+                    self._serve_run_screenshot(path)
+                    return
+
+                if path == "/api/stream":
+                    self._handle_sse()
+                    return
+
+                self._send_error_json(404, "not found")
+            except BAD_REQUEST_ERRORS as exc:
+                self._send_error_json(400, str(exc))
+            except NOT_FOUND_ERRORS as exc:
+                self._send_error_json(404, str(exc))
+            except ConflictError as exc:
+                self._send_error_json(409, str(exc))
+            except Exception as exc:
+                log.exception("GET %s failed", path)
+                self._send_error_json(500, str(exc)[:200])
+            return
+
+        self._serve_static(path)
+
+    # ------------------------------------------------------------ POST
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/login":
+                self._handle_login()
+                return
+            if path == "/api/logout":
+                self._handle_logout()
+                return
+
+            if not self._require_auth():
+                return
+
+            # ---- Tasks ----
+            if path == "/api/tasks":
+                body = self._read_json()
+                task = self.server.engine.create_task(body)
+                self._send_json(201, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                return
+
+            if path == "/api/tasks/generate-password":
+                self._send_json(200, {"password": generate_auto_password()})
+                return
+
+            if path.startswith("/api/tasks/"):
+                parts = [p for p in path[len("/api/tasks/"):].split("/") if p]
+                if len(parts) == 2:
+                    task_id, action = parts
+                    if action == "start":
+                        body = self._read_json()
+                        start_stage = str(body.get("start_stage") or "").strip()
+                        task = self.server.engine.start_task(task_id, start_stage=start_stage)
+                        self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "stop":
+                        task = self.server.engine.stop_task(task_id)
+                        self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "pause":
+                        task = self.server.engine.pause_task(task_id)
+                        self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "resume":
+                        body = self._read_json()
+                        advance = bool(body.get("advance", False))
+                        task = self.server.engine.resume_task(task_id, advance=advance)
+                        self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "retry-stage":
+                        body = self._read_json()
+                        stage = str(body.get("stage") or body.get("stage_id") or "").strip()
+                        task = self.server.engine.retry_task_stage(task_id, stage)
+                        self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "skip-stage":
+                        body = self._read_json()
+                        stage = str(body.get("stage") or body.get("stage_id") or "").strip()
+                        task = self.server.engine.skip_task_stage(task_id, stage)
+                        self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "screenshot":
+                        body = self._read_json()
+                        label = str(body.get("label") or "manual").strip()
+                        caption = str(body.get("caption") or "Manual snapshot").strip()
+                        shot = self.server.engine.capture_task_screenshot(
+                            task_id,
+                            label=label,
+                            caption=caption,
+                        )
+                        self._send_json(200, {"screenshot": shot, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "schedule":
+                        body = self._read_json()
+                        task = self.server.engine.update_task_schedule(task_id, body)
+                        self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "to-preset":
+                        body = self._read_json()
+                        preset = self.server.engine.task_to_preset(
+                            task_id,
+                            name=str(body.get("name") or ""),
+                            description=str(body.get("description") or ""),
+                            extract_resources=bool(body.get("extract_resources", True)),
+                        )
+                        self._send_json(
+                            201,
+                            {
+                                "preset": preset,
+                                "presets": self.server.engine.list_presets(),
+                                "state": self.server.engine.bootstrap_snapshot(),
+                            },
+                        )
+                        return
+                    if action == "clone":
+                        task = self.server.engine.clone_task(task_id)
+                        self._send_json(201, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+                    if action == "open-link":
+                        body = self._read_json()
+                        res = self.server.engine.open_task_link(task_id, str(body.get("url") or ""))
+                        self._send_json(200, res)
+                        return
+                    if action == "check-email":
+                        res = self.server.engine.check_email_arrival(task_id)
+                        self._send_json(200, {"result": res, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+
+            # ---- Presets ----
+            if path == "/api/presets":
+                body = self._read_json()
+                preset = self.server.engine.create_preset(body)
+                self._send_json(
+                    201,
+                    {
+                        "preset": preset,
+                        "presets": self.server.engine.list_presets(),
+                        "state": self.server.engine.bootstrap_snapshot(),
+                    },
+                )
+                return
+
+            if path.startswith("/api/presets/"):
+                parts = [p for p in path[len("/api/presets/"):].split("/") if p]
+                if len(parts) == 2:
+                    preset_id, action = parts
+                    if action == "clone":
+                        preset = self.server.engine.clone_preset(preset_id)
+                        self._send_json(
+                            201,
+                            {
+                                "preset": preset,
+                                "presets": self.server.engine.list_presets(),
+                                "state": self.server.engine.bootstrap_snapshot(),
+                            },
+                        )
+                        return
+                    if action == "create-task":
+                        body = self._read_json()
+                        task = self.server.engine.create_task_from_preset(preset_id, overrides=body)
+                        self._send_json(201, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                        return
+
+            # ---- Resource Vaults ----
+            if path == "/api/addresses":
+                body = self._read_json()
+                addr = self.server.engine.add_address(body)
+                self._send_json(
+                    201,
+                    {
+                        "address": addr,
+                        "addresses": self.server.engine.list_addresses(),
+                        "state": self.server.engine.bootstrap_snapshot(),
+                    },
+                )
+                return
+
+            if path == "/api/phones":
+                body = self._read_json()
+                phone = self.server.engine.add_phone(body)
+                self._send_json(
+                    201,
+                    {
+                        "phone": phone,
+                        "phones": self.server.engine.list_phones(),
+                        "state": self.server.engine.bootstrap_snapshot(),
+                    },
+                )
+                return
+
+            if path == "/api/emails":
+                body = self._read_json()
+                email = self.server.engine.add_email(body)
+                self._send_json(
+                    201,
+                    {
+                        "email": email,
+                        "emails": self.server.engine.list_emails(),
+                        "state": self.server.engine.bootstrap_snapshot(),
+                    },
+                )
+                return
+
+            if path.startswith("/api/emails/"):
+                parts = [p for p in path[len("/api/emails/"):].split("/") if p]
+                if len(parts) == 2 and parts[1] == "check":
+                    res = self.server.engine.check_email_resource(parts[0])
+                    self._send_json(
+                        200,
+                        {
+                            "email": res["email"],
+                            "result": res["result"],
+                            "emails": self.server.engine.list_emails(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            # ---- Cards ----
+            if path == "/api/cards":
+                body = self._read_json()
+                card = self.server.engine.cards.add_card(body)
+                self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
+                self._send_json(201, {"card": card, "cards": self.server.engine.cards.list_cards()})
+                return
+
+            if path == "/api/cards/import":
+                body = self._read_json()
+                res = self.server.engine.cards.import_text(str(body.get("text") or ""))
+                self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
+                self._send_json(200, {**res, "cards": self.server.engine.cards.list_cards()})
+                return
+
+            # ---- Proxies ----
+            if path == "/api/proxies":
+                body = self._read_json()
+                proxy = self.server.engine.add_proxy(body)
+                self._send_json(201, {"proxy": proxy, "proxies": self.server.engine.list_proxies()})
+                return
+
+            if path == "/api/proxies/test":
+                body = self._read_json()
+                res = self.server.engine.test_proxy(str(body.get("url") or ""))
+                self._send_json(200, res)
+                return
+
+            # ---- Browser / Purge ----
+            if path == "/api/browser/debug/action":
+                if not self.server.browser:
+                    raise ValidationError("browser not enabled")
+                body = self._read_json()
+                tid = str(body.get("task_id") or "").strip()
+                try:
+                    res = self.server.browser.debug_action(body, task_id=tid)
+                except (ValueError, RuntimeError, TimeoutError) as exc:
+                    raise ValidationError(str(exc)) from None
+                self._send_json(200, res)
+                return
+
+            if path == "/api/browser/focus":
+                body = self._read_json()
+                task_id = str(body.get("task_id") or "").strip()
+                snap = self.server.engine.focus_browser_session(task_id)
+                state = self.server.engine.bootstrap_snapshot()
+                self._send_json(
+                    200,
+                    {"browser": snap, "sessions": state.get("sessions", []), "state": state},
+                )
+                return
+
+            if path == "/api/browser/stop":
+                if not self.server.browser:
+                    raise ValidationError("browser not enabled")
+                body = self._read_json()
+                task_id = str(body.get("task_id") or "").strip()
+                if task_id:
+                    try:
+                        self.server.engine.stop_task(task_id)
+                    except NotFoundError:
+                        self.server.browser.stop(task_id=task_id)
+                    snap = self.server.browser.snapshot()
+                else:
+                    snap = self.server.browser.stop()
+                state = self.server.engine.bootstrap_snapshot()
+                self._send_json(
+                    200,
+                    {"browser": snap, "sessions": state.get("sessions", []), "state": state},
+                )
+                return
+
+            if path == "/api/purge":
+                body = self._read_json()
+                snap = self.server.engine.purge_all(
+                    include_cards=bool(body.get("include_cards", False)),
+                    include_resources=bool(body.get("include_resources", False)),
+                )
+                self._send_json(200, snap)
+                return
+
+            self._send_error_json(404, "not found")
+        except BAD_REQUEST_ERRORS as exc:
+            self._send_error_json(400, str(exc))
+        except NOT_FOUND_ERRORS as exc:
+            self._send_error_json(404, str(exc))
+        except ConflictError as exc:
+            self._send_error_json(409, str(exc))
+        except RuntimeError as exc:
+            self._send_error_json(502, str(exc))
+
+    # ------------------------------------------------------------ PUT
+
+    def do_PUT(self) -> None:
+        path = urlparse(self.path).path
+        if not self._require_auth():
+            return
+        try:
+            if path.startswith("/api/tasks/"):
+                task_id = path[len("/api/tasks/"):].strip("/")
+                if "/" not in task_id and task_id:
+                    body = self._read_json()
+                    task = self.server.engine.update_task(task_id, body)
+                    self._send_json(200, {"task": task, "state": self.server.engine.bootstrap_snapshot()})
+                    return
+
+            if path.startswith("/api/presets/"):
+                preset_id = path[len("/api/presets/"):].strip("/")
+                if "/" not in preset_id and preset_id:
+                    body = self._read_json()
+                    preset = self.server.engine.update_preset(preset_id, body)
+                    self._send_json(
+                        200,
+                        {
+                            "preset": preset,
+                            "presets": self.server.engine.list_presets(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/addresses/"):
+                addr_id = path[len("/api/addresses/"):].strip("/")
+                if "/" not in addr_id and addr_id:
+                    body = self._read_json()
+                    addr = self.server.engine.update_address(addr_id, body)
+                    self._send_json(
+                        200,
+                        {
+                            "address": addr,
+                            "addresses": self.server.engine.list_addresses(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/phones/"):
+                phone_id = path[len("/api/phones/"):].strip("/")
+                if "/" not in phone_id and phone_id:
+                    body = self._read_json()
+                    phone = self.server.engine.update_phone(phone_id, body)
+                    self._send_json(
+                        200,
+                        {
+                            "phone": phone,
+                            "phones": self.server.engine.list_phones(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/emails/"):
+                email_id = path[len("/api/emails/"):].strip("/")
+                if "/" not in email_id and email_id:
+                    body = self._read_json()
+                    email = self.server.engine.update_email(email_id, body)
+                    self._send_json(
+                        200,
+                        {
+                            "email": email,
+                            "emails": self.server.engine.list_emails(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/cards/"):
+                card_id = path[len("/api/cards/"):].strip("/")
+                if "/" not in card_id and card_id:
+                    body = self._read_json()
+                    card = self.server.engine.cards.update_card(card_id, body)
+                    self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
+                    self._send_json(200, {"card": card, "cards": self.server.engine.cards.list_cards()})
+                    return
+
+            self._send_error_json(404, "not found")
+        except BAD_REQUEST_ERRORS as exc:
+            self._send_error_json(400, str(exc))
+        except NOT_FOUND_ERRORS as exc:
+            self._send_error_json(404, str(exc))
+        except ConflictError as exc:
+            self._send_error_json(409, str(exc))
+
+    # ------------------------------------------------------------ DELETE
+
+    def do_DELETE(self) -> None:
+        path = urlparse(self.path).path
+        if not self._require_auth():
+            return
+        try:
+            if path.startswith("/api/tasks/"):
+                task_id = path[len("/api/tasks/"):].strip("/")
+                if "/" not in task_id and task_id:
+                    self.server.engine.delete_task(task_id)
+                    self._send_json(200, {"ok": True, "state": self.server.engine.bootstrap_snapshot()})
+                    return
+
+            if path.startswith("/api/presets/"):
+                preset_id = path[len("/api/presets/"):].strip("/")
+                if "/" not in preset_id and preset_id:
+                    self.server.engine.delete_preset(preset_id)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "presets": self.server.engine.list_presets(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/addresses/"):
+                addr_id = path[len("/api/addresses/"):].strip("/")
+                if "/" not in addr_id and addr_id:
+                    self.server.engine.delete_address(addr_id)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "addresses": self.server.engine.list_addresses(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/phones/"):
+                phone_id = path[len("/api/phones/"):].strip("/")
+                if "/" not in phone_id and phone_id:
+                    self.server.engine.delete_phone(phone_id)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "phones": self.server.engine.list_phones(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/emails/"):
+                email_id = path[len("/api/emails/"):].strip("/")
+                if "/" not in email_id and email_id:
+                    self.server.engine.delete_email(email_id)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "emails": self.server.engine.list_emails(),
+                            "state": self.server.engine.bootstrap_snapshot(),
+                        },
+                    )
+                    return
+
+            if path.startswith("/api/cards/"):
+                card_id = path[len("/api/cards/"):].strip("/")
+                if "/" not in card_id and card_id:
+                    self.server.engine.cards.delete_card(card_id)
+                    self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
+                    self._send_json(200, {"ok": True, "cards": self.server.engine.cards.list_cards()})
+                    return
+
+            if path.startswith("/api/proxies/"):
+                proxy_id = path[len("/api/proxies/"):].strip("/")
+                if "/" not in proxy_id and proxy_id:
+                    self.server.engine.delete_proxy(proxy_id)
+                    self._send_json(200, {"ok": True, "proxies": self.server.engine.list_proxies()})
+                    return
+
+            self._send_error_json(404, "not found")
+        except BAD_REQUEST_ERRORS as exc:
+            self._send_error_json(400, str(exc))
+        except NOT_FOUND_ERRORS as exc:
+            self._send_error_json(404, str(exc))
+        except ConflictError as exc:
+            self._send_error_json(409, str(exc))
+
+    # ------------------------------------------------------------ run screenshots
+
+    def _serve_run_screenshot(self, path: str) -> None:
+        raw_rel = path[len("/api/screenshots/"):]
+        parts = raw_rel.split("/")
+        if len(parts) != 3 or any(not p for p in parts):
+            self._send_error_json(400, "invalid screenshot path")
+            return
+        task_id, run_id, filename = parts
+        for seg in (task_id, run_id, filename):
+            if ".." in seg or seg in (".", "..") or not SAFE_PATH_SEGMENT_RE.match(seg):
+                self._send_error_json(400, "invalid screenshot path")
+                return
+
+        base_dir = (self.server.cfg.data_dir / "screenshots").resolve()
+        candidate = (base_dir / task_id / run_id / filename).resolve()
+        try:
+            if not candidate.is_relative_to(base_dir):
+                self._send_error_json(400, "invalid screenshot path")
+                return
+        except AttributeError:
+            if not str(candidate).startswith(str(base_dir) + "/"):
+                self._send_error_json(400, "invalid screenshot path")
+                return
+
+        if not candidate.is_file():
+            self._send_error_json(404, "screenshot not found")
+            return
+
+        try:
+            data = candidate.read_bytes()
+        except OSError:
+            self._send_error_json(404, "screenshot not found")
+            return
+
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ------------------------------------------------------------ noVNC proxy
+
+    def _proxy_novnc(self, path: str, query: str) -> None:
+        parsed = urllib.parse.urlparse(self.server.cfg.novnc_url or "")
+        if not parsed.hostname:
+            self._send_error_json(503, "noVNC is not configured")
+            return
+        host = parsed.hostname
+        port = parsed.port or 6080
+        clean_target = path[len("/novnc"):] or "/vnc.html"
+        if not clean_target.startswith("/"):
+            clean_target = "/" + clean_target
+        target = f"{clean_target}?{query}" if query else clean_target
+
+        upgrade = self.headers.get("Upgrade", "")
+        if upgrade.lower() == "websocket":
+            self._tunnel_websocket(host, port, target)
+            return
+
+        cacheable = not clean_target.endswith(".html") and not query
+        cached: tuple[int, str, bytes] | None = None
+        if cacheable:
+            with self.server._novnc_cache_lock:
+                cached = self.server._novnc_cache.get(clean_target)
+
+        if cached is not None:
+            status_code, ctype, body = cached
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=20)
+            try:
+                conn.request("GET", target, headers={"Host": f"{host}:{port}", "Connection": "close"})
+                resp = conn.getresponse()
+                body = resp.read()
+                status_code = resp.status
+                ctype = resp.getheader("Content-Type", "application/octet-stream")
+                if cacheable and status_code == 200 and len(body) <= 2 * 1024 * 1024:
+                    with self.server._novnc_cache_lock:
+                        if len(self.server._novnc_cache) < 256:
+                            self.server._novnc_cache[clean_target] = (status_code, ctype, body)
+            except Exception:
+                try:
+                    self._send_error_json(502, "noVNC backend unavailable")
+                except Exception:
+                    pass
+                return
+            finally:
+                conn.close()
+
+        self.send_response(status_code)
+        self._security_headers(allow_novnc=True)
+        self.send_header("Content-Type", ctype)
+        if cacheable and status_code == 200:
+            self.send_header("Cache-Control", "public, max-age=86400, immutable")
+        else:
+            self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _tunnel_websocket(self, host: str, port: int, target: str) -> None:
+        """Low-latency bidirectional WebSocket TCP tunnel for noVNC websockify."""
+        upstream = socket.create_connection((host, port), timeout=15)
+        try:
+            for sock in (upstream, self.connection):
+                try:
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
+
+            req_lines = [
+                f"GET {target} HTTP/1.1",
+                f"Host: {host}:{port}",
+                "Upgrade: websocket",
+                "Connection: Upgrade",
+                f"Sec-WebSocket-Key: {self.headers.get('Sec-WebSocket-Key', '')}",
+                f"Sec-WebSocket-Version: {self.headers.get('Sec-WebSocket-Version', '13')}",
+            ]
+            proto = self.headers.get("Sec-WebSocket-Protocol")
+            if proto:
+                req_lines.append(f"Sec-WebSocket-Protocol: {proto}")
+            upstream.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("latin1"))
+
+            # Forward HTTP 101 handshake verbatim (plus any trailing RFB bytes)
+            buf = b""
+            while b"\r\n\r\n" not in buf and len(buf) < 16384:
+                chunk = upstream.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            self.connection.sendall(buf)
+
+            client = self.connection
+            upstream.settimeout(2.0)
+            client.settimeout(2.0)
+            closed = threading.Event()
+
+            def _pump(src: socket.socket, dst: socket.socket) -> None:
+                try:
+                    while not closed.is_set() and not self.server.streams_closed.is_set():
+                        try:
+                            data = src.recv(65536)
+                        except socket.timeout:
+                            continue
+                        if not data:
+                            break
+                        dst.sendall(data)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    closed.set()
+                    try:
+                        dst.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+
+            t_down = threading.Thread(target=_pump, args=(upstream, client), name="novnc-down", daemon=True)
+            t_down.start()
+            _pump(client, upstream)
+            t_down.join(timeout=3.0)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            try:
+                upstream.close()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------ auth & SSE
+
+    def _handle_login(self) -> None:
+        ip = self._client_ip()
+        if not self.server.limiter.allowed(ip):
+            self._send_error_json(429, "too many login failures; retry in 5 minutes")
+            return
+        body = self._read_json()
+        candidate = str(body.get("password") or "")
+        if not hmac.compare_digest(candidate, self.server.cfg.admin_password):
+            self.server.limiter.record_failure(ip)
+            self._send_error_json(401, "invalid password")
+            return
+        self.server.limiter.reset(ip)
+        expires = int(time.time()) + SESSION_TTL_SECONDS
+        token = self.server.sign_session(expires)
+        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        cookie_parts = [
+            f"{SESSION_COOKIE}={token}",
+            "Path=/",
+            "HttpOnly",
+            "SameSite=Strict",
+            f"Max-Age={SESSION_TTL_SECONDS}",
+        ]
+        if is_https:
+            cookie_parts.append("Secure")
+        self._send_json(200, {"ok": True}, extra_headers=[("Set-Cookie", "; ".join(cookie_parts))])
+
+    def _handle_logout(self) -> None:
+        cookie = f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+        self._send_json(200, {"ok": True}, extra_headers=[("Set-Cookie", cookie)])
+
+    def _handle_sse(self) -> None:
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        q, unsub = self.server.engine.bus.subscribe()
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            while not self.server.streams_closed.is_set():
+                try:
+                    ev_name, payload = q.get(timeout=25.0)
+                    line = f"event: {ev_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    self.wfile.write(line.encode("utf-8"))
+                    self.wfile.flush()
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            unsub()
+
+    # ------------------------------------------------------------ SPA static serving
+
+    def _serve_static(self, req_path: str) -> None:
+        root = _static_root().resolve()
+        rel = urllib.parse.unquote(req_path).lstrip("/")
+        is_index_fallback = False
+
+        if not rel:
+            target = root / "index.html"
+            is_index_fallback = True
+        else:
+            candidate = (root / rel).resolve()
+            inside = False
+            try:
+                inside = candidate.is_relative_to(root)
+            except AttributeError:
+                inside = str(candidate).startswith(str(root) + "/") or candidate == root
+
+            if inside and candidate.is_file():
+                target = candidate
+                is_index_fallback = target.name == "index.html"
+            else:
+                target = root / "index.html"
+                is_index_fallback = True
+
+        if not target.is_file():
+            self._send_error_json(404, "not found")
+            return
+
+        data = target.read_bytes()
+        ctype = _guess_content_type(target)
+        is_hashed_asset = (not is_index_fallback) and (
+            rel.startswith("assets/") or "/assets/" in f"/{rel}"
+        )
+        cache_control = "public, max-age=31536000, immutable" if is_hashed_asset else "no-cache"
+
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)

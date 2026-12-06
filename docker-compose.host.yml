@@ -1,0 +1,27 @@
+# Host-network deployment for servers that already run mailhub, an OpenAI/Anthropic
+# local proxy (e.g. CLIProxyAPI on 127.0.0.1:8317), and local SOCKS5/HTTP proxies on the host.
+#
+# Usage:
+#   docker compose -f docker-compose.host.yml up -d
+
+services:
+  selfhost-helper:
+    image: ghcr.io/genguzzz/selfhost-helper:latest
+    container_name: selfhost-helper
+    restart: unless-stopped
+    network_mode: host
+    shm_size: "1gb"
+    env_file:
+      - /etc/selfhost-helper/assist.env
+    environment:
+      SELFHOST_DATA_DIR: "/data"
+      SELFHOST_NOVNC_EMBEDDED: "true"
+      SELFHOST_NOVNC_URL: "http://127.0.0.1:6080/vnc.html"
+      SELFHOST_NOVNC_DISPLAY: ":99"
+      SELFHOST_BROWSER_HEADLESS: "false"
+    volumes:
+      - /opt/selfhost-helper/data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 4G
