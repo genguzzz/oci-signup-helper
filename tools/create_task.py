@@ -33,13 +33,16 @@ class Client:
         self.cookie = headers.get("Set-Cookie", "").split(";", 1)[0]
 
     def _call(self, method: str, path: str, payload: dict | None = None):
+        url = self.base + path
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("base URL must start with http:// or https://")
         data = None if payload is None else json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(self.base + path, data=data, method=method)
+        req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Content-Type", "application/json")
         if self.cookie:
             req.add_header("Cookie", self.cookie)
         try:
-            with urllib.request.urlopen(req, timeout=60) as res:
+            with urllib.request.urlopen(req, timeout=60) as res:  # nosec B310
                 raw = res.read().decode("utf-8")
                 return res.status, dict(res.headers), json.loads(raw) if raw else {}
         except urllib.error.HTTPError as exc:

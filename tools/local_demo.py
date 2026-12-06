@@ -1161,10 +1161,12 @@ def seed_mock_data(engine: TaskEngine, browser: SimulatedBrowserManager) -> None
 
 
 def main() -> int:
+    import tempfile
+
     parser = argparse.ArgumentParser(description="Run local selfhost-helper demo with mock data")
     parser.add_argument("--port", type=int, default=8098)
     parser.add_argument("--password", default="demo123456")
-    parser.add_argument("--data-dir", default="/tmp/selfhost-helper-demo")
+    parser.add_argument("--data-dir", default=str(Path(tempfile.gettempdir()) / "selfhost-helper-demo"))
     args = parser.parse_args()
 
     logging.basicConfig(
