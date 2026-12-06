@@ -8,8 +8,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  security-events: write
 
 jobs:
   test:
@@ -49,6 +47,10 @@ jobs:
     name: Build, Scan & Publish Multi-Arch Image
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
     steps:
       - uses: actions/checkout@v4
 

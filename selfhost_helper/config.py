@@ -29,7 +29,9 @@ def is_local_or_private_host(hostname: str) -> bool:
         return True
     try:
         ip = ipaddress.ip_address(host)
-        return bool(ip.is_loopback or ip.is_private or ip.is_link_local)
+        if ip.is_link_local:
+            return False
+        return bool(ip.is_loopback or ip.is_private)
     except ValueError:
         return False
 

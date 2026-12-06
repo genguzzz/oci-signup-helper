@@ -9,6 +9,8 @@ services:
     image: ghcr.io/genguzzz/oci-signup-helper:latest
     container_name: oci-signup-helper
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     network_mode: host
     shm_size: "1gb"
     env_file:

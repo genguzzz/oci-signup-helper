@@ -111,8 +111,9 @@ class LoginLimiter:
         for k in stale:
             self._attempts.pop(k, None)
         if len(self._attempts) > MAX_LIMITER_IPS:
-            # Evict oldest-tracked keys to cap memory under IP-flooding
-            for k in list(self._attempts.keys())[: len(self._attempts) - MAX_LIMITER_IPS]:
+            # Evict least-active entries so actively locked-out IPs are never evicted by flooding
+            ordered = sorted(self._attempts.items(), key=lambda kv: (len(kv[1]), kv[1][-1] if kv[1] else 0.0))
+            for k, _ in ordered[: len(self._attempts) - MAX_LIMITER_IPS]:
                 self._attempts.pop(k, None)
 
     def allowed(self, key: str) -> bool:
@@ -222,34 +223,43 @@ class RequestHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _check_same_origin(self) -> bool:
-        """Defense-in-depth CSRF check on state-changing requests."""
+    def _check_same_origin(self, *, require_origin: bool = False) -> bool:
+        """Defense-in-depth CSRF & CSWSH check on state-changing and WebSocket requests."""
         fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
-        if fetch_site == "cross-site":
+        if fetch_site and fetch_site not in ("same-origin", "none"):
             self._send_error_json(403, "cross-site request rejected")
             return False
         origin = (self.headers.get("Origin") or "").strip()
+        if require_origin and not origin:
+            self._send_error_json(403, "missing Origin header")
+            return False
         if origin:
-            o_netloc = (urlparse(origin).netloc or "").lower()
-            allowed: set[str] = set()
+            o_parsed = urlparse(origin)
+            o_scheme = (o_parsed.scheme or "").lower()
+            o_netloc = (o_parsed.netloc or "").lower()
+            allowed: set[tuple[str, str]] = set()
             host_hdr = (self.headers.get("Host") or "").strip().lower()
+            req_scheme = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
+            if req_scheme not in ("http", "https"):
+                req_scheme = "https" if (not self._is_direct_loopback() and self.server.cfg.public_url.startswith("https://")) else "http"
             if host_hdr:
-                allowed.add(host_hdr)
+                allowed.add((req_scheme, host_hdr))
             if self.server.cfg.public_url:
-                pub_netloc = (urlparse(self.server.cfg.public_url).netloc or "").lower()
-                if pub_netloc:
-                    allowed.add(pub_netloc)
-            if not o_netloc or o_netloc not in allowed:
+                pub = urlparse(self.server.cfg.public_url)
+                if pub.scheme and pub.netloc:
+                    allowed.add((pub.scheme.lower(), pub.netloc.lower()))
+            if not o_scheme or not o_netloc or (o_scheme, o_netloc) not in allowed:
                 self._send_error_json(403, "origin mismatch")
                 return False
         return True
 
     def _security_headers(self, *, allow_novnc: bool = False) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
-        if not allow_novnc:
-            self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Referrer-Policy", "no-referrer")
-        if not allow_novnc:
+        if allow_novnc:
+            self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
+        else:
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -996,8 +1006,14 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         target = f"{clean_target}?{query}" if query else clean_target
 
-        upgrade = self.headers.get("Upgrade", "")
-        if upgrade.lower() == "websocket":
+        upgrade = (self.headers.get("Upgrade") or "").strip().lower()
+        conn_tokens = {t.strip().lower() for t in (self.headers.get("Connection") or "").split(",")}
+        if upgrade == "websocket":
+            if clean_target != "/websockify" or "upgrade" not in conn_tokens:
+                self._send_error_json(400, "invalid WebSocket upgrade target")
+                return
+            if not self._check_same_origin(require_origin=True):
+                return
             self._tunnel_websocket(host, port, target)
             return
 
@@ -1043,12 +1059,13 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _tunnel_websocket(self, host: str, port: int, target: str) -> None:
         """Low-latency bidirectional WebSocket TCP tunnel for noVNC websockify."""
+        self.close_connection = True
         ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
-        ws_ver = (self.headers.get("Sec-WebSocket-Version") or "13").strip()
+        ws_ver = (self.headers.get("Sec-WebSocket-Version") or "").strip()
         proto = (self.headers.get("Sec-WebSocket-Protocol") or "").strip()
         if (
             not WS_KEY_RE.match(ws_key)
-            or not WS_VERSION_RE.match(ws_ver)
+            or ws_ver != "13"
             or (proto and not WS_PROTO_RE.match(proto))
             or any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in target)
         ):
@@ -1069,19 +1086,32 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "Upgrade: websocket",
                 "Connection: Upgrade",
                 f"Sec-WebSocket-Key: {ws_key}",
-                f"Sec-WebSocket-Version: {ws_ver}",
+                "Sec-WebSocket-Version: 13",
             ]
             if proto:
                 req_lines.append(f"Sec-WebSocket-Protocol: {proto}")
             upstream.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("latin1"))
 
-            # Forward HTTP 101 handshake verbatim (plus any trailing RFB bytes)
+            # Read upstream HTTP upgrade response headers and verify genuine 101 Switching Protocols
             buf = b""
             while b"\r\n\r\n" not in buf and len(buf) < 16384:
                 chunk = upstream.recv(4096)
                 if not chunk:
                     break
                 buf += chunk
+            if b"\r\n\r\n" not in buf:
+                self._send_error_json(502, "invalid WebSocket upstream response")
+                return
+            header_block = buf.split(b"\r\n\r\n", 1)[0].decode("latin1", errors="replace")
+            header_lines = header_block.split("\r\n")
+            status_line = header_lines[0] if header_lines else ""
+            has_ws_upgrade = any(
+                line.lower().startswith("upgrade:") and "websocket" in line.lower()
+                for line in header_lines[1:]
+            )
+            if not status_line.startswith("HTTP/1.1 101 ") or not has_ws_upgrade:
+                self._send_error_json(502, "noVNC upstream refused WebSocket upgrade")
+                return
             self.connection.sendall(buf)
 
             client = self.connection

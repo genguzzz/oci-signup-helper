@@ -85,10 +85,23 @@ class RedactingFilter(logging.Filter):
         self._secrets = tuple(s for s in extra_secrets if s)
 
     def filter(self, record: logging.LogRecord) -> bool:
+        import traceback
+
         try:
             rendered = record.getMessage()
         except Exception:
             rendered = str(record.msg)
         record.msg = redact_text(rendered, self._secrets)
         record.args = ()
+        if record.exc_info:
+            try:
+                tb_text = "".join(traceback.format_exception(*record.exc_info))
+            except Exception:
+                tb_text = str(record.exc_info)
+            record.exc_text = redact_text(tb_text, self._secrets).rstrip("\n")
+            record.exc_info = None
+        elif record.exc_text:
+            record.exc_text = redact_text(str(record.exc_text), self._secrets)
+        if record.stack_info:
+            record.stack_info = redact_text(str(record.stack_info), self._secrets)
         return True

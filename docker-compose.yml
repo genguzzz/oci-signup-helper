@@ -23,6 +23,8 @@ services:
     # build: .
     container_name: oci-signup-helper
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     shm_size: "1gb"
     depends_on:
       mailhub:

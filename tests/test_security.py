@@ -160,21 +160,83 @@ def test_http_security_debug_loopback_csrf_novnc_and_logout(tmp_path: Path) -> N
         st, _, _ = _req(f"{base}/api/logout", "POST")
         assert st == 401
 
-        # 3. noVNC path traversal & WebSocket header injection blocked (400)
+        # 3. noVNC path traversal, WebSocket smuggling & CSWSH blocked
+        import http.client
+
+        def _ws_raw(req_path: str, headers: dict[str, str]) -> int:
+            conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+            try:
+                conn.request("GET", req_path, headers=headers)
+                resp = conn.getresponse()
+                resp.read()
+                return resp.status
+            finally:
+                conn.close()
+
         st, _, _ = _req(f"{base}/novnc/%2e%2e/etc/passwd", "GET", headers={"Cookie": cookie})
         assert st == 400
 
-        st, _, _ = _req(
-            f"{base}/novnc/websockify",
-            "GET",
-            headers={
+        # WebSocket upgrade to non-websockify path rejected (400)
+        assert _ws_raw(
+            "/novnc/vnc.html",
+            {
                 "Cookie": cookie,
                 "Upgrade": "websocket",
                 "Connection": "Upgrade",
-                "Sec-WebSocket-Key": "invalid key with spaces",
+                "Origin": base,
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Version": "13",
             },
-        )
-        assert st == 400
+        ) == 400
+
+        # WebSocket upgrade without Origin (CSWSH) or wrong scheme rejected (403)
+        assert _ws_raw(
+            "/novnc/websockify",
+            {
+                "Cookie": cookie,
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Version": "13",
+            },
+        ) == 403
+
+        assert _ws_raw(
+            "/novnc/websockify",
+            {
+                "Cookie": cookie,
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Origin": "http://panel.example.com",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Version": "13",
+            },
+        ) == 403
+
+        # Invalid Sec-WebSocket-Key or Version rejected (400)
+        assert _ws_raw(
+            "/novnc/websockify",
+            {
+                "Cookie": cookie,
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Origin": base,
+                "Sec-WebSocket-Key": "invalid key with spaces",
+                "Sec-WebSocket-Version": "13",
+            },
+        ) == 400
+
+        assert _ws_raw(
+            "/novnc/websockify",
+            {
+                "Cookie": cookie,
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Origin": base,
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Version": "99",
+            },
+        ) == 400
 
         # 4. SSRF blocked on open_task_link
         for bad_url in (
@@ -203,22 +265,50 @@ def test_proxy_url_rejects_control_chars_and_privacy_redacts_api_keys() -> None:
         with pytest.raises(ValueError):
             validate_loopback_proxy_url(bad, allow_empty=False)
 
-    # Also verify browser_engine goto SSRF validation
+    # Also verify browser_engine goto SSRF validation (including non-canonical IPs, single-label, *.localhost)
     from selfhost_helper.browser_engine import _validate_debug_goto_url
+    from selfhost_helper.config import is_local_or_private_host
+
+    assert is_local_or_private_host("169.254.169.254") is False
+    assert is_local_or_private_host("fe80::1") is False
 
     for bad_goto in (
         "http://127.0.0.1:8317/v1/models",
+        "http://127.1:8098/",
+        "http://2130706433:8098/",
+        "http://0x7f000001:8098/",
+        "http://2852039166/latest/meta-data/",
         "http://localhost:8096/api/messages",
+        "http://localhost.:8098/",
+        "http://sub.localhost:8098/",
+        "http://mailhub:8096/api/messages",
         "http://169.254.169.254/latest/meta-data/",
         "http://10.0.0.1/admin",
         "http://192.168.1.1/",
         "http://host.docker.internal:8096/",
+        "http://gateway.docker.internal/",
         "file:///etc/passwd",
         "https://example.com/\r\nX: 1",
     ):
         with pytest.raises(ValueError):
             _validate_debug_goto_url(bad_goto)
     assert _validate_debug_goto_url("https://signup.oraclecloud.com/") == "https://signup.oraclecloud.com/"
+
+    # Verify RedactingFilter redacts exception tracebacks too
+    import logging
+    from selfhost_helper.privacy import RedactingFilter
+
+    flt = RedactingFilter(extra_secrets=("my-super-vault-secret",))
+    try:
+        raise RuntimeError("failed with my-super-vault-secret and sk-proj-abc1234567890XYZ1234")
+    except RuntimeError:
+        import sys
+        rec = logging.LogRecord("test", logging.ERROR, __file__, 1, "boom", (), sys.exc_info())
+    assert flt.filter(rec) is True
+    assert rec.exc_info is None
+    assert rec.exc_text is not None
+    assert "my-super-vault-secret" not in rec.exc_text
+    assert "sk-proj-abc1234567890XYZ1234" not in rec.exc_text
 
     sample = (
         "Authorization: Bearer super_secret_token "

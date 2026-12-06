@@ -67,27 +67,65 @@ ACTIVE_STATUSES = ("starting", "running", "awaiting_human", "paused")
 def _validate_debug_goto_url(raw_url: str) -> str:
     """Validate a debug `goto` target URL to prevent SSRF to internal/metadata services."""
     import ipaddress
+    import socket
 
     url = (raw_url or "").strip()
     if not url or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
         raise ValueError("url must not contain whitespace or control characters")
     parsed = urlparse(url)
-    host = (parsed.hostname or "").lower().strip("[]")
+    host = (parsed.hostname or "").lower().strip("[]").rstrip(".")
     if parsed.scheme not in ("http", "https") or not host:
         raise ValueError("url must start with http:// or https://")
     if parsed.username or parsed.password:
         raise ValueError("url must not contain embedded credentials")
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "metadata.google.internal"):  # noqa: S104  # nosec B104
+    if (
+        host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "gateway.docker.internal", "metadata.google.internal")  # noqa: S104  # nosec B104
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+    ):
         raise ValueError("debug goto cannot target local or metadata hosts")
+
+    # Check canonical IP literal AND legacy non-canonical IPv4 forms (e.g. 127.1, 2130706433, 0x7f000001)
     ip = None
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        ip = None
-    if ip is not None and (
-        ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
-    ):
-        raise ValueError("debug goto cannot target private or internal IPs")
+        try:
+            ip = ipaddress.IPv4Address(socket.inet_aton(host))
+        except OSError:
+            ip = None
+
+    if ip is not None:
+        if getattr(ip, "ipv4_mapped", None) is not None:
+            ip = ip.ipv4_mapped
+        if not ip.is_global:
+            raise ValueError("debug goto cannot target private or internal IPs")
+        return url
+
+    # Reject single-label internal/Docker service hostnames (e.g. "mailhub")
+    if "." not in host:
+        raise ValueError("debug goto requires a fully qualified public hostname")
+
+    # Resolve DNS and verify resolved addresses are not loopback/RFC1918/link-local/metadata
+    # (Allow 198.18.0.0/15 RFC2544 fake-IP pools used by transparent proxy TUNs such as Surge/Clash.)
+    fake_ip_net = ipaddress.ip_network("198.18.0.0/15")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError:
+        infos = []
+    for info in infos:
+        addr = str(info[4][0]).split("%", 1)[0]
+        try:
+            rip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if getattr(rip, "ipv4_mapped", None) is not None:
+            rip = rip.ipv4_mapped
+        if isinstance(rip, ipaddress.IPv4Address) and rip in fake_ip_net:
+            continue
+        if not rip.is_global:
+            raise ValueError("debug goto resolved to a non-public IP address")
     return url
 MAX_LOG_ENTRIES = 150
 
