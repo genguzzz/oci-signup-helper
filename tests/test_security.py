@@ -161,7 +161,10 @@ def test_http_security_debug_loopback_csrf_novnc_and_logout(tmp_path: Path) -> N
         assert st == 401
 
         # 3. noVNC path traversal, WebSocket smuggling & CSWSH blocked
+        import base64
         import http.client
+
+        sample_ws_key = base64.b64encode(b"0123456789abcdef").decode("ascii")
 
         def _ws_raw(req_path: str, headers: dict[str, str]) -> int:
             conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
@@ -184,7 +187,7 @@ def test_http_security_debug_loopback_csrf_novnc_and_logout(tmp_path: Path) -> N
                 "Upgrade": "websocket",
                 "Connection": "Upgrade",
                 "Origin": base,
-                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Key": sample_ws_key,
                 "Sec-WebSocket-Version": "13",
             },
         ) == 400
@@ -196,7 +199,7 @@ def test_http_security_debug_loopback_csrf_novnc_and_logout(tmp_path: Path) -> N
                 "Cookie": cookie,
                 "Upgrade": "websocket",
                 "Connection": "Upgrade",
-                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Key": sample_ws_key,
                 "Sec-WebSocket-Version": "13",
             },
         ) == 403
@@ -208,7 +211,7 @@ def test_http_security_debug_loopback_csrf_novnc_and_logout(tmp_path: Path) -> N
                 "Upgrade": "websocket",
                 "Connection": "Upgrade",
                 "Origin": "http://panel.example.com",
-                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Key": sample_ws_key,
                 "Sec-WebSocket-Version": "13",
             },
         ) == 403
@@ -233,7 +236,7 @@ def test_http_security_debug_loopback_csrf_novnc_and_logout(tmp_path: Path) -> N
                 "Upgrade": "websocket",
                 "Connection": "Upgrade",
                 "Origin": base,
-                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Key": sample_ws_key,
                 "Sec-WebSocket-Version": "99",
             },
         ) == 400
