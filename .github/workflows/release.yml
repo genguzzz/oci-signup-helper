@@ -130,12 +130,14 @@ jobs:
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.version || github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-artifacts/*.tar.gz release-artifacts/checksums.txt --clobber
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/*.tar.gz release-artifacts/checksums.txt --repo "$GH_REPO" --clobber
           else
             gh release create "$TAG" release-artifacts/*.tar.gz release-artifacts/checksums.txt \
+              --repo "$GH_REPO" \
               --title "oci-signup-helper $TAG" \
               --generate-notes
           fi
