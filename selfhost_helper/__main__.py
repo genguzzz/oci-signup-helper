@@ -20,6 +20,7 @@ from .resources import ResourceVault
 from .server import AssistantHTTPServer
 from .store import EncryptedStateStore
 from .telegram_bot import TelegramBot, TelegramClient
+from .vnc_guard import ensure_healthy_x11vnc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -146,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         bot.start()
 
     engine.start_reaper()
+    if cfg.novnc_url and cfg.novnc_display:
+        ensure_healthy_x11vnc(cfg.novnc_display)
     httpd = AssistantHTTPServer(cfg, engine, store.session_secret, browser=browser)
 
     stop_event = threading.Event()

@@ -1504,52 +1504,77 @@ class FormSession:
                 return dict(self.state.network_errors[-1])
         return None
 
+    def _on_request_finished(self, request: Any) -> None:
+        """Observe completed Playwright requests (body already buffered) to avoid sync deadlocks."""
+        try:
+            rtype = str(getattr(request, "resource_type", "") or "").lower()
+            if rtype and rtype not in ("xhr", "fetch", "document", "other"):
+                return
+            resp = request.response()
+            if resp is None:
+                return
+            self._on_network_response(resp)
+        except Exception:
+            pass
+
     def _on_network_response(self, response: Any) -> None:
-        """Observe live Playwright network responses and record redacted OCI/payment error codes."""
+        """Parse a completed Playwright response and record redacted OCI/payment error codes."""
         try:
             url = str(getattr(response, "url", "") or "")
             status = int(getattr(response, "status", 0) or 0)
+            if status < 200 or status == 204 or (300 <= status < 400):
+                return
             headers = getattr(response, "headers", None) or {}
             ctype = ""
+            clen_raw = ""
             if isinstance(headers, dict):
                 ctype = str(headers.get("content-type") or headers.get("Content-Type") or "")
+                clen_raw = str(headers.get("content-length") or headers.get("Content-Length") or "").strip()
+            ct_low = ctype.lower()
+            if any(skip in ct_low for skip in ("text/event-stream", "multipart/", "application/octet-stream")):
+                return
             if not should_inspect_response(url, status, ctype):
                 return
             body_text = ""
-            try:
-                body_text = str(response.text() or "")[:32768]
-            except Exception:
-                body_text = ""
+            too_large = clen_raw.isdigit() and int(clen_raw) > 524_288
+            if not too_large:
+                try:
+                    body_text = str(response.text() or "")[:32768]
+                except Exception:
+                    body_text = ""
             with self._lock:
                 cur_stage = self.state.current_stage or ""
             parsed = parse_network_error(url, status, ctype, body_text, stage=cur_stage)
             if not parsed:
                 return
-            key = (parsed["code"], parsed["endpoint"], cur_stage)
-            now_mono = time.monotonic()
-            with self._lock:
-                prev_ts = self._net_err_dedup.get(key, 0.0)
-                if now_mono - prev_ts < 4.0:
-                    return
-                self._net_err_dedup[key] = now_mono
-                if len(self._net_err_dedup) > 128:
-                    self._net_err_dedup = {k: v for k, v in self._net_err_dedup.items() if now_mono - v < 60.0}
-                self.state.network_errors.append(parsed)
-                if len(self.state.network_errors) > 25:
-                    self.state.network_errors = self.state.network_errors[-25:]
-                if cur_stage and cur_stage in self.state.stage_states:
-                    out = self.state.stage_states[cur_stage].setdefault("output", {})
-                    stage_errs = list(out.get("network_errors") or [])
-                    stage_errs.append(parsed)
-                    out["network_errors"] = stage_errs[-10:]
-                    out["latest_error_code"] = parsed["code"]
-            self._emit(
-                "error",
-                f"[NET-ERR {parsed['code']}] HTTP {parsed['http_status']} {parsed['endpoint']} — {parsed['title']}: {parsed['message']}",
-                stage=cur_stage,
-            )
+            self._record_network_error(parsed, cur_stage)
         except Exception:
             pass
+
+    def _record_network_error(self, parsed: dict[str, Any], cur_stage: str) -> None:
+        key = (parsed["code"], parsed["endpoint"], cur_stage)
+        now_mono = time.monotonic()
+        with self._lock:
+            prev_ts = self._net_err_dedup.get(key, 0.0)
+            if now_mono - prev_ts < 4.0:
+                return
+            self._net_err_dedup[key] = now_mono
+            if len(self._net_err_dedup) > 128:
+                self._net_err_dedup = {k: v for k, v in self._net_err_dedup.items() if now_mono - v < 60.0}
+            self.state.network_errors.append(parsed)
+            if len(self.state.network_errors) > 25:
+                self.state.network_errors = self.state.network_errors[-25:]
+            if cur_stage and cur_stage in self.state.stage_states:
+                out = self.state.stage_states[cur_stage].setdefault("output", {})
+                stage_errs = list(out.get("network_errors") or [])
+                stage_errs.append(parsed)
+                out["network_errors"] = stage_errs[-10:]
+                out["latest_error_code"] = parsed["code"]
+        self._emit(
+            "error",
+            f"[NET-ERR {parsed['code']}] HTTP {parsed['http_status']} {parsed['endpoint']} — {parsed['title']}: {parsed['message']}",
+            stage=cur_stage,
+        )
 
     def _drive(self) -> None:
         sync_playwright = self._playwright_factory()
@@ -1604,7 +1629,7 @@ class FormSession:
                 self._page = page
                 if hasattr(page, "on"):
                     try:
-                        page.on("response", self._on_network_response)
+                        page.on("requestfinished", self._on_request_finished)
                     except Exception:
                         pass
 
@@ -2807,7 +2832,13 @@ class FormSession:
         # Submit CyberSource form (1st commit)
         commit = pframe.locator("input[type='submit'][name='commit']").first
         commit.scroll_into_view_if_needed(timeout=5000)
-        commit.click(timeout=15_000)
+        with self._lock:
+            pre_submit_err_count = len(self.state.network_errors)
+
+        try:
+            commit.click(timeout=15_000, no_wait_after=True)
+        except TypeError:
+            commit.click(timeout=15_000)
         shot_sub = self._capture_milestone(
             "payment_submitted",
             caption="Submitted CyberSource payment form",
@@ -2832,7 +2863,10 @@ class FormSession:
             try:
                 c2 = pframe2.locator("input[type='submit'][name='commit']").first
                 if c2.count() > 0 and c2.is_visible():
-                    c2.click(timeout=15_000)
+                    try:
+                        c2.click(timeout=15_000, no_wait_after=True)
+                    except TypeError:
+                        c2.click(timeout=15_000)
                     self._emit("info", "Clicked CyberSource confirmation button (commit #2)")
                     self._wait(4500)
             except Exception:
@@ -2855,6 +2889,30 @@ class FormSession:
                 raise _StageBlocked(
                     "Payment card declined or rejected by CyberSource",
                     "Inspect the decline modal in noVNC, try a different card, and retry stage3_payment.",
+                )
+
+            with self._lock:
+                new_errs = list(self.state.network_errors[pre_submit_err_count:])
+            fatal_net = next(
+                (
+                    e
+                    for e in reversed(new_errs)
+                    if str(e.get("category") or "")
+                    in ("payment_risk", "payment_decline", "payment_3ds", "payment_invalid", "risk_block", "signup_reject")
+                ),
+                None,
+            )
+            if fatal_net is not None:
+                # Allow modal 2.5s to settle before declaring blocked; verify success did not also appear
+                self._wait(2500)
+                _, ok_after, _ = self._find_in_any_frame(page, ("#ps-success-close-button",))
+                if ok_after is not None:
+                    close_btn = ok_after
+                    verified = True
+                    break
+                raise _StageBlocked(
+                    f"Payment rejected ({fatal_net.get('code')}): {fatal_net.get('title')} — {fatal_net.get('message')}",
+                    str(fatal_net.get("hint") or "Try another card (e.g. Visa) or proxy, then retry stage3_payment."),
                 )
 
             pf, pf_err = self._inspect_payment_frames(page)
@@ -2946,7 +3004,10 @@ class FormSession:
             )
 
         btn.scroll_into_view_if_needed(timeout=5000)
-        btn.click(timeout=15_000)
+        try:
+            btn.click(timeout=15_000, no_wait_after=True)
+        except TypeError:
+            btn.click(timeout=15_000)
         self._emit("info", "Clicked #startMyTrialBtn; waiting for final site response")
 
         end = time.monotonic() + (45.0 * max(0.05, self._wait_scale))
@@ -3028,40 +3089,64 @@ class FormSession:
             self._set(status="completed", detail=outcome_text, result_summary=outcome_text)
             self._emit("success", outcome_text, screenshot_id=shot["id"] if shot else "")
         elif outcome_status == "failed":
+            latest_net = self._latest_network_error("stage3_submit")
+            if latest_net is None and rejection_type == "abc_rejection":
+                latest_net = {
+                    "code": "ABC",
+                    "http_status": 200,
+                    "title": "OCI ABC · 账号注册/交易风控拒审",
+                    "category": "signup_reject",
+                    "endpoint": _safe_url(page.url or "") or "https://signup.oraclecloud.com/",
+                    "message": outcome_text[:220],
+                    "hint": "经典 OCI ABC 拒审错误（a/b/c 提示），建议切换银行卡或更换干净代理 IP 后重试。",
+                    "stage": "stage3_submit",
+                    "at": _utc_iso(),
+                }
+                self._record_network_error(latest_net, "stage3_submit")
             shot = self._capture_milestone(
                 "submit_failed",
                 caption=f"Final submission rejected ({rejection_type}): {outcome_text[:100]}",
                 stage="stage3_submit",
             )
-            self._set_stage_output(
-                "stage3_submit",
-                {
-                    "submitted": True,
-                    "outcome": "rejected",
-                    "rejection_type": rejection_type,
-                    "summary": outcome_text,
-                },
-            )
+            submit_out: dict[str, Any] = {
+                "submitted": True,
+                "outcome": "rejected",
+                "rejection_type": rejection_type,
+                "summary": outcome_text,
+            }
+            if latest_net is not None:
+                submit_out["latest_error_code"] = latest_net.get("code")
+                submit_out["network_error"] = latest_net
+            self._set_stage_output("stage3_submit", submit_out)
             shot_id = shot["id"] if shot else ""
             shot_url = shot["url"] if shot else ""
-            blocker = {
+            reason_display = outcome_text
+            if latest_net and latest_net.get("code") and f"[{latest_net['code']}]" not in reason_display:
+                reason_display = f"[{latest_net['code']}] {reason_display}"
+            blocker: dict[str, Any] = {
                 "stage": "stage3_submit",
-                "reason": outcome_text,
-                "hint": "Inspect the rejection message in noVNC or retry with a different card/proxy.",
+                "reason": reason_display,
+                "hint": str(
+                    (latest_net or {}).get("hint")
+                    or "Inspect the rejection message in noVNC or retry with a different card/proxy."
+                ),
                 "screenshot_id": shot_id,
                 "screenshot_url": shot_url,
                 "occurred_at": _utc_iso(),
             }
+            if latest_net is not None:
+                blocker["error_code"] = latest_net.get("code")
+                blocker["network_error"] = latest_net
             self._mark_stage_blocked(
                 "stage3_submit",
                 0,
                 blocker,
                 is_error=True,
-                error_text=outcome_text,
+                error_text=reason_display,
                 session_status="failed",
             )
-            self._set(result_summary=outcome_text)
-            self._emit("error", f"Final submission failed: {outcome_text}", screenshot_id=shot_id)
+            self._set(result_summary=reason_display)
+            self._emit("error", f"Final submission failed: {reason_display}", screenshot_id=shot_id)
         else:
             self._set(result_summary="Submitted; outcome unconfirmed")
             raise _StageBlocked(

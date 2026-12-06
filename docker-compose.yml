@@ -26,6 +26,10 @@ services:
     security_opt:
       - no-new-privileges:true
     shm_size: "1gb"
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 4096
     depends_on:
       mailhub:
         condition: service_healthy
