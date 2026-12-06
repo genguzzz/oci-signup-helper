@@ -63,6 +63,7 @@ const isErrorTone = computed(() => ['failed', 'error'].includes(props.status))
         style="flex-shrink: 0"
       />
       <span class="blocker-stage-pill">{{ stageName }}</span>
+      <span v-if="blocker?.error_code" class="blocker-code-pill mono">{{ blocker.error_code }}</span>
       <NTooltip trigger="hover" :style="{ maxWidth: '460px' }">
         <template #trigger>
           <span class="blocker-reason mono">{{ reasonText }}</span>
@@ -175,6 +176,18 @@ const isErrorTone = computed(() => ['failed', 'error'].includes(props.status))
 .blocker-strip--err .blocker-stage-pill {
   background: rgba(239, 68, 68, 0.16);
   color: #ef4444;
+}
+
+.blocker-code-pill {
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 1px 8px;
+  border-radius: 5px;
+  background: #dc2626;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
+  flex-shrink: 0;
 }
 
 .blocker-reason {

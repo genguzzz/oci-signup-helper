@@ -9,6 +9,7 @@ import signal
 import sys
 import threading
 
+from . import __version__
 from .browser_manager import BrowserManager
 from .cards import CardVault
 from .config import load_config
@@ -23,12 +24,16 @@ from .telegram_bot import TelegramBot, TelegramClient
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Self-hosted helper panel service")
+    parser.add_argument("--version", action="store_true", help="Print build version and exit")
     parser.add_argument(
         "--import-cards",
         metavar="PATH",
         help="Import cards from a local file (format: Name, Number, CVV, MM/YYYY) into the encrypted vault and exit",
     )
     args = parser.parse_args(argv)
+    if args.version:
+        print(__version__)
+        return 0
 
     cfg = load_config()
 

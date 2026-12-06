@@ -1,0 +1,141 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to build and attach binaries to (e.g. v1.1.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Pre-Release Verification & SPA Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Run Python compile, lint, security invariants & pytest
+        run: |
+          pip install -r requirements-dev.txt
+          python -m compileall -q selfhost_helper tools tests scripts
+          ruff check selfhost_helper tools tests scripts
+          python scripts/security_gate.py
+          python -m pytest -v
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build and test Vue SPA
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm test
+
+      - name: Upload built SPA bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+
+  build:
+    name: Build Linux Binary (${{ matrix.arch }})
+    needs: test
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Compile inside python:3.12-slim-bookworm so glibc (2.36) and Python ABI
+    # match the Docker runtime image identically across amd64 and arm64.
+    container:
+      image: python:3.12-slim-bookworm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download built Vue SPA bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Install PyInstaller build tools & runtime deps
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends binutils
+          pip install --no-cache-dir -r requirements.txt
+          pip install --no-cache-dir "pyinstaller>=6.10.0"
+
+      - name: Compile standalone binary & archive
+        env:
+          RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          python scripts/build_binary.py \
+            --version "$RELEASE_VERSION" \
+            --arch "${{ matrix.arch }}" \
+            --out-dir dist-release
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish:
+    name: Attest & Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Merge SHA-256 checksums
+        run: |
+          cat release-artifacts/checksums_*.txt | sort -k2 > release-artifacts/checksums.txt
+          rm -f release-artifacts/checksums_*.txt
+          cat release-artifacts/checksums.txt
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release-artifacts/*.tar.gz"
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/*.tar.gz release-artifacts/checksums.txt --clobber
+          else
+            gh release create "$TAG" release-artifacts/*.tar.gz release-artifacts/checksums.txt \
+              --title "oci-signup-helper $TAG" \
+              --generate-notes
+          fi

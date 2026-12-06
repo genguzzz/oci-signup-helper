@@ -16,6 +16,8 @@ services:
     env_file:
       - /etc/selfhost-helper/assist.env
     environment:
+      SELFHOST_VERSION: "${SELFHOST_VERSION:-latest}"
+      SELFHOST_MIRROR: "${SELFHOST_MIRROR:-}"
       SELFHOST_DATA_DIR: "/data"
       SELFHOST_NOVNC_EMBEDDED: "true"
       SELFHOST_NOVNC_URL: "http://127.0.0.1:6080/vnc.html"

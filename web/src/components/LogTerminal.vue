@@ -67,6 +67,15 @@ function shortStageTag(stage?: string): string {
   return stage.replace(/^stage\d+_/, '')
 }
 
+function extractNetErrCode(msg?: string): string {
+  const m = (msg || '').match(/^\[NET-ERR\s+([A-Za-z0-9_-]+)\]/)
+  return m ? m[1] : ''
+}
+
+function stripNetErrPrefix(msg?: string): string {
+  return (msg || '').replace(/^\[NET-ERR\s+[A-Za-z0-9_-]+\]\s*/, '')
+}
+
 function levelClass(level?: string): string {
   const lv = (level || 'info').toLowerCase()
   if (lv === 'error') return 'log-lvl--error'
@@ -177,14 +186,22 @@ async function copyAll() {
       <div v-if="filtered.length === 0" class="log-empty">
         暂无匹配日志
       </div>
-      <div v-for="(entry, idx) in filtered" :key="`${entry.at}-${idx}`" class="log-line">
+      <div
+        v-for="(entry, idx) in filtered"
+        :key="`${entry.at}-${idx}`"
+        class="log-line"
+        :class="{ 'log-line--neterr': Boolean(extractNetErrCode(entry.message)) }"
+      >
         <span class="log-time">{{ formatTime(entry.at) }}</span>
         <span class="log-lvl" :class="levelClass(entry.level)">
           {{ (entry.level || 'info').slice(0, 4).toUpperCase() }}
         </span>
         <span class="log-msg">
           <span v-if="entry.stage" class="log-stage">{{ shortStageTag(entry.stage) }}</span>
-          {{ entry.message }}
+          <span v-if="extractNetErrCode(entry.message)" class="log-neterr-chip mono">
+            {{ extractNetErrCode(entry.message) }}
+          </span>
+          {{ extractNetErrCode(entry.message) ? stripNetErrPrefix(entry.message) : entry.message }}
         </span>
         <button
           v-if="entry.screenshot_id"
@@ -296,6 +313,31 @@ async function copyAll() {
 .log-msg {
   color: #e2e8f0;
   white-space: nowrap;
+}
+
+.log-line--neterr {
+  background: rgba(220, 38, 38, 0.22);
+  border-left: 3px solid #ef4444;
+  padding-left: 6px;
+  border-radius: 3px;
+}
+
+.log-line--neterr .log-msg {
+  color: #fecaca;
+  font-weight: 600;
+}
+
+.log-neterr-chip {
+  display: inline-block;
+  background: #dc2626;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 10.5px;
+  padding: 0 6px;
+  border-radius: 4px;
+  margin-right: 6px;
+  letter-spacing: 0.04em;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.55);
 }
 
 .log-shot-btn {

@@ -12,6 +12,7 @@ import queue
 import re
 import select
 import socket
+import sys
 import threading
 import time
 import urllib.parse
@@ -38,7 +39,8 @@ log = logging.getLogger("selfhost_helper.server")
 SESSION_COOKIE = "selfhost_session"
 SESSION_TTL_SECONDS = 24 * 3600
 MAX_BODY_BYTES = 256 * 1024
-WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
+_BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+WEB_DIST_DIR = _BUNDLE_ROOT / "web" / "dist"
 
 SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 WS_KEY_RE = re.compile(r"^[A-Za-z0-9+/=]{16,64}$")

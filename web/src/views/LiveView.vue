@@ -42,6 +42,7 @@ import {
 } from '@/utils/format'
 import StagePipeline from '@/components/StagePipeline.vue'
 import BlockerBanner from '@/components/BlockerBanner.vue'
+import NetworkErrorAlert from '@/components/NetworkErrorAlert.vue'
 import LogTerminal from '@/components/LogTerminal.vue'
 import ScreenshotLightbox from '@/components/ScreenshotLightbox.vue'
 import OpenLinkModal from '@/components/OpenLinkModal.vue'
@@ -167,6 +168,13 @@ const stageStates = computed<Record<string, StageState>>(() => {
 const activeBlocker = computed<Blocker | null>(() => {
   if (focusedSession.value) return focusedSession.value.blocker || null
   return selectedTask.value?.blocker || null
+})
+
+const activeNetworkErrors = computed(() => {
+  if (focusedSession.value?.network_errors?.length) return focusedSession.value.network_errors
+  if (selectedTask.value?.network_errors?.length) return selectedTask.value.network_errors
+  if (activeBlocker.value?.network_error) return [activeBlocker.value.network_error]
+  return []
 })
 
 const showBlockerStrip = computed(() => {
@@ -610,6 +618,12 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
             <span class="meta-pill mono">{{ displayProxyPill }}</span>
           </div>
         </div>
+
+        <!-- Prominent OCI / CyberSource Network Error Diagnostic Banner -->
+        <NetworkErrorAlert
+          v-if="activeNetworkErrors.length > 0 && heroTab === 'vnc'"
+          :errors="activeNetworkErrors"
+        />
 
         <!-- Slim 1-row Blocker Strip -->
         <BlockerBanner

@@ -1,58 +1,39 @@
 name: docker
 
+# Runtime image ghcr.io/<owner>/oci-signup-helper:latest (modeled on genguzzz/sbpanel).
+# It holds NO application code: the entrypoint downloads the latest verified release binary
+# on container start (SELFHOST_VERSION pins one). Thus code releases do NOT rebuild Docker —
+# only changes to Dockerfile, deploy/docker-entrypoint.sh, or manual dispatch trigger a build.
+
 on:
   push:
     branches: ["main"]
-    tags: ["v*"]
+    paths:
+      - "Dockerfile"
+      - "deploy/docker-entrypoint.sh"
+      - ".github/workflows/docker.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: Pre-Publish Verification
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Install Python test deps
-        run: pip install -r requirements-dev.txt
-
-      - name: Run compile, security invariants & pytest
-        run: |
-          python -m compileall -q selfhost_helper tools tests scripts
-          python scripts/security_gate.py
-          python -m pytest -v
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: web/package-lock.json
-
-      - name: Build and test Vue SPA
-        working-directory: web
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-          npm test
-
   image:
-    name: Build, Scan & Publish Multi-Arch Image
-    needs: test
+    name: Build, Scan & Publish Runtime Image
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
       security-events: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate entrypoint script syntax
+        run: bash -n deploy/docker-entrypoint.sh
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -68,22 +49,29 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' }}
+            type=raw,value=latest
+            type=sha,prefix=runtime-
 
-      - uses: docker/build-push-action@v6
+      - id: push
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Trivy container image vulnerability scan
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Trivy runtime image scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ghcr.io/${{ github.repository }}:latest

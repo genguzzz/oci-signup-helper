@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 from . import captcha_solver as cs
 from .catalog import CARD_BRANDS, country_defaults, region_search_query
 from .mcp_captcha import BrowserCommandQueue
+from .net_errors import parse_network_error, should_inspect_response
 from .targets import site_agreement_label, site_done_host, site_page_url, site_welcome_marker
 
 log = logging.getLogger("selfhost_helper.browser")
@@ -259,6 +260,7 @@ class BrowserState:
     completed_stages: list[str] = field(default_factory=list)
     stage_states: dict[str, dict[str, Any]] = field(default_factory=_make_initial_stage_states)
     blocker: dict[str, Any] | None = None
+    network_errors: list[dict[str, Any]] = field(default_factory=list)
     screenshots: list[dict[str, Any]] = field(default_factory=list)
     log: list[dict[str, str]] = field(default_factory=list)
     updated_at: str = field(default_factory=_utc_iso)
@@ -290,6 +292,7 @@ class BrowserState:
             "completed_stages": list(self.completed_stages),
             "stage_states": stage_states_copy,
             "blocker": dict(self.blocker) if isinstance(self.blocker, dict) else None,
+            "network_errors": [dict(e) for e in self.network_errors[-25:]],
             "screenshots": [dict(s) for s in self.screenshots],
             "log": [dict(entry) for entry in self.log[-MAX_LOG_ENTRIES:]],
             "updated_at": self.updated_at,
@@ -400,6 +403,7 @@ class FormSession:
         self._browser: Any = None
         self._verify_ts_ms: int = 0
         self._verification_link: str = ""
+        self._net_err_dedup: dict[tuple[str, str, str], float] = {}
 
     # -------------------------------------------------------------- properties
 
@@ -1490,6 +1494,63 @@ class FormSession:
                 return len(STAGES) - 1
         return None
 
+    def _latest_network_error(self, stage_id: str = "") -> dict[str, Any] | None:
+        with self._lock:
+            if stage_id:
+                for item in reversed(self.state.network_errors):
+                    if item.get("stage") == stage_id:
+                        return dict(item)
+            if self.state.network_errors:
+                return dict(self.state.network_errors[-1])
+        return None
+
+    def _on_network_response(self, response: Any) -> None:
+        """Observe live Playwright network responses and record redacted OCI/payment error codes."""
+        try:
+            url = str(getattr(response, "url", "") or "")
+            status = int(getattr(response, "status", 0) or 0)
+            headers = getattr(response, "headers", None) or {}
+            ctype = ""
+            if isinstance(headers, dict):
+                ctype = str(headers.get("content-type") or headers.get("Content-Type") or "")
+            if not should_inspect_response(url, status, ctype):
+                return
+            body_text = ""
+            try:
+                body_text = str(response.text() or "")[:32768]
+            except Exception:
+                body_text = ""
+            with self._lock:
+                cur_stage = self.state.current_stage or ""
+            parsed = parse_network_error(url, status, ctype, body_text, stage=cur_stage)
+            if not parsed:
+                return
+            key = (parsed["code"], parsed["endpoint"], cur_stage)
+            now_mono = time.monotonic()
+            with self._lock:
+                prev_ts = self._net_err_dedup.get(key, 0.0)
+                if now_mono - prev_ts < 4.0:
+                    return
+                self._net_err_dedup[key] = now_mono
+                if len(self._net_err_dedup) > 128:
+                    self._net_err_dedup = {k: v for k, v in self._net_err_dedup.items() if now_mono - v < 60.0}
+                self.state.network_errors.append(parsed)
+                if len(self.state.network_errors) > 25:
+                    self.state.network_errors = self.state.network_errors[-25:]
+                if cur_stage and cur_stage in self.state.stage_states:
+                    out = self.state.stage_states[cur_stage].setdefault("output", {})
+                    stage_errs = list(out.get("network_errors") or [])
+                    stage_errs.append(parsed)
+                    out["network_errors"] = stage_errs[-10:]
+                    out["latest_error_code"] = parsed["code"]
+            self._emit(
+                "error",
+                f"[NET-ERR {parsed['code']}] HTTP {parsed['http_status']} {parsed['endpoint']} — {parsed['title']}: {parsed['message']}",
+                stage=cur_stage,
+            )
+        except Exception:
+            pass
+
     def _drive(self) -> None:
         sync_playwright = self._playwright_factory()
 
@@ -1541,6 +1602,11 @@ class FormSession:
                 )
                 page = ctx.new_page()
                 self._page = page
+                if hasattr(page, "on"):
+                    try:
+                        page.on("response", self._on_network_response)
+                    except Exception:
+                        pass
 
                 current_idx = STAGES.index(self.start_stage)
                 while not self._stop_event.is_set():
@@ -1624,6 +1690,14 @@ class FormSession:
                             "screenshot_url": shot_url,
                             "occurred_at": _utc_iso(),
                         }
+                        latest_net = self._latest_network_error(stage_id)
+                        if latest_net:
+                            blocker["error_code"] = latest_net["code"]
+                            blocker["network_error"] = latest_net
+                            if latest_net["code"] not in blocker["reason"]:
+                                blocker["reason"] = f"[{latest_net['code']}] {blocker['reason']}"
+                            if not blk.hint:
+                                blocker["hint"] = latest_net["hint"]
                         self._mark_stage_blocked(stage_id, duration_ms, blocker, is_error=False)
                         self._emit(
                             "warn",

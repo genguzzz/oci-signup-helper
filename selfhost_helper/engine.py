@@ -1505,6 +1505,8 @@ class TaskEngine:
                 if "blocker" in bstate:
                     blocker = bstate["blocker"]
                     task["blocker"] = dict(blocker) if isinstance(blocker, dict) else blocker
+                if isinstance(bstate.get("network_errors"), list):
+                    task["network_errors"] = list(bstate["network_errors"])[-25:]
                 if bstate.get("result_summary"):
                     task["result_summary"] = str(bstate["result_summary"])
                 if bstate.get("error"):
@@ -1541,6 +1543,8 @@ class TaskEngine:
                     if "blocker" in bstate:
                         blocker = bstate["blocker"]
                         matched_run["blocker"] = dict(blocker) if isinstance(blocker, dict) else blocker
+                    if isinstance(bstate.get("network_errors"), list):
+                        matched_run["network_errors"] = list(bstate["network_errors"])[-25:]
                     if isinstance(bstate.get("log"), list):
                         matched_run["logs"] = list(bstate["log"])[-MAX_RUN_LOGS:]
                     if isinstance(bstate.get("screenshots"), list):

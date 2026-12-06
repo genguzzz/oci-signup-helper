@@ -32,6 +32,8 @@ services:
     ports:
       - "127.0.0.1:8098:8098"
     environment:
+      SELFHOST_VERSION: "${SELFHOST_VERSION:-latest}"
+      SELFHOST_MIRROR: "${SELFHOST_MIRROR:-}"
       SELFHOST_LISTEN: "0.0.0.0:8098"
       SELFHOST_ALLOW_NON_LOCAL: "true"
       SELFHOST_PASSWORD: "${SELFHOST_PASSWORD:?SELFHOST_PASSWORD (>=8 chars) is required}"

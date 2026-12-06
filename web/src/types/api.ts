@@ -28,10 +28,24 @@ export interface StageState {
   output?: Record<string, unknown>
 }
 
+export interface NetworkErrorEntry {
+  code: string
+  http_status: number
+  title: string
+  category: string
+  endpoint: string
+  message: string
+  hint?: string
+  stage?: string
+  at: string
+}
+
 export interface Blocker {
   stage: string
   reason: string
   hint: string
+  error_code?: string
+  network_error?: NetworkErrorEntry | null
   screenshot_id?: string | null
   screenshot_url?: string | null
   occurred_at?: string | null
@@ -66,6 +80,7 @@ export interface BrowserState {
   completed_stages: string[]
   stage_states: Record<string, StageState>
   blocker: Blocker | null
+  network_errors?: NetworkErrorEntry[]
   screenshots: ScreenshotMeta[]
   log: LogEntry[]
   updated_at: string | null
@@ -186,6 +201,7 @@ export interface TaskItem {
   completed_stages?: string[]
   stage_states?: Record<string, StageState>
   blocker?: Blocker | null
+  network_errors?: NetworkErrorEntry[]
   result_summary?: string
   error?: string
   profile: TaskProfile
