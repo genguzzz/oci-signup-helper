@@ -58,7 +58,16 @@ COPY selfhost_helper/ ./selfhost_helper/
 COPY tools/live_debug.py tools/cards_vault.py tools/create_task.py ./tools/
 COPY --from=web-builder /src/web/dist ./web/dist
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh && mkdir -p /data
+RUN groupadd -g 1000 appuser \
+    && useradd -m -u 1000 -g 1000 -s /bin/bash appuser \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh \
+    && mkdir -p /data /tmp/.X11-unix \
+    && chmod 1777 /tmp/.X11-unix \
+    && chmod -R a+rX /ms-playwright \
+    && chown -R appuser:appuser /app /data
+
+USER appuser
+ENV HOME=/home/appuser
 
 VOLUME ["/data"]
 EXPOSE 8098
