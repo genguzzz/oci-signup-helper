@@ -12,9 +12,9 @@ RUN npm run build
 FROM python:3.12-slim-bookworm AS runtime
 
 ARG VERSION=dev
-LABEL org.opencontainers.image.title="selfhost-helper" \
-      org.opencontainers.image.description="Self-hosted multi-session form automation panel with Vue 3 SPA, noVNC live view, and OpenAI/Anthropic Vision hCaptcha solver" \
-      org.opencontainers.image.source="https://github.com/genguzzz/selfhost-helper" \
+LABEL org.opencontainers.image.title="oci-signup-helper" \
+      org.opencontainers.image.description="Self-hosted multi-session OCI signup & form automation panel with Vue 3 SPA, noVNC live view, and OpenAI/Anthropic Vision hCaptcha solver" \
+      org.opencontainers.image.source="https://github.com/genguzzz/oci-signup-helper" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="MIT"
 

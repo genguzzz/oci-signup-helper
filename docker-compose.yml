@@ -17,11 +17,11 @@ services:
     networks:
       - selfhost-net
 
-  selfhost-helper:
-    image: ghcr.io/genguzzz/selfhost-helper:latest
+  oci-signup-helper:
+    image: ghcr.io/genguzzz/oci-signup-helper:latest
     # Uncomment to build locally instead of pulling from GHCR:
     # build: .
-    container_name: selfhost-helper
+    container_name: oci-signup-helper
     restart: unless-stopped
     shm_size: "1gb"
     depends_on:

@@ -5,9 +5,9 @@
 #   docker compose -f docker-compose.host.yml up -d
 
 services:
-  selfhost-helper:
-    image: ghcr.io/genguzzz/selfhost-helper:latest
-    container_name: selfhost-helper
+  oci-signup-helper:
+    image: ghcr.io/genguzzz/oci-signup-helper:latest
+    container_name: oci-signup-helper
     restart: unless-stopped
     network_mode: host
     shm_size: "1gb"

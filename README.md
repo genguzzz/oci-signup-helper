@@ -1,6 +1,6 @@
-# selfhost-helper
+# oci-signup-helper
 
-A self-hosted, human-in-the-loop browser form automation panel with a Vue 3 + Naive UI workspace, encrypted card & resource vaults, concurrent Patchright Chromium sessions, embedded noVNC live takeover, and direct OpenAI / Anthropic Vision API hCaptcha solving.
+A self-hosted, human-in-the-loop OCI signup & browser form automation panel with a Vue 3 + Naive UI workspace, encrypted card & resource vaults, concurrent Patchright Chromium sessions, embedded noVNC live takeover, and direct OpenAI / Anthropic Vision API hCaptcha solving.
 
 ---
 
@@ -23,8 +23,8 @@ The recommended full-stack setup runs `selfhost-helper` alongside [mailhub-oss](
 ### 1. Prepare environment file
 
 ```bash
-git clone https://github.com/genguzzz/selfhost-helper.git
-cd selfhost-helper
+git clone https://github.com/genguzzz/oci-signup-helper.git
+cd oci-signup-helper
 cp .env.example .env
 chmod 600 .env
 ```
@@ -101,7 +101,7 @@ python tools/live_debug.py screenshot --out /tmp/live.png
 Inside Docker:
 
 ```bash
-docker exec selfhost-helper python tools/live_debug.py --env-file /dev/null sessions
+docker exec oci-signup-helper python tools/live_debug.py --env-file /dev/null sessions
 ```
 
 ---
