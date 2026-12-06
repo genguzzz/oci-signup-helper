@@ -179,9 +179,23 @@ def test_scheduler_modes_and_cron_evaluation() -> None:
     s_daily = normalize_schedule({"enabled": True, "mode": "daily", "daily_time": "08:15"}, now=now)
     assert s_daily["next_run_at"] == "2026-12-07T08:15:00Z"
 
-    # Cron schedule (every day at 14:00)
+    # Cron schedule (every day at 14:00, and wrap from Sunday -> Monday for wildcard dow '*')
     nxt = next_cron_time("0 14 * * *", now)
     assert nxt == datetime(2026, 12, 6, 14, 0, 0, tzinfo=timezone.utc)
+    # 2026-12-06 is Sunday; wildcard dow '*' must advance to Monday 2026-12-07, NOT next Sunday!
+    sun_evening = datetime(2026, 12, 6, 19, 10, 0, tzinfo=timezone.utc)
+    assert next_cron_time("0 4,12 * * *", sun_evening) == datetime(2026, 12, 7, 4, 0, 0, tzinfo=timezone.utc)
+    assert next_cron_time("0 16,20 * * *", sun_evening) == datetime(2026, 12, 6, 20, 0, 0, tzinfo=timezone.utc)
+    assert next_cron_time("0 16,20 * * *", datetime(2026, 12, 6, 20, 0, 0, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 7, 16, 0, 0, tzinfo=timezone.utc
+    )
+    # Explicit Sunday=7 and range 5-7 (Fri, Sat, Sun)
+    assert next_cron_time("0 9 * * 7", datetime(2026, 12, 7, 0, 0, 0, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 13, 9, 0, 0, tzinfo=timezone.utc
+    )
+    assert next_cron_time("0 9 * * 5-7", datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 11, 9, 0, 0, tzinfo=timezone.utc
+    )
 
     # Cron step & max_runs
     s_cron = normalize_schedule({"enabled": True, "mode": "cron", "cron": "*/15 * * * *", "max_runs": 2}, now=now)

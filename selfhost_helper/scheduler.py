@@ -72,7 +72,7 @@ def _parse_cron_field(expr: str, lo: int, hi: int, *, dow: bool = False) -> set[
             base = part
 
         if base == "*":
-            start, end = lo, hi
+            start, end = lo, (6 if dow else hi)
         elif "-" in base:
             a, b = base.split("-", 1)
             if not (a.isdigit() and b.isdigit()):
@@ -83,11 +83,6 @@ def _parse_cron_field(expr: str, lo: int, hi: int, *, dow: bool = False) -> set[
                 raise ScheduleError(f"invalid cron token {part!r}")
             start = end = int(base)
 
-        if dow:
-            if start == 7:
-                start = 0
-            if end == 7:
-                end = 0
         if start < lo or end > hi or start > end:
             raise ScheduleError(f"cron value out of range ({lo}-{hi}) in {part!r}")
         for v in range(start, end + 1, step):
