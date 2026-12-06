@@ -99,9 +99,15 @@ def _parse_bool(raw: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _assert_no_ctrl_or_ws(val: str, name: str) -> None:
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in val):
+        raise ValueError(f"{name} must not contain whitespace or control characters")
+
+
 def _validate_service_url(raw: str, name: str, *, allow_non_local: bool = False) -> str:
     if not raw:
         return ""
+    _assert_no_ctrl_or_ws(raw, name)
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError(f"{name} must use http or https")
@@ -115,6 +121,7 @@ def _validate_service_url(raw: str, name: str, *, allow_non_local: bool = False)
 def _validate_http_url(raw: str, name: str) -> str:
     if not raw:
         return ""
+    _assert_no_ctrl_or_ws(raw, name)
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError(f"{name} must be a valid http or https URL")
@@ -143,6 +150,7 @@ def validate_loopback_proxy_url(
         if allow_empty:
             return ""
         raise ValueError("proxy URL is required")
+    _assert_no_ctrl_or_ws(val, "proxy URL")
     parsed = urlparse(val)
     if parsed.scheme not in {"socks5", "socks5h", "http", "https"}:
         raise ValueError("proxy URL must use socks5, socks5h, http, or https")
@@ -159,6 +167,7 @@ def _validate_proxy_url(raw: str, name: str = "TELEGRAM_PROXY_URL") -> str:
     val = raw.strip()
     if not val:
         return ""
+    _assert_no_ctrl_or_ws(val, name)
     parsed = urlparse(val)
     if parsed.scheme not in {"socks5", "socks5h", "http", "https"}:
         raise ValueError(f"{name} must use socks5, socks5h, http, or https")

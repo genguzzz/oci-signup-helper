@@ -11,6 +11,8 @@ CARD_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 # Matches common secret/token formats in log strings.
 TELEGRAM_TOKEN_RE = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{20,}\b")
 BEARER_RE = re.compile(r"(Bearer\s+)[^\s\"']+", re.IGNORECASE)
+API_KEY_HEADER_RE = re.compile(r"(x-api-key\s*[:=]\s*)[^\s\"',;]+", re.IGNORECASE)
+SK_TOKEN_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
 EMAIL_RE = re.compile(r"\b([A-Za-z0-9._%+-]{1,2})[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
 PHONE_RE = re.compile(r"\+\d[\d\s\-()]{7,}\d")
 
@@ -64,6 +66,8 @@ def redact_text(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
             out = out.replace(secret, "[REDACTED]")
     out = TELEGRAM_TOKEN_RE.sub("[REDACTED_BOT_TOKEN]", out)
     out = BEARER_RE.sub(r"\1[REDACTED]", out)
+    out = API_KEY_HEADER_RE.sub(r"\1[REDACTED]", out)
+    out = SK_TOKEN_RE.sub("[REDACTED_KEY]", out)
     out = CARD_CANDIDATE_RE.sub(
         lambda m: "[REDACTED_CARD]" if luhn_valid(re.sub(r"\D", "", m.group(0))) else m.group(0),
         out,

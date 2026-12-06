@@ -2,17 +2,22 @@
 
 Kept strictly separate from the automation engine (`browser_engine.py`,
 `captcha_solver.py`, `mcp_captcha.py`) so production automation stays 100%
-native Playwright Locator/Frame driven (zero JS evaluate), while operators and
-debugging skills can inspect frames, capture fast compressed JPEG base64
-snapshots, run inline Python Playwright scripts, or evaluate JS on demand.
+native Playwright Locator/Frame driven (zero JS evaluate), while local loopback
+operators can inspect frames and capture compressed JPEG base64 snapshots.
+
+Security:
+- Arbitrary Python execution (`exec_python`) is intentionally unsupported.
+- `eval_js` is disabled by default and requires explicit `SELFHOST_DEBUG_EVAL=true`.
+- All HTTP debug endpoints are additionally restricted to direct loopback peers
+  in `server.py`.
 """
 
 from __future__ import annotations
 
 import base64
-import contextlib
 import io
 import json
+import os
 from typing import Any
 
 from . import captcha_solver as cs
@@ -145,8 +150,12 @@ def capture_compressed_b64(
     }
 
 
+def _debug_eval_enabled() -> bool:
+    return os.environ.get("SELFHOST_DEBUG_EVAL", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def run_extended_debug_action(session: Any, page: Any, payload: dict[str, Any]) -> dict[str, Any] | None:
-    """Handle extended live debug actions (`screenshot_b64`, `eval_js`, `exec_python`).
+    """Handle extended live debug actions (`screenshot_b64`, opt-in `eval_js`).
 
     Returns None when `action` is not handled here so the caller falls through
     to standard native actions (`query`, `click`, `fill`, `text`, etc.).
@@ -167,6 +176,8 @@ def run_extended_debug_action(session: Any, page: Any, payload: dict[str, Any]) 
         )
 
     if action == "eval_js":
+        if not _debug_eval_enabled():
+            raise ValueError("eval_js is disabled (set SELFHOST_DEBUG_EVAL=true to opt in)")
         script = str(payload.get("script") or payload.get("expression") or "").strip()
         if not script:
             raise ValueError("script is required for eval_js")
@@ -186,27 +197,6 @@ def run_extended_debug_action(session: Any, page: Any, payload: dict[str, Any]) 
         }
 
     if action == "exec_python":
-        code = str(payload.get("code") or payload.get("script") or "").strip()
-        if not code:
-            raise ValueError("code is required for exec_python")
-        buf = io.StringIO()
-        ns: dict[str, Any] = {
-            "page": page,
-            "frames": list(page.frames) if hasattr(page, "frames") else [page],
-            "browser": getattr(session, "_browser", None),
-            "session": session,
-            "cs": cs,
-            "result": None,
-        }
-        with contextlib.redirect_stdout(buf):
-            exec(compile(code, "<live-debug>", "exec"), ns, ns)  # noqa: S102 - admin-only live debugger
-        stdout = buf.getvalue()[:8000]
-        session._emit("info", f"[debug] Executed exec_python snippet ({len(code)} chars)")
-        return {
-            "ok": True,
-            "action": "exec_python",
-            "stdout": stdout,
-            "result": _json_safe(ns.get("result")),
-        }
+        raise ValueError("exec_python is permanently disabled for security")
 
     return None

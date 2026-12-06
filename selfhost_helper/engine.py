@@ -533,12 +533,12 @@ class TaskEngine:
             allow_empty=True,
             allow_non_local=self.cfg.allow_non_local,
         )
-        cmd = ["curl", "-sS", "--max-time", "10", "https://ipinfo.io/json"]
+        cmd = ["curl", "-sS", "--max-time", "10", "--", "https://ipinfo.io/json"]
         if cleaned:
-            cmd = ["curl", "-sS", "--max-time", "10", "--proxy", cleaned, "https://ipinfo.io/json"]
+            cmd = ["curl", "-sS", "--max-time", "10", "--proxy", cleaned, "--", "https://ipinfo.io/json"]
         t0 = time.monotonic()
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=12)
         except Exception as exc:
             raise RuntimeError(f"proxy test failed: {exc}") from None
         latency_ms = int((time.monotonic() - t0) * 1000)
@@ -1401,9 +1401,30 @@ class TaskEngine:
         return meta
 
     def open_task_link(self, task_id: str, url: str) -> dict[str, Any]:
+        import ipaddress
+        from urllib.parse import urlparse
+
+        from .config import LOCAL_HOSTS
+        from .targets import site_link_host
+
         cleaned = (url or "").strip()
-        if not cleaned.startswith("http"):
-            raise ValidationError("please provide a valid http/https verification link")
+        if not cleaned or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
+            raise ValidationError("please provide a valid https verification link")
+        parsed = urlparse(cleaned)
+        host = (parsed.hostname or "").lower().strip("[]")
+        if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+            raise ValidationError("verification link must be a valid https URL without credentials")
+        if host in LOCAL_HOSTS:
+            raise ValidationError("verification link cannot target loopback hosts")
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                raise ValidationError("verification link cannot target private or internal IPs")
+        except ValueError:
+            pass
+        allowed_host = site_link_host()
+        if allowed_host and host != allowed_host and not host.endswith("." + allowed_host):
+            raise ValidationError(f"verification link host must belong to {allowed_host}")
         if not self._browser or self._browser_session_snapshot(task_id).get("task_id") != task_id:
             raise ConflictError("No live browser session exists for this task")
         self._browser.provide_verification_link(cleaned, task_id=task_id)

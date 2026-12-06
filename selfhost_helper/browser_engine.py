@@ -62,6 +62,33 @@ STAGES: tuple[str, ...] = (
 )
 
 ACTIVE_STATUSES = ("starting", "running", "awaiting_human", "paused")
+
+
+def _validate_debug_goto_url(raw_url: str) -> str:
+    """Validate a debug `goto` target URL to prevent SSRF to internal/metadata services."""
+    import ipaddress
+
+    url = (raw_url or "").strip()
+    if not url or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError("url must not contain whitespace or control characters")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().strip("[]")
+    if parsed.scheme not in ("http", "https") or not host:
+        raise ValueError("url must start with http:// or https://")
+    if parsed.username or parsed.password:
+        raise ValueError("url must not contain embedded credentials")
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "metadata.google.internal"):
+        raise ValueError("debug goto cannot target local or metadata hosts")
+    ip = None
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (
+        ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+    ):
+        raise ValueError("debug goto cannot target private or internal IPs")
+    return url
 MAX_LOG_ENTRIES = 150
 
 # Shared mutex so concurrent FormSessions serialize access to the shared captcha bridge.
@@ -883,9 +910,7 @@ class FormSession:
             return {"ok": True, "action": "screenshot", "screenshot": meta}
 
         if action == "goto":
-            url = str(payload.get("url") or "").strip()
-            if not url.startswith(("http://", "https://")):
-                raise ValueError("url must start with http:// or https://")
+            url = _validate_debug_goto_url(str(payload.get("url") or ""))
             page.goto(url, wait_until="domcontentloaded", timeout=max(timeout_ms, 30_000))
             safe = _safe_url(url)
             self._emit("info", f"[debug] Navigated to {safe}")

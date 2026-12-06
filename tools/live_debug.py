@@ -130,13 +130,10 @@ def main() -> None:
     p_snap.add_argument("--out", default="", help="Decode base64 JPEG to this file instead of printing base64")
     p_snap.add_argument("--raw-b64", action="store_true", help="Print raw base64 string only (for piping to local decode)")
 
-    p_eval = sub.add_parser("eval", help="Evaluate a JavaScript expression in a live frame (debug only)")
+    p_eval = sub.add_parser("eval", help="Evaluate a JavaScript expression in a live frame (requires SELFHOST_DEBUG_EVAL=true)")
     p_eval.add_argument("script")
     p_eval.add_argument("--frame-index", type=int, default=None)
     p_eval.add_argument("--frame-url", default="")
-
-    p_exec = sub.add_parser("exec", help="Execute a Python Playwright snippet on the live browser thread (page/frames/session/result)")
-    p_exec.add_argument("code")
 
     p_start = sub.add_parser("start", help="Start a task (optionally from a specific stage)")
     p_start.add_argument("task_id")
@@ -294,20 +291,6 @@ def main() -> None:
                     "script": args.script,
                     "frame_index": args.frame_index,
                     "frame_url_contains": args.frame_url,
-                },
-            )
-        )
-        return
-
-    if args.cmd == "exec":
-        _pp(
-            client.request(
-                "POST",
-                "/api/browser/debug/action",
-                {
-                    "task_id": tid,
-                    "action": "exec_python",
-                    "code": args.code,
                 },
             )
         )

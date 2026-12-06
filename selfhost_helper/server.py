@@ -41,6 +41,11 @@ MAX_BODY_BYTES = 256 * 1024
 WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 
 SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+WS_KEY_RE = re.compile(r"^[A-Za-z0-9+/=]{16,64}$")
+WS_VERSION_RE = re.compile(r"^\d{1,3}$")
+WS_PROTO_RE = re.compile(r"^[A-Za-z0-9_., -]{1,128}$")
+MAX_SSE_CLIENTS = 32
+MAX_LIMITER_IPS = 4096
 
 EXTRA_MIME_TYPES: dict[str, str] = {
     ".html": "text/html; charset=utf-8",
@@ -101,16 +106,29 @@ class LoginLimiter:
         self.max_attempts = max_attempts
         self.window = window_seconds
 
+    def _prune_unlocked(self, now: float) -> None:
+        stale = [k for k, ts in self._attempts.items() if not any(now - t < self.window for t in ts)]
+        for k in stale:
+            self._attempts.pop(k, None)
+        if len(self._attempts) > MAX_LIMITER_IPS:
+            # Evict oldest-tracked keys to cap memory under IP-flooding
+            for k in list(self._attempts.keys())[: len(self._attempts) - MAX_LIMITER_IPS]:
+                self._attempts.pop(k, None)
+
     def allowed(self, key: str) -> bool:
         now = time.monotonic()
         with self._lock:
             hits = [t for t in self._attempts.get(key, []) if now - t < self.window]
-            self._attempts[key] = hits
+            if hits:
+                self._attempts[key] = hits
+            else:
+                self._attempts.pop(key, None)
             return len(hits) < self.max_attempts
 
     def record_failure(self, key: str) -> None:
         now = time.monotonic()
         with self._lock:
+            self._prune_unlocked(now)
             hits = [t for t in self._attempts.get(key, []) if now - t < self.window]
             hits.append(now)
             self._attempts[key] = hits
@@ -139,6 +157,8 @@ class AssistantHTTPServer(ThreadingHTTPServer):
         self.streams_closed = threading.Event()
         self._novnc_cache_lock = threading.Lock()
         self._novnc_cache: dict[str, tuple[int, str, bytes]] = {}
+        self._sse_lock = threading.Lock()
+        self._sse_active = 0
         super().__init__((cfg.listen_host, cfg.listen_port), RequestHandler)
 
     def close_streams(self) -> None:
@@ -179,7 +199,50 @@ class RequestHandler(BaseHTTPRequestHandler):
         log.info("http %s", fmt % args)
 
     def _client_ip(self) -> str:
-        return self.headers.get("X-Real-IP") or self.client_address[0]
+        peer = self.client_address[0]
+        # Only trust reverse-proxy X-Real-IP when the direct TCP peer is loopback.
+        if peer in ("127.0.0.1", "::1"):
+            real_ip = (self.headers.get("X-Real-IP") or "").strip()
+            if real_ip and len(real_ip) <= 64 and not any(c.isspace() for c in real_ip):
+                return real_ip
+        return peer
+
+    def _is_direct_loopback(self) -> bool:
+        """True only for direct local loopback callers (not proxied through nginx/reverse proxy)."""
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return False
+        for hdr in ("X-Forwarded-For", "X-Real-IP", "Forwarded"):
+            if self.headers.get(hdr):
+                return False
+        return True
+
+    def _require_direct_loopback_debug(self) -> bool:
+        if not self._is_direct_loopback():
+            self._send_error_json(403, "debug API is restricted to direct local loopback connections")
+            return False
+        return True
+
+    def _check_same_origin(self) -> bool:
+        """Defense-in-depth CSRF check on state-changing requests."""
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if fetch_site == "cross-site":
+            self._send_error_json(403, "cross-site request rejected")
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            o_netloc = (urlparse(origin).netloc or "").lower()
+            allowed: set[str] = set()
+            host_hdr = (self.headers.get("Host") or "").strip().lower()
+            if host_hdr:
+                allowed.add(host_hdr)
+            if self.server.cfg.public_url:
+                pub_netloc = (urlparse(self.server.cfg.public_url).netloc or "").lower()
+                if pub_netloc:
+                    allowed.add(pub_netloc)
+            if not o_netloc or o_netloc not in allowed:
+                self._send_error_json(403, "origin mismatch")
+                return False
+        return True
 
     def _security_headers(self, *, allow_novnc: bool = False) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -332,6 +395,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                     self._send_json(200, {"browser": br, "sessions": sessions})
                     return
                 if path == "/api/browser/debug/inspect":
+                    if not self._require_direct_loopback_debug():
+                        return
                     if not self.server.browser:
                         self._send_error_json(404, "browser not enabled")
                         return
@@ -371,9 +436,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._send_error_json(404, str(exc))
             except ConflictError as exc:
                 self._send_error_json(409, str(exc))
-            except Exception as exc:
+            except Exception:
                 log.exception("GET %s failed", path)
-                self._send_error_json(500, str(exc)[:200])
+                self._send_error_json(500, "internal server error")
             return
 
         self._serve_static(path)
@@ -382,11 +447,15 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
+        if not self._check_same_origin():
+            return
         try:
             if path == "/api/login":
                 self._handle_login()
                 return
             if path == "/api/logout":
+                if not self._require_auth():
+                    return
                 self._handle_logout()
                 return
 
@@ -607,6 +676,8 @@ class RequestHandler(BaseHTTPRequestHandler):
 
             # ---- Browser / Purge ----
             if path == "/api/browser/debug/action":
+                if not self._require_direct_loopback_debug():
+                    return
                 if not self.server.browser:
                     raise ValidationError("browser not enabled")
                 body = self._read_json()
@@ -672,6 +743,8 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         path = urlparse(self.path).path
+        if not self._check_same_origin():
+            return
         if not self._require_auth():
             return
         try:
@@ -764,6 +837,8 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         path = urlparse(self.path).path
+        if not self._check_same_origin():
+            return
         if not self._require_auth():
             return
         try:
@@ -908,6 +983,17 @@ class RequestHandler(BaseHTTPRequestHandler):
         clean_target = path[len("/novnc"):] or "/vnc.html"
         if not clean_target.startswith("/"):
             clean_target = "/" + clean_target
+        decoded_target = urllib.parse.unquote(clean_target)
+        if (
+            ".." in decoded_target
+            or "\\" in decoded_target
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in clean_target)
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in (query or ""))
+            or any(ch.isspace() for ch in clean_target)
+            or any(ch.isspace() for ch in (query or ""))
+        ):
+            self._send_error_json(400, "invalid noVNC path")
+            return
         target = f"{clean_target}?{query}" if query else clean_target
 
         upgrade = self.headers.get("Upgrade", "")
@@ -957,6 +1043,18 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _tunnel_websocket(self, host: str, port: int, target: str) -> None:
         """Low-latency bidirectional WebSocket TCP tunnel for noVNC websockify."""
+        ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+        ws_ver = (self.headers.get("Sec-WebSocket-Version") or "13").strip()
+        proto = (self.headers.get("Sec-WebSocket-Protocol") or "").strip()
+        if (
+            not WS_KEY_RE.match(ws_key)
+            or not WS_VERSION_RE.match(ws_ver)
+            or (proto and not WS_PROTO_RE.match(proto))
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in target)
+        ):
+            self._send_error_json(400, "invalid WebSocket upgrade headers")
+            return
+
         upstream = socket.create_connection((host, port), timeout=15)
         try:
             for sock in (upstream, self.connection):
@@ -970,10 +1068,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 f"Host: {host}:{port}",
                 "Upgrade: websocket",
                 "Connection: Upgrade",
-                f"Sec-WebSocket-Key: {self.headers.get('Sec-WebSocket-Key', '')}",
-                f"Sec-WebSocket-Version: {self.headers.get('Sec-WebSocket-Version', '13')}",
+                f"Sec-WebSocket-Key: {ws_key}",
+                f"Sec-WebSocket-Version: {ws_ver}",
             ]
-            proto = self.headers.get("Sec-WebSocket-Protocol")
             if proto:
                 req_lines.append(f"Sec-WebSocket-Protocol: {proto}")
             upstream.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("latin1"))
@@ -1039,7 +1136,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.server.limiter.reset(ip)
         expires = int(time.time()) + SESSION_TTL_SECONDS
         token = self.server.sign_session(expires)
-        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https" or (
+            not self._is_direct_loopback() and self.server.cfg.public_url.startswith("https://")
+        )
         cookie_parts = [
             f"{SESSION_COOKIE}={token}",
             "Path=/",
@@ -1052,10 +1151,21 @@ class RequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True}, extra_headers=[("Set-Cookie", "; ".join(cookie_parts))])
 
     def _handle_logout(self) -> None:
+        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https" or (
+            not self._is_direct_loopback() and self.server.cfg.public_url.startswith("https://")
+        )
         cookie = f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+        if is_https:
+            cookie += "; Secure"
         self._send_json(200, {"ok": True}, extra_headers=[("Set-Cookie", cookie)])
 
     def _handle_sse(self) -> None:
+        with self.server._sse_lock:
+            if self.server._sse_active >= MAX_SSE_CLIENTS:
+                self._send_error_json(429, "too many active event streams")
+                return
+            self.server._sse_active += 1
+
         self.send_response(200)
         self._security_headers()
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -1081,6 +1191,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             pass
         finally:
             unsub()
+            with self.server._sse_lock:
+                self.server._sse_active = max(0, self.server._sse_active - 1)
 
     # ------------------------------------------------------------ SPA static serving
 

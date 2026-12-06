@@ -796,16 +796,14 @@ def test_stage_prerequisite_blocks_stage2_without_verification_link(tmp_path: Pa
     assert "stage1_email" in snap["blocker"]["reason"]
     assert "verification link" in snap["blocker"]["reason"].lower()
 
-    # Live debug inspect, query, screenshot_b64, and exec_python work while session is awaiting_human
+    # Live debug inspect, query, and screenshot_b64 work while awaiting_human; exec_python is disabled
     live = session.inspect_live()
     assert live["page_open"] is True
     assert isinstance(live["frames"], list)
     q = session.debug_action({"action": "query", "selector": "body"})
     assert q["ok"] is True
-    py_res = session.debug_action({"action": "exec_python", "code": "print('hi'); result = len(frames)"})
-    assert py_res["ok"] is True
-    assert py_res["stdout"].strip() == "hi"
-    assert isinstance(py_res["result"], int)
+    with pytest.raises(ValueError, match="permanently disabled"):
+        session.debug_action({"action": "exec_python", "code": "print('hi'); result = len(frames)"})
     snap_res = session.debug_action({"action": "screenshot_b64", "quality": 60, "max_width": 640})
     assert snap_res["ok"] is True
     assert len(snap_res["base64"]) > 10

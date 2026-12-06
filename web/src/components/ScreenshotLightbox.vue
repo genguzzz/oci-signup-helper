@@ -75,7 +75,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               <NIcon :component="ChevronForwardOutline" />
             </template>
           </NButton>
-          <NButton size="small" secondary tag="a" :href="current.url" target="_blank">
+          <NButton size="small" secondary tag="a" :href="current.url" target="_blank" rel="noopener noreferrer">
             <template #icon>
               <NIcon :component="OpenOutline" />
             </template>
