@@ -77,7 +77,7 @@ def _validate_debug_goto_url(raw_url: str) -> str:
         raise ValueError("url must start with http:// or https://")
     if parsed.username or parsed.password:
         raise ValueError("url must not contain embedded credentials")
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "metadata.google.internal"):
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "metadata.google.internal"):  # noqa: S104  # nosec B104
         raise ValueError("debug goto cannot target local or metadata hosts")
     ip = None
     try:

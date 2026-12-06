@@ -274,7 +274,9 @@ class VisionClient:
         else:
             headers, body = self._build_openai_payload(challenge)
 
-        req = urllib.request.Request(
+        if not self.endpoint.startswith(("http://", "https://")):
+            raise VisionApiError("vision API endpoint must use http:// or https://")
+        req = urllib.request.Request(  # noqa: S310  # nosec B310
             self.endpoint,
             data=json.dumps(body).encode("utf-8"),
             headers=headers,

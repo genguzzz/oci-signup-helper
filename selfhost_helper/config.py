@@ -245,7 +245,7 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
     host, port_s = listen.rsplit(":", 1)
     host = host.strip("[]")
     if host not in LOCAL_HOSTS:
-        if not (allow_non_local and host in {"0.0.0.0", "::"}):
+        if not (allow_non_local and host in {"0.0.0.0", "::"}):  # noqa: S104  # nosec B104
             raise ValueError("SELFHOST_LISTEN must bind to localhost only (127.0.0.1, localhost, or ::1)")
     port = int(port_s)
     if not (1 <= port <= 65535):

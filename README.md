@@ -1,5 +1,10 @@
 # oci-signup-helper
 
+[![CI Compile & Test Gate](https://github.com/genguzzz/oci-signup-helper/actions/workflows/ci-gate.yml/badge.svg)](https://github.com/genguzzz/oci-signup-helper/actions/workflows/ci-gate.yml)
+[![Security Gate](https://github.com/genguzzz/oci-signup-helper/actions/workflows/security-gate.yml/badge.svg)](https://github.com/genguzzz/oci-signup-helper/actions/workflows/security-gate.yml)
+[![CodeQL SAST](https://github.com/genguzzz/oci-signup-helper/actions/workflows/codeql.yml/badge.svg)](https://github.com/genguzzz/oci-signup-helper/actions/workflows/codeql.yml)
+[![Docker Publish](https://github.com/genguzzz/oci-signup-helper/actions/workflows/docker.yml/badge.svg)](https://github.com/genguzzz/oci-signup-helper/actions/workflows/docker.yml)
+
 A self-hosted, human-in-the-loop OCI signup & browser form automation panel with a Vue 3 + Naive UI workspace, encrypted card & resource vaults, concurrent Patchright Chromium sessions, embedded noVNC live takeover, and direct OpenAI / Anthropic Vision API hCaptcha solving.
 
 ---
@@ -106,22 +111,27 @@ docker exec oci-signup-helper python tools/live_debug.py --env-file /dev/null se
 
 ---
 
-## Security
+## Security & Governance
 
-- Card numbers, security codes, account passwords, API keys, and verification link query strings are redacted from logs and never returned in API responses.
-- Vault files (`cards.db`, `tasks.enc`, `resources.enc`) are encrypted at rest with AES-256-GCM using a per-vault salt (`state.salt`).
-- Panel API requires an authenticated HTTP-only session cookie with brute-force rate limiting.
+- See [`SECURITY.md`](SECURITY.md) for the full threat model, vulnerability reporting process, and CI security gates (Bandit SAST, CodeQL, Gitleaks, `pip-audit`, `npm audit`, Trivy, and security regression tests).
+- See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) for coding standards, git hooks, Conventional Commits, and pull request review bot rules.
 
 ---
 
-## Local Development & Tests
+## Local Development & Gates
 
 ```bash
-# Backend tests (22 tests, including static zero-evaluate AST check & Vision API wire tests)
+# Enable repository git hooks (secret scan, syntax check, Conventional Commits)
+git config core.hooksPath .githooks
+
+# Backend compile, lint, security invariants & full test suite
 pip install -r requirements-dev.txt
+python3 -m compileall -q selfhost_helper tools tests scripts
+ruff check selfhost_helper tools tests scripts
+python3 scripts/security_gate.py
 pytest -v
 
-# Frontend build & unit tests
+# Frontend TypeScript compile, production build & Vitest suite
 cd web
 npm ci
 npm run build

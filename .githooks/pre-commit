@@ -1,0 +1,18 @@
+#!/bin/sh
+# Enabled via: git config core.hooksPath .githooks
+# Blocks commits containing leaked secrets, prohibited browser evaluate() calls,
+# dangerous Python primitives, or Python syntax errors.
+set -e
+
+TOP="$(git rev-parse --show-toplevel)"
+
+# 1. Security & invariant gate on staged files
+python3 "$TOP/scripts/security_gate.py" --staged
+
+# 2. Syntax-compile any staged Python files
+STAGED_PY="$(git diff --cached --name-only --diff-filter=ACMR | grep '\.py$' || true)"
+if [ -n "$STAGED_PY" ]; then
+  echo "$STAGED_PY" | while IFS= read -r f; do
+    [ -f "$TOP/$f" ] && python3 -m py_compile "$TOP/$f"
+  done
+fi

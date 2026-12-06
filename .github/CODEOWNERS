@@ -1,0 +1,15 @@
+# Default owner for the entire repository
+* @genguzzz
+
+# Security-critical modules require explicit owner review
+/selfhost_helper/server.py @genguzzz
+/selfhost_helper/store.py @genguzzz
+/selfhost_helper/cards.py @genguzzz
+/selfhost_helper/resources.py @genguzzz
+/selfhost_helper/live_debugger.py @genguzzz
+/selfhost_helper/config.py @genguzzz
+/selfhost_helper/privacy.py @genguzzz
+/Dockerfile @genguzzz
+/deploy/ @genguzzz
+/.github/ @genguzzz
+/scripts/ @genguzzz

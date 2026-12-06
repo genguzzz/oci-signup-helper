@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a reproducible bug (do NOT report security vulnerabilities here)
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please sanitize all logs, URLs, hostnames, emails, tokens, and card data before submitting.
+        For security vulnerabilities, use **Security -> Advisories -> Report a vulnerability** instead.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and the stage/component affected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start container with ...
+        2. Run stage ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Image tag / commit SHA
+      placeholder: "e.g., v1.0.1 or ghcr.io/genguzzz/oci-signup-helper:latest"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs
+      render: shell

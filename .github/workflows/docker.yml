@@ -4,15 +4,16 @@ on:
   push:
     branches: ["main"]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
+  security-events: write
 
 jobs:
   test:
+    name: Pre-Publish Verification
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +26,11 @@ jobs:
       - name: Install Python test deps
         run: pip install -r requirements-dev.txt
 
-      - name: Run Python tests
-        run: python -m pytest -v
+      - name: Run compile, security invariants & pytest
+        run: |
+          python -m compileall -q selfhost_helper tools tests scripts
+          python scripts/security_gate.py
+          python -m pytest -v
 
       - uses: actions/setup-node@v4
         with:
@@ -42,8 +46,8 @@ jobs:
           npm test
 
   image:
+    name: Build, Scan & Publish Multi-Arch Image
     needs: test
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,3 +80,12 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Trivy container image vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ghcr.io/${{ github.repository }}:latest
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          exit-code: "0"

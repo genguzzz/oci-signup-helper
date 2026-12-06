@@ -50,7 +50,9 @@ class MailLocator:
             "limit": "3",
         })
         url = f"{self.base_url}/api/messages?{query}"
-        req = urllib.request.Request(
+        if not url.startswith(("http://", "https://")):
+            raise RuntimeError("mailhub URL must use http:// or https://")
+        req = urllib.request.Request(  # noqa: S310  # nosec B310
             url,
             headers={
                 "Authorization": f"Bearer {self.token}",
@@ -118,7 +120,9 @@ class MailLocator:
             "timeout": str(max(10, min(timeout, 600))),
         })
         url = f"{self.base_url}/api/wait?{query}"
-        req = urllib.request.Request(
+        if not url.startswith(("http://", "https://")):
+            raise RuntimeError("mailhub URL must use http:// or https://")
+        req = urllib.request.Request(  # noqa: S310  # nosec B310
             url,
             headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json"},
             method="GET",

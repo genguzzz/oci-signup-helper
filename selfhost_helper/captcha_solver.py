@@ -25,7 +25,7 @@ log = logging.getLogger("selfhost_helper.captcha")
 
 CHECKBOX_FRAME_MARK = "frame=checkbox"
 CHALLENGE_FRAME_MARK = "frame=challenge"
-TOKEN_SELECTOR = "textarea[name='h-captcha-response']"
+TOKEN_SELECTOR = "textarea[name='h-captcha-response']"  # noqa: S105  # nosec B105
 TILE_SELECTORS = (".task", "[aria-label^='Challenge Image']")
 PROMPT_SELECTORS = (".prompt-text", ".challenge-prompt", "body")
 EXAMPLE_SELECTOR = ".example-wrapper img, .examples img"
