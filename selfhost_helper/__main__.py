@@ -118,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
             ),
             display=cfg.novnc_display,
             headless=cfg.browser_headless,
+            browser_kernel=cfg.browser_kernel,
+            data_dir=cfg.data_dir,
             screenshots_dir=screenshots_dir,
             on_event=lambda level, message: logging.getLogger("selfhost_helper.browser").info("%s", message),
             on_state=engine.on_browser_state,
@@ -166,12 +168,13 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, _shutdown)
 
     logging.info(
-        "listening addr=%s:%s mailhub=%s captcha_solver=%s novnc=%s scheduler=True default_proxy=%s",
+        "listening addr=%s:%s mailhub=%s captcha_solver=%s novnc=%s kernel=%s scheduler=True default_proxy=%s",
         cfg.listen_host,
         cfg.listen_port,
         cfg.mailhub_enabled,
         cfg.captcha_solver_active,
         bool(cfg.novnc_url),
+        cfg.browser_kernel,
         cfg.browser_proxy_url or "direct",
     )
     try:

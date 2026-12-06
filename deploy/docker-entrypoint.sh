@@ -175,7 +175,10 @@ if [[ "${EMBEDDED_NOVNC,,}" == "true" || "${EMBEDDED_NOVNC}" == "1" ]] && [[ -n 
         sleep 0.3
     fi
 
-    x11vnc -display "${DISPLAY_NUM}" -rfbport "${VNC_PORT}" -localhost -forever -shared -nopw -quiet >/tmp/x11vnc.log 2>&1 &
+    (
+        ulimit -n 4096 2>/dev/null || true
+        exec x11vnc -display "${DISPLAY_NUM}" -rfbport "${VNC_PORT}" -localhost -forever -shared -nopw -noxdamage -quiet
+    ) >/tmp/x11vnc.log 2>&1 &
     sleep 0.4
 
     websockify --web=/usr/share/novnc "127.0.0.1:${NOVNC_PORT}" "127.0.0.1:${VNC_PORT}" >/tmp/websockify.log 2>&1 &

@@ -26,6 +26,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     SELFHOST_NOVNC_URL=http://127.0.0.1:6080/vnc.html \
     SELFHOST_NOVNC_DISPLAY=:99 \
     SELFHOST_BROWSER_HEADLESS=false \
+    SELFHOST_BROWSER_KERNEL=cloakbrowser \
     PATH=/data/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # Runtime tools + virtual display + noVNC stack + fonts + Chromium browser binaries

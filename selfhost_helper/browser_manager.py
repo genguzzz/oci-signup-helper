@@ -30,6 +30,8 @@ class BrowserManager:
         novnc_url: str = "",
         display: str = ":99",
         headless: bool = False,
+        browser_kernel: str = "cloakbrowser",
+        data_dir: Path | None = None,
         screenshots_dir: Path | None = None,
         on_event: Callable[[str, str], None] | None = None,
         on_state: Callable[[dict[str, Any]], None] | None = None,
@@ -44,6 +46,8 @@ class BrowserManager:
         self.novnc_url = novnc_url
         self.display = display
         self.headless = headless
+        self.browser_kernel = browser_kernel
+        self.data_dir = data_dir
         self.screenshots_dir = screenshots_dir
         self.on_event = on_event
         self.on_state = on_state
@@ -213,6 +217,8 @@ class BrowserManager:
             novnc_url=self.novnc_url,
             display=self.display,
             headless=self.headless,
+            browser_kernel=self.browser_kernel,
+            data_dir=self.data_dir,
             screenshot_path=ss_path,
             screenshots_dir=self.screenshots_dir,
             start_stage=start_stage,

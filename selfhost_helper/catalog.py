@@ -25,6 +25,7 @@ COUNTRIES: list[dict[str, str]] = [
     {"name": "Mexico", "label": "Mexico (墨西哥)", "locale": "en-US", "timezone": "America/Mexico_City"},
     {"name": "Hong Kong", "label": "Hong Kong (中国香港)", "locale": "en-US", "timezone": "Asia/Hong_Kong"},
     {"name": "Taiwan", "label": "Taiwan (中国台湾)", "locale": "en-US", "timezone": "Asia/Taipei"},
+    {"name": "China", "label": "China (中国)", "locale": "en-US", "timezone": "Asia/Shanghai"},
 ]
 
 HOME_REGIONS: list[dict[str, str]] = [

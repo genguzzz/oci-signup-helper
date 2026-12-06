@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 
 from . import captcha_solver as cs
 from .catalog import CARD_BRANDS, country_defaults, region_search_query
+from .cloakbrowser_kernel import cloakbrowser_launch_options, ensure_cloakbrowser_binary
 from .mcp_captcha import BrowserCommandQueue
 from .net_errors import parse_network_error, should_inspect_response
 from .targets import site_agreement_label, site_done_host, site_page_url, site_welcome_marker
@@ -333,6 +334,8 @@ class FormSession:
         novnc_url: str = "",
         display: str = ":99",
         headless: bool = False,
+        browser_kernel: str = "cloakbrowser",
+        data_dir: Path | None = None,
         screenshot_path: Path | None = None,
         screenshots_dir: Path | None = None,
         start_stage: str = "",
@@ -360,6 +363,8 @@ class FormSession:
         self.novnc_url = novnc_url
         self.display = display
         self.headless = headless
+        self.browser_kernel = (browser_kernel or "cloakbrowser").strip().lower()
+        self.data_dir = data_dir
         self.screenshots_dir = screenshots_dir
         self.screenshot_path = screenshot_path or (
             (screenshots_dir / f"{task_id}.png") if screenshots_dir else None
@@ -1601,11 +1606,32 @@ class FormSession:
                     "--start-maximized",
                 ],
             }
-            chromium_path = os.environ.get("SELFHOST_CHROMIUM_PATH", "").strip()
-            if chromium_path and os.path.exists(chromium_path):
-                launch_kwargs["executable_path"] = chromium_path
-            elif os.path.exists("/usr/bin/chromium"):
-                launch_kwargs["executable_path"] = "/usr/bin/chromium"
+
+            used_cloakbrowser = False
+            if self.browser_kernel == "cloakbrowser" and self._playwright_factory is _load_playwright:
+                cloak_bin = ensure_cloakbrowser_binary(self.data_dir)
+                if cloak_bin is not None:
+                    stealth_args, ignore_args, fp_seed = cloakbrowser_launch_options()
+                    launch_kwargs["executable_path"] = str(cloak_bin)
+                    launch_kwargs["args"] = [*launch_kwargs["args"], *stealth_args]
+                    launch_kwargs["ignore_default_args"] = ignore_args
+                    used_cloakbrowser = True
+                    self._emit(
+                        "info",
+                        f"Using CloakBrowser stealth Chromium kernel ({cloak_bin.parent.name}, seed={fp_seed})",
+                    )
+                else:
+                    self._emit(
+                        "warn",
+                        "CloakBrowser kernel unavailable; falling back to default Chromium",
+                    )
+
+            if not used_cloakbrowser:
+                chromium_path = os.environ.get("SELFHOST_CHROMIUM_PATH", "").strip()
+                if chromium_path and os.path.exists(chromium_path):
+                    launch_kwargs["executable_path"] = chromium_path
+                elif os.path.exists("/usr/bin/chromium"):
+                    launch_kwargs["executable_path"] = "/usr/bin/chromium"
             if self.proxy_url:
                 launch_kwargs["proxy"] = {"server": self.proxy_url}
             env = dict(os.environ)
@@ -1809,11 +1835,15 @@ class FormSession:
         try:
             page.locator(SEL_COUNTRY_CONTROL).first.click(force=True, timeout=15_000)
             self._wait(1200)
-            opt = page.locator(f"{SEL_COUNTRY_OPTION}:has-text('{country}')").first
+            opt = page.locator(f"{SEL_COUNTRY_OPTION}:text-is('{country}')").first
+            if opt.count() == 0:
+                opt = page.locator(f"{SEL_COUNTRY_OPTION}:has-text('{country}')").first
             if opt.count() == 0:
                 page.keyboard.type(country, delay=50 if self._wait_scale >= 1.0 else 0)
                 self._wait(1000)
-                opt = page.locator(f"[class*='-option']:has-text('{country}')").first
+                opt = page.locator(f"[class*='-option']:text-is('{country}')").first
+                if opt.count() == 0:
+                    opt = page.locator(f"[class*='-option']:has-text('{country}')").first
             opt.click(timeout=15_000)
             self._wait(800)
             self._emit("info", f"Selected country/territory: {country}")
@@ -2367,7 +2397,7 @@ class FormSession:
                     page.locator(f"[class*='-option']:has-text('{state_name}')").first.click(timeout=6000)
                     self._emit("info", f"Selected state/province: {state_name}")
                 else:
-                    for alt in ("#state", "input[name*='state' i]", "input[name*='province' i]"):
+                    for alt in ("#state", "#province", "input[name*='state' i]", "input[name*='province' i]"):
                         if page.locator(alt).count() > 0:
                             self._typ(page, alt, state_name, "State/Province")
                             break

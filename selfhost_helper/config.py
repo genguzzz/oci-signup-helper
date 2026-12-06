@@ -59,6 +59,7 @@ class Config:
     novnc_display: str
     browser_enabled: bool
     browser_headless: bool
+    browser_kernel: str
     captcha_api_provider: str
     captcha_api_base: str
     captcha_api_key: str
@@ -306,6 +307,9 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
     novnc_display = env.get("SELFHOST_NOVNC_DISPLAY", ":99").strip()
     browser_enabled = _parse_bool(env.get("SELFHOST_BROWSER_ENABLED", ""), default=True)
     browser_headless = _parse_bool(env.get("SELFHOST_BROWSER_HEADLESS", ""), default=not bool(novnc))
+    browser_kernel = env.get("SELFHOST_BROWSER_KERNEL", "cloakbrowser").strip().lower() or "cloakbrowser"
+    if browser_kernel not in ("cloakbrowser", "chromium"):
+        browser_kernel = "cloakbrowser"
 
     captcha_provider, captcha_base, captcha_key, captcha_model = _resolve_captcha_config(env)
     captcha_proxy = _validate_proxy_url(env.get("CAPTCHA_API_PROXY", ""), "CAPTCHA_API_PROXY")
@@ -339,6 +343,7 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
         novnc_display=novnc_display,
         browser_enabled=browser_enabled,
         browser_headless=browser_headless,
+        browser_kernel=browser_kernel,
         captcha_api_provider=captcha_provider,
         captcha_api_base=captcha_base,
         captcha_api_key=captcha_key,
