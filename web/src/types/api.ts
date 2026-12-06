@@ -139,6 +139,7 @@ export interface TaskProfile {
   account_type: string
   first_name: string
   last_name: string
+  alternate_name?: string
   email: string
   password: string
   account_name: string

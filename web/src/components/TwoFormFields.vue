@@ -266,6 +266,13 @@ async function saveQuickCard() {
         <NInput v-model:value="profile.last_name" placeholder="Last name" />
       </NFormItem>
 
+      <NFormItem label="备用名" class="form-span-2">
+        <NInput
+          v-model:value="profile.alternate_name"
+          placeholder="部分国家（如中国）必填，仅英文字母和空格；留空自动用「名 姓」"
+        />
+      </NFormItem>
+
       <NFormItem label="邮箱" class="form-span-2">
         <NAutoComplete
           :value="profile.email"

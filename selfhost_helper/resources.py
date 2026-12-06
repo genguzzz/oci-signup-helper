@@ -28,6 +28,7 @@ PRESET_PROFILE_FIELDS = (
     "account_type",
     "first_name",
     "last_name",
+    "alternate_name",
     "email",
     # Form 2 - Account & Region
     "password",

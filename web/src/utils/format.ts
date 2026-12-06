@@ -184,6 +184,7 @@ export function defaultProfile(catalog?: CatalogData | null): TaskProfile {
     account_type: 'Individual',
     first_name: '',
     last_name: '',
+    alternate_name: '',
     email: '',
     password: '',
     account_name: '',

@@ -41,6 +41,7 @@ SEL_COUNTRY_CONTROL = ".css-1jztdf2"
 SEL_COUNTRY_OPTION = ".css-tnxfa6-option"
 SEL_FIRST_NAME = "#firstName"
 SEL_LAST_NAME = "#lastName"
+SEL_ALTERNATE_NAME = "#alternateName"
 SEL_EMAIL = "#email"
 SEL_VERIFY_BUTTON = "#verifyMyEmail"
 
@@ -1239,6 +1240,37 @@ class FormSession:
             self._emit("warn", f"Failed to fill {label}: {str(exc)[:140]}")
             return False
 
+    @staticmethod
+    def _label_checkbox(target: Any, label_loc: Any) -> Any:
+        """Return the checkbox a label wraps or points at via its for= attribute, or None."""
+        try:
+            inner = label_loc.locator("input[type='checkbox']")
+            if inner.count() > 0:
+                return inner.first
+            for_id = (label_loc.get_attribute("for", timeout=1500) or "").strip()
+            if for_id and re.fullmatch(r"[A-Za-z0-9_:.-]+", for_id):
+                box = target.locator(f"[id='{for_id}']")
+                if box.count() > 0:
+                    return box.first
+        except Exception:
+            pass
+        return None
+
+    def _typ_if_changed(self, target: Any, selector: str, value: str, label: str, *, redact: bool = False) -> bool:
+        """Type only when the field does not already hold value.
+
+        Retyping an unchanged value on a stage retry restarts the site's async checks
+        (account-name availability) and can leave Continue disabled.
+        """
+        try:
+            loc = target.locator(selector).first
+            if loc.count() > 0 and loc.input_value(timeout=2000) == value:
+                self._emit("info", f"{label} already filled" + (" [redacted]" if redact else ""))
+                return True
+        except Exception:
+            pass
+        return self._typ(target, selector, value, label, redact=redact)
+
     def _tick_box(
         self,
         target: Any,
@@ -1266,6 +1298,12 @@ class FormSession:
                 loc = target.locator(sel).first
                 if loc.count() == 0:
                     continue
+                own_box = self._label_checkbox(target, loc)
+                if own_box is None and checkbox_loc.count() == 1:
+                    own_box = checkbox_loc.first
+                if own_box is not None and _any_checked(own_box):
+                    self._emit("info", f"{label} already checked")
+                    return True
                 loc.scroll_into_view_if_needed(timeout=4000)
                 loc.click(timeout=5000)
                 self._wait(300)
@@ -2249,6 +2287,55 @@ class FormSession:
 
     # --------------------------------------------------------------- Stage 2A
 
+    def _fill_alternate_name(self, page: Any) -> None:
+        """Fill #alternateName, which the account page shows for some billing countries (e.g. China).
+
+        The field is required when shown and accepts English letters and spaces only, so a
+        blank value keeps Continue disabled. Falls back to "<first> <last>".
+        """
+        loc = page.locator(SEL_ALTERNATE_NAME).first
+        try:
+            if loc.count() == 0 or not loc.is_visible(timeout=1500):
+                return
+            if (loc.input_value(timeout=2000) or "").strip():
+                return
+        except Exception:
+            return
+        raw = str(self.profile.get("alternate_name") or "").strip() or (
+            f"{self.profile.get('first_name') or ''} {self.profile.get('last_name') or ''}"
+        )
+        value = " ".join(re.sub(r"[^A-Za-z ]", " ", raw).split())[:200]
+        if not value:
+            self._emit("warn", "Alternate Name is required but no English name is available; fill it in noVNC")
+            return
+        self._typ(page, SEL_ALTERNATE_NAME, value, "Alternate Name")
+
+    @staticmethod
+    def _region_selected(page: Any, home_region: str) -> bool:
+        try:
+            current = page.locator(
+                "[class*='control']:has(#react-select-3-input) [class*='singleValue']"
+            ).first
+            return current.count() > 0 and current.inner_text(timeout=2000).strip() == home_region
+        except Exception:
+            return False
+
+    def _recheck_account_name(self, page: Any, account_name: str) -> None:
+        """Re-run the site's account-name availability check.
+
+        After a retry the check can stay stale and keep Continue disabled with no message.
+        Typing the same name again does not re-run it; a different name and then the
+        original does.
+        """
+        self._emit("info", "Continue disabled; re-running the account name availability check")
+        for value in (account_name + "x", account_name):
+            self._typ(page, "#accountNameInput", value, "Account Name")
+            try:
+                page.locator("input[name='matchPassword']").first.click(timeout=5000)
+            except Exception:
+                pass
+            self._wait(2500)
+
     def _stage2_account(self, page: Any) -> None:
         self._set(detail="Stage 2: Filling password, account name, and home region")
         self._dismiss_cookie_banner(page)
@@ -2259,8 +2346,9 @@ class FormSession:
                 "Update the task with a valid password, then retry stage2_account.",
             )
 
-        self._typ(page, "input[name='password']", pw, "Password", redact=True)
-        self._typ(page, "input[name='matchPassword']", pw, "Confirm Password", redact=True)
+        self._fill_alternate_name(page)
+        self._typ_if_changed(page, "input[name='password']", pw, "Password", redact=True)
+        self._typ_if_changed(page, "input[name='matchPassword']", pw, "Confirm Password", redact=True)
 
         acct_type = str(self.profile.get("account_type") or "Individual").strip().lower()
         radio_sel = "#corporate-customer-radio" if acct_type.startswith("corp") else "#individual-customer-radio"
@@ -2272,22 +2360,25 @@ class FormSession:
 
         account_name = str(self.profile.get("account_name") or "").strip()
         if account_name:
-            self._typ(page, "#accountNameInput", account_name, "Account Name")
+            self._typ_if_changed(page, "#accountNameInput", account_name, "Account Name")
 
         home_region = str(self.profile.get("home_region") or "US West (San Jose)").strip()
-        r_query = region_search_query(home_region)
-        try:
-            page.locator("[class*='control']:has(#react-select-3-input)").first.click(timeout=8000)
-            self._wait(500)
-            page.keyboard.type(r_query, delay=60 if self._wait_scale >= 1.0 else 0)
-            self._wait(1200)
-            opt = page.locator(f"[class*='-option']:has-text('{r_query}')").first
-            if opt.count() == 0:
-                opt = page.locator("[class*='-option']").first
-            opt.click(timeout=8000)
-            self._emit("info", f"Selected home region: {home_region} (query={r_query})")
-        except Exception as exc:
-            self._emit("warn", f"Home region selection failed: {str(exc)[:140]}")
+        if self._region_selected(page, home_region):
+            self._emit("info", f"Home region already selected: {home_region}")
+        else:
+            r_query = region_search_query(home_region)
+            try:
+                page.locator("[class*='control']:has(#react-select-3-input)").first.click(timeout=8000)
+                self._wait(500)
+                page.keyboard.type(r_query, delay=60 if self._wait_scale >= 1.0 else 0)
+                self._wait(1200)
+                opt = page.locator(f"[class*='-option']:has-text('{r_query}')").first
+                if opt.count() == 0:
+                    opt = page.locator("[class*='-option']").first
+                opt.click(timeout=8000)
+                self._emit("info", f"Selected home region: {home_region} (query={r_query})")
+            except Exception as exc:
+                self._emit("warn", f"Home region selection failed: {str(exc)[:140]}")
 
         self._tick_box(
             page,
@@ -2306,10 +2397,13 @@ class FormSession:
             self._emit("warn", f"Account page validation messages: {'; '.join(errors[:3])}")
 
         cont = page.locator("button:has-text('Continue')").first
+        if cont.is_disabled(timeout=6000) and account_name:
+            self._recheck_account_name(page, account_name)
         if cont.is_disabled(timeout=6000):
             raise _StageBlocked(
                 f"Account page Continue button is disabled: {'; '.join(errors[:3]) or 'check account fields'}",
-                "Resolve validation errors in noVNC (e.g., unique account name or password rules), then click Resume.",
+                "Check Alternate Name (English letters only, shown for some countries), account name "
+                "availability, password rules and the region acknowledgement in noVNC, then click Resume.",
             )
 
         cont.click(timeout=10_000)

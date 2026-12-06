@@ -50,6 +50,7 @@ PROFILE_FIELDS = (
     "country",
     "first_name",
     "last_name",
+    "alternate_name",
     "email",
     # Stage 2 Account
     "password",

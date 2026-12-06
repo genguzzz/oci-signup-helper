@@ -55,6 +55,7 @@ Stage 1 — identity
 | `account_type` | `Individual` or `Corporate`. |
 | `first_name` | Given name. |
 | `last_name` | Family name. |
+| `alternate_name` | Optional. The account page asks for it for some countries (China); required there, English letters and spaces only. Blank means `first_name last_name`. |
 | `email` | Address that receives the verification mail. |
 
 Stage 2 — account
@@ -126,6 +127,7 @@ Account page, after the verification link
 | Confirm password | `input[name='matchPassword']` | Same value. |
 | Individual | `#individual-customer-radio` | Personal account. |
 | Corporate | `#corporate-customer-radio` | |
+| Alternate name | `#alternateName` | Shown only for some billing countries (China). Required when shown; English letters and spaces only, otherwise Continue stays disabled. |
 | Account name | `#accountNameInput` | |
 | Home region | `#react-select-3-input` | Click `[class*='control']:has(#react-select-3-input)`, type the region search word, then click `[class*='-option']`. |
 | Region acknowledgement | `label:has-text('home region cannot be changed')` | Required. |
