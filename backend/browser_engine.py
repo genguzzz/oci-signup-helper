@@ -65,6 +65,8 @@ SEL_LAST_NAME = "#lastName"
 SEL_ALTERNATE_NAME = "#alternateName"
 SEL_DEPARTMENT_NAME = "input[name='departmentName']"
 SEL_EMAIL = "#email"
+# The form's own heading; plain text with no links, in every page language.
+SEL_FORM_HEADING = "form:has(#firstName) h2"
 SEL_VERIFY_BUTTON = "#verifyMyEmail"
 
 CAPTCHA_SELECTOR = (
@@ -1348,11 +1350,37 @@ class FormSession:
             page = self._page or target
             self._human.type_text(page, loc, value, base_delay_ms=delay, mode=mode)
             self._human.pause(150, 380)
+            if not self._typed_value_matches(loc, value):
+                # Human typing goes to whatever has focus; when the click did not focus this
+                # input the text lands elsewhere or is cut short. Put the value in directly.
+                self._emit("warn", f"{label} did not take the typed value; filling it directly")
+                loc.fill(value, timeout=5_000)
+                try:
+                    if not (loc.input_value(timeout=2000) or ""):
+                        raise RuntimeError("field is still empty")
+                except RuntimeError:
+                    raise
+                except Exception:
+                    pass
             self._emit("info", f"Filled {label}" + (" [redacted]" if redact else ""))
             return True
         except Exception as exc:
             self._emit("warn", f"Failed to fill {label}: {str(exc)[:140]}")
             return False
+
+    @staticmethod
+    def _typed_value_matches(loc: Any, value: str) -> bool:
+        """True when the field holds ``value``, ignoring the spaces, dashes, brackets and prefixes
+        that card and phone inputs add while formatting."""
+        try:
+            got = loc.input_value(timeout=2000) or ""
+        except Exception:
+            return True  # nothing to compare against (e.g. a non-input element)
+
+        def norm(text: str) -> str:
+            return "".join(ch for ch in text.lower() if ch.isalnum())
+
+        return norm(value) in norm(got)
 
     @staticmethod
     def _label_checkbox(target: Any, label_loc: Any) -> Any:
@@ -2100,11 +2128,8 @@ class FormSession:
         self._verify_traps_empty(page)
         self._wait(2000)
 
-        # Click neutral whitespace (with natural cursor travel + jitter) to trigger field validation and render hCaptcha
-        try:
-            self._human.click_point(page, 1140, 720, jitter_px=40.0)
-        except Exception:
-            pass
+        # Blur the last input so the site validates the form and renders hCaptcha.
+        self._blur_stage1_form(page)
         self._wait(3500)
         shot_filled = self._capture_milestone("stage1_filled", caption="Stage 1 identity fields filled", stage="stage1_basic")
         if shot_filled:
@@ -2119,6 +2144,24 @@ class FormSession:
                 "form_filled": bool(email and EMAIL_RE.match(email)),
             },
         )
+
+    def _blur_stage1_form(self, page: Any) -> None:
+        """Click the form heading (plain text, no links) to blur the last input.
+
+        Never click fixed coordinates here: the window size follows the virtual display, and the
+        bottom-right corner holds the site's chat popup with phone and country links.
+        """
+        try:
+            heading = page.locator(SEL_FORM_HEADING).first
+            if heading.count() > 0 and heading.is_visible():
+                self._human.click_locator(page, heading, timeout=5_000)
+                return
+        except Exception:
+            pass
+        try:
+            page.keyboard.press("Tab")
+        except Exception:
+            pass
 
     def _country_value(self, page: Any) -> str:
         try:

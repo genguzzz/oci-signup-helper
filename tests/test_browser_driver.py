@@ -899,3 +899,24 @@ def test_country_selection_confirms_the_shown_value() -> None:
 
     assert session._select_country(page, "United States") is True
     assert session._stage1_form_issues(page) == ["first_name", "last_name", "email"]
+
+
+def test_typ_falls_back_to_fill_when_typed_text_went_elsewhere() -> None:
+    page = FakePage()
+    page.goto("https://example.test/signup")
+    session = FormSession("typ", SAMPLE_PROFILE, wait_scale=0.01)
+    session._page = page
+    # FakeKeyboard swallows keystrokes, like typing into an input that never got focus.
+    page.keyboard.down = lambda key: None  # type: ignore[attr-defined]
+    page.keyboard.up = lambda key: None  # type: ignore[attr-defined]
+
+    assert session._typ(page, "#firstName", "John", "First Name") is True
+    assert page.values.get("#firstName") == "John"
+
+
+def test_stage1_blur_never_clicks_fixed_coordinates() -> None:
+    page = FakePage()
+    page.goto("https://example.test/signup")
+    session = FormSession("blur", SAMPLE_PROFILE, wait_scale=0.01)
+    session._blur_stage1_form(page)
+    assert not [a for a in page.actions if a[0] == "mouse.click"]
