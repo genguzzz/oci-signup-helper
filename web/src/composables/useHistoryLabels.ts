@@ -36,7 +36,7 @@ const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '�
 
 /** 把维度取值翻译成界面文案；任务名需要从运行记录里带进来 */
 export function useHistoryLabels() {
-  const { state } = useAppState()
+  const { state, proxyDisplayName } = useAppState()
 
   function triggerLabel(key: string): string {
     return TRIGGER_LABELS[key] || key || '手动'
@@ -67,7 +67,8 @@ export function useHistoryLabels() {
       case 'end_stage':
         return stageLabel(key)
       case 'proxy':
-        return key ? key.replace(/^\w+:\/\//, '') : '直连'
+        // 与任务列表一致：优先显示代理池里的名字
+        return proxyDisplayName(key)
       case 'card_brand':
         return brandLabel(key)
       case 'weekday':

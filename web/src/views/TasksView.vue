@@ -543,6 +543,7 @@ function handleRowMenu(key: string, task: TaskItem) {
                 clearable
                 max-tag-count="responsive"
                 placeholder="不限"
+                :consistent-menu-width="false"
                 :options="dimOptions(dim)"
                 :value="dimSelectValue(dim)"
                 @update:value="(v: string[]) => onDimSelect(dim, v)"
