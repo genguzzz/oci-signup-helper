@@ -92,8 +92,9 @@ type Manager struct {
 }
 
 var (
-	_ browserapi.Manager       = (*Manager)(nil)
-	_ browserapi.ManagerExtras = (*Manager)(nil)
+	_ browserapi.Manager           = (*Manager)(nil)
+	_ browserapi.ManagerExtras     = (*Manager)(nil)
+	_ browserapi.VNCSocketProvider = (*Manager)(nil)
 )
 
 // NewManager builds a manager. Start from DefaultManagerOptions(): KeepAliveSeconds and
@@ -357,26 +358,18 @@ func (m *Manager) VNCDisplay(taskID string) (string, int, bool) {
 	return d.Name(), 0, true
 }
 
-// VNCSocket returns the unix socket of taskID's VNC server, restarting a dead x11vnc.
-func (m *Manager) VNCSocket(taskID string) (string, bool) {
+// VNCSocket is browserapi.VNCSocketProvider: taskID's live display for the noVNC bridge
+// (restarting a dead x11vnc), or nil when there is none. NoteInput records live-view input,
+// which keeps a waiting session from being released as idle.
+func (m *Manager) VNCSocket(taskID string) (*browserapi.LiveVNC, error) {
 	if m.opts.DisplayPool == nil || taskID == "" {
-		return "", false
+		return nil, nil
 	}
 	d := m.opts.DisplayPool.EnsureVNC(taskID)
 	if d == nil {
-		return "", false
+		return nil, nil
 	}
-	return d.VNCSocket(), true
-}
-
-// NoteVNCInput records live-view input for taskID's display.
-func (m *Manager) NoteVNCInput(taskID string) {
-	if m.opts.DisplayPool == nil || taskID == "" {
-		return
-	}
-	if d := m.opts.DisplayPool.EnsureVNC(taskID); d != nil {
-		d.NoteInput()
-	}
+	return &browserapi.LiveVNC{Socket: d.VNCSocket(), NoteInput: d.NoteInput}, nil
 }
 
 // HasDisplayPool reports per-session displays.

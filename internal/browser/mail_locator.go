@@ -17,6 +17,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
+	"github.com/genguzzz/oci-signup-helper/internal/config"
 )
 
 // MailLocator implements browserapi.MailLocator against mailhub.
@@ -84,7 +85,7 @@ func (m *MailLocator) LocateVerificationMail(mailbox string, sinceSeconds int) (
 	}
 	q := url.Values{}
 	q.Set("to", mailbox)
-	q.Set("from", SiteMailFrom())
+	q.Set("from", config.SiteMailFrom())
 	q.Set("since", strconv.Itoa(max(60, min(sinceSeconds, 86400))))
 	q.Set("limit", "3")
 	status, body, err := m.get(m.BaseURL+"/api/messages?"+q.Encode(), m.Timeout, 128*1024)
@@ -153,7 +154,7 @@ func (m *MailLocator) WaitForVerificationLink(mailbox, since string, timeoutSeco
 	}
 	q := url.Values{}
 	q.Set("to", mailbox)
-	q.Set("from", SiteMailFrom())
+	q.Set("from", config.SiteMailFrom())
 	q.Set("code", "0")
 	q.Set("since", sinceVal)
 	q.Set("timeout", strconv.Itoa(max(10, min(timeoutSeconds, 600))))
@@ -172,7 +173,7 @@ func (m *MailLocator) WaitForVerificationLink(mailbox, since string, timeoutSeco
 		return "", err
 	}
 	links, _ := payload["links"].([]any)
-	host := SiteLinkHost()
+	host := config.SiteLinkHost()
 	for _, l := range links {
 		if s, ok := l.(string); ok && strings.Contains(s, host) &&
 			(strings.Contains(strings.ToLower(s), "verify") || strings.Contains(strings.ToLower(s), "token")) {

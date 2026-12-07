@@ -21,7 +21,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
+
+	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
 // SystemPrompt is the Vision model system prompt.
@@ -40,88 +42,23 @@ func (e *VisionAPIError) Error() string { return e.Msg }
 
 func vErr(format string, a ...any) error { return &VisionAPIError{Msg: fmt.Sprintf(format, a...)} }
 
-// LocalHosts mirrors config.LOCAL_HOSTS.
-var LocalHosts = map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true}
+// LocalHosts is config.LocalHosts (loopback names).
+var LocalHosts = config.LocalHosts
 
-var dockerInternalHosts = map[string]bool{"host.docker.internal": true, "gateway.docker.internal": true}
+// IsLocalOrPrivateHost is config.IsLocalOrPrivateHost.
+func IsLocalOrPrivateHost(hostname string) bool { return config.IsLocalOrPrivateHost(hostname) }
 
-// IsLocalOrPrivateHost mirrors config.is_local_or_private_host: loopback, a Docker service name,
-// or an RFC1918 / private IP (link-local excluded).
-// TODO(port): share with internal/config once the platform half lands.
-func IsLocalOrPrivateHost(hostname string) bool {
-	host := strings.Trim(strings.ToLower(strings.TrimSpace(hostname)), "[]")
-	if host == "" {
-		return false
-	}
-	if LocalHosts[host] || dockerInternalHosts[host] {
-		return true
-	}
-	// Single-label Docker Compose service hostnames (e.g. "mailhub", "novnc", "xray")
-	if !strings.Contains(host, ".") && !strings.Contains(host, ":") {
-		stripped := strings.NewReplacer("-", "", "_", "").Replace(host)
-		if stripped != "" && isAlnum(stripped) {
-			return true
-		}
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	if ip.IsLinkLocalUnicast() || inAny(ip, linkLocal) {
-		return false
-	}
-	return ip.IsLoopback() || PyIsPrivate(ip)
-}
+var sharedV4 = netip.MustParsePrefix("100.64.0.0/10")
 
-func isAlnum(s string) bool {
-	for _, r := range s {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return true
-}
-
-var pyPrivateV4 = mustPrefixes("0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-	"192.0.0.0/29", "192.0.0.170/31", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15",
-	"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "255.255.255.255/32")
-var pyPrivateV6 = mustPrefixes("::1/128", "::/128", "::ffff:0:0/96", "100::/64", "2001::/23", "2001:2::/48",
-	"2001:db8::/32", "2001:10::/28", "fc00::/7", "fe80::/10")
-var sharedV4 = mustPrefixes("100.64.0.0/10")
-var linkLocal = mustPrefixes("169.254.0.0/16", "fe80::/10")
-
-func mustPrefixes(cidrs ...string) []netip.Prefix {
-	out := make([]netip.Prefix, 0, len(cidrs))
-	for _, c := range cidrs {
-		out = append(out, netip.MustParsePrefix(c))
-	}
-	return out
-}
-
-func inAny(ip netip.Addr, nets []netip.Prefix) bool {
-	for _, n := range nets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// PyIsPrivate mirrors Python ipaddress is_private (3.10 tables). An IPv4-mapped IPv6 address is
-// IPv6 here, as in Python.
-func PyIsPrivate(ip netip.Addr) bool {
-	if ip.Is4() {
-		return inAny(ip, pyPrivateV4)
-	}
-	return inAny(ip.WithZone(""), pyPrivateV6)
-}
+// PyIsPrivate mirrors Python ipaddress is_private (pyurl.IsPrivate).
+func PyIsPrivate(ip netip.Addr) bool { return pyurl.IsPrivate(ip) }
 
 // PyIsGlobal mirrors Python ipaddress is_global.
 func PyIsGlobal(ip netip.Addr) bool {
-	if ip.Is4() {
-		return !inAny(ip, sharedV4) && !PyIsPrivate(ip)
+	if ip.Is4() && sharedV4.Contains(ip) {
+		return false
 	}
-	return !PyIsPrivate(ip)
+	return !pyurl.IsPrivate(ip)
 }
 
 // ResolveProvider picks "openai" or "anthropic".

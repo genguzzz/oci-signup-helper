@@ -152,21 +152,13 @@ func (s State) MarshalJSON() ([]byte, error) {
 }
 
 // ManagerExtras is the rest of the Python BrowserManager surface the server and engine use
-// (active_task_id, display_pool, vnc_display(...).vnc_socket, VirtualDisplay.note_input,
-// owns_current_thread). The browser Manager implements it; callers type-assert.
+// (active_task_id, display_pool, owns_current_thread). The browser Manager implements it;
+// callers type-assert. The noVNC bridge uses VNCSocketProvider (server_extra.go).
 // Added by the browser half (additive).
 type ManagerExtras interface {
-	// ActiveTaskID is the focused active session, else the first active one, else "".
-	ActiveTaskID() string
-	// HasDisplayPool reports per-session displays (Python: browser.display_pool is not None).
-	HasDisplayPool() bool
-	// VNCSocket returns the unix socket of taskID's VNC server (restarting a dead x11vnc).
-	VNCSocket(taskID string) (path string, ok bool)
-	// NoteVNCInput records operator keyboard / mouse input through the live view, which keeps a
-	// waiting session from being released as idle.
-	NoteVNCInput(taskID string)
+	ActiveTaskReporter
+	DisplayPoolReporter
 	// OwnsCurrentGoroutine is true when called from a session's own goroutine (e.g. inside a
-	// StateListener); the engine must then hand work that stops or starts sessions to another
-	// goroutine.
+	// StateListener); work that stops or starts sessions must then move to another goroutine.
 	OwnsCurrentGoroutine() bool
 }

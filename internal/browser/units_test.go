@@ -22,6 +22,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom/domtest"
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/privacy"
 )
 
 // ------------------------------------------------------------------ net_errors
@@ -87,7 +88,7 @@ func TestParseUCOMaximumTriesAsAttemptLimit(t *testing.T) {
 }
 
 func TestRedactTextCardsEmailsPhones(t *testing.T) {
-	got := RedactText("card 4111 1111 1111 1111 for bob@example.com call +1 406 208 0550, ref 1234567890123")
+	got := privacy.RedactText("card 4111 1111 1111 1111 for bob@example.com call +1 406 208 0550, ref 1234567890123")
 	for _, bad := range []string{"4111 1111", "bob@example.com", "406 208"} {
 		if strings.Contains(got, bad) {
 			t.Fatalf("%q leaked: %s", bad, got)
@@ -403,14 +404,14 @@ func TestSessionRunsOnItsOwnDisplayAndReleasesItOnStop(t *testing.T) {
 	if snap.Display != d.name || !strings.HasSuffix(snap.NovncURL, "path=novnc/websockify/taskA") {
 		t.Fatal(snap.Display, snap.NovncURL)
 	}
-	if p, ok := m.VNCSocket("taskA"); !ok || p != d.sock {
+	if v, err := m.VNCSocket("taskA"); err != nil || v == nil || v.Socket != d.sock {
 		t.Fatal("vnc socket")
 	}
 	_, _ = m.Stop("taskA")
 	if len(pool.released) != 1 || pool.released[0] != d || pool.liveCount() != 0 {
 		t.Fatal("display not released")
 	}
-	if _, ok := m.VNCSocket("taskA"); ok {
+	if v, _ := m.VNCSocket("taskA"); v != nil {
 		t.Fatal("still has vnc")
 	}
 }
@@ -437,7 +438,9 @@ func TestVNCInputKeepsAWaitingSessionAlive(t *testing.T) {
 	startA(t, m)
 	waitFor(t, 10*time.Second, func() bool { return m.Snapshot("taskA").Status == "awaiting_human" })
 	for range 8 { // 2 s of input, twice the idle limit
-		m.NoteVNCInput("taskA")
+		if v, _ := m.VNCSocket("taskA"); v != nil {
+			v.NoteInput()
+		}
 		time.Sleep(250 * time.Millisecond)
 	}
 	if m.Snapshot("taskA").Status != "awaiting_human" {

@@ -6,9 +6,10 @@ package browser
 // (github.com/mxschmitt/playwright-go v0.6201.x = Playwright 1.62, v0.6401.x = Playwright 1.64,
 // the production target). It drives the **patchright** driver of the same Playwright version:
 // patchright patches CDP-level automation leaks, CloakBrowser only patches browser-level
-// fingerprints, so both are needed. SELFHOST_PW_DRIVER_DIR points at a driver directory with the
-// layout <dir>/node and <dir>/package/cli.js (e.g. the patchright Python wheel's driver/). The stock
-// Playwright driver (downloaded by playwright-go) is a fallback only.
+// fingerprints, so both are needed. The driver directory has the layout <dir>/node and
+// <dir>/package/cli.js (e.g. the patchright Python wheel's driver/); it is SELFHOST_PW_DRIVER_DIR,
+// else <SELFHOST_DATA_DIR>/pw-driver (uploaded by scripts/deploy_go.sh). The stock Playwright
+// driver (downloaded by playwright-go) is a fallback only.
 //
 // playwright-go refuses a driver whose `--version` does not contain its exact version string. A
 // patchright build of the same major.minor (protocol-compatible, e.g. 1.62.2 against 1.62.1) is
@@ -71,8 +72,30 @@ type ContextHandle interface {
 // PlaywrightLauncher launches Chromium through playwright-go. It is the "real" launcher: the
 // session only downloads CloakBrowser and probes the exit IP's timezone with it.
 type PlaywrightLauncher struct {
-	// DriverDir overrides SELFHOST_PW_DRIVER_DIR.
+	// DriverDir overrides ResolveDriverDir.
 	DriverDir string
+}
+
+// DriverDirName is the driver directory under the data dir.
+const DriverDirName = "pw-driver"
+
+// ResolveDriverDir is SELFHOST_PW_DRIVER_DIR, else <dataDir>/pw-driver when it holds a driver,
+// else "" (stock driver). dataDir "" means SELFHOST_DATA_DIR (default /data).
+func ResolveDriverDir(dataDir string) string {
+	if d := strings.TrimSpace(os.Getenv("SELFHOST_PW_DRIVER_DIR")); d != "" {
+		return d
+	}
+	if dataDir == "" {
+		dataDir = strings.TrimSpace(os.Getenv("SELFHOST_DATA_DIR"))
+		if dataDir == "" {
+			dataDir = "/data"
+		}
+	}
+	dir := filepath.Join(dataDir, DriverDirName)
+	if fi, err := os.Stat(filepath.Join(dir, "package", "cli.js")); err == nil && !fi.IsDir() {
+		return dir
+	}
+	return ""
 }
 
 var (
@@ -153,7 +176,7 @@ func jsString(s string) string {
 func (l *PlaywrightLauncher) runOptions() (*playwright.RunOptions, error) {
 	dir := l.DriverDir
 	if dir == "" {
-		dir = strings.TrimSpace(os.Getenv("SELFHOST_PW_DRIVER_DIR"))
+		dir = ResolveDriverDir("")
 	}
 	v, _ := driverOnce.LoadOrStore(dir, &driverPrep{})
 	prep := v.(*driverPrep)

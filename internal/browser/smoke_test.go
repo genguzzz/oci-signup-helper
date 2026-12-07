@@ -2,12 +2,11 @@ package browser
 
 // Real-browser smoke test: drives the full 6-stage flow against a local fake signup site served by
 // httptest, through playwright-go and the patchright driver. Skips when no driver or Chromium is
-// available. Pairing verified locally: github.com/mxschmitt/playwright-go v0.6201.1 (Playwright
-// 1.62.1) with the patchright 1.62.2 driver (same-minor overlay) and Chromium from
-// ms-playwright/chromium-1228. Production pairs playwright-go v0.6401.x with the patchright driver
-// of Playwright 1.64.
+// available. Verified with github.com/mxschmitt/playwright-go v0.6401.0 (Playwright 1.64.1) and the
+// patchright 1.64.1 driver (exact match; a same-minor patchright release goes through the version
+// overlay), Chromium from ms-playwright/chromium-1228.
 //
-// Env: SELFHOST_PW_DRIVER_DIR (driver dir), SELFHOST_CHROMIUM_PATH (browser binary).
+// Env: SELFHOST_PW_DRIVER_DIR or <SELFHOST_DATA_DIR>/pw-driver (driver), SELFHOST_CHROMIUM_PATH.
 
 import (
 	"fmt"
@@ -20,17 +19,7 @@ import (
 	"time"
 )
 
-const localPatchrightDriver = "/usr/local/lib/python3.10/dist-packages/patchright/driver"
-
-func smokeDriverDir() string {
-	if d := os.Getenv("SELFHOST_PW_DRIVER_DIR"); d != "" {
-		return d
-	}
-	if fileExists(filepath.Join(localPatchrightDriver, "package", "cli.js")) {
-		return localPatchrightDriver
-	}
-	return ""
-}
+func smokeDriverDir() string { return ResolveDriverDir(os.Getenv("SELFHOST_DATA_DIR")) }
 
 func smokeChromium() string {
 	if p := os.Getenv("SELFHOST_CHROMIUM_PATH"); p != "" && fileExists(p) {

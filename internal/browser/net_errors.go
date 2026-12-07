@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/genguzzz/oci-signup-helper/internal/privacy"
 )
 
 var staticExtRE = regexp.MustCompile(`(?i)\.(?:js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|otf|mp4|webm)$`)
@@ -431,7 +433,7 @@ func ParseNetworkError(rawURL string, status int, contentType, bodyText, stage s
 		"title":       meta.Title,
 		"category":    meta.Category,
 		"endpoint":    endpoint,
-		"message":     runeTrunc(RedactText(message), 240),
+		"message":     runeTrunc(privacy.RedactText(message), 240),
 		"hint":        meta.Hint,
 		"stage":       stage,
 		"at":          utcISO(),

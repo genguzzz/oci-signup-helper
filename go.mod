@@ -3,7 +3,7 @@ module github.com/genguzzz/oci-signup-helper
 go 1.26.0
 
 require (
-	github.com/mxschmitt/playwright-go v0.6201.1
+	github.com/mxschmitt/playwright-go v0.6401.0
 	github.com/sagernet/sing v0.9.7-0.20261206004712-46da6330808e
 	github.com/sagernet/sing-box v1.14.8
 	golang.org/x/crypto v0.59.0

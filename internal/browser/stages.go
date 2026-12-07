@@ -11,6 +11,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 	"github.com/genguzzz/oci-signup-helper/internal/browser/human"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
+	"github.com/genguzzz/oci-signup-helper/internal/config"
 )
 
 func tokenLength(page dom.Page) int { return captcha.TokenLength(page) }
@@ -139,7 +140,7 @@ func (s *Session) stage1ReadyToVerify(page dom.Page) bool {
 
 func (s *Session) openSignupPage(page dom.Page) {
 	s.setDetail("Stage 1: Opening the signup page")
-	pageURL := SitePageURL()
+	pageURL := config.SitePageURL()
 	s.emit("info", fmt.Sprintf("Navigating to target page (%s)", SafeURL(pageURL)))
 	must(page.Goto(pageURL, 90_000))
 	if err := page.Locator(SelCountryControl).First().WaitForVisible(60_000); err != nil {
@@ -1233,7 +1234,7 @@ func PaymentHint(reason, def string) string {
 
 // paymentDialogOpen is true once the Pay dialog's payment-service iframe is attached.
 func (s *Session) paymentDialogOpen(page dom.Page) bool {
-	host := SitePaymentHost()
+	host := config.SitePaymentHost()
 	for _, fr := range page.Frames() {
 		u := strings.ToLower(fr.URL())
 		if strings.Contains(u, "paymentservice") || strings.Contains(u, host) {
@@ -1470,9 +1471,9 @@ func (s *Session) stage3Payment(page dom.Page) {
 	if brandKey == "" {
 		brandKey = "visa"
 	}
-	brand, ok := CardBrands[brandKey]
+	brand, ok := cardBrand(brandKey)
 	if !ok {
-		brand = CardBrands["visa"]
+		brand, _ = cardBrand("visa")
 	}
 	last4 := lastN(cardStr(card, "number"), 4)
 	s.emit("info", fmt.Sprintf("Preparing payment card: %s ending in %s (%s/%s)", brand.Label, last4,
@@ -1742,7 +1743,7 @@ func (s *Session) stage3Submit(page dom.Page) {
 	must(btn.WaitForVisible(20_000))
 	if isDisabled(btn, 5000) {
 		s.tickBox(page, []string{
-			fmt.Sprintf("label:has-text('%s')", SiteAgreementLabel()),
+			fmt.Sprintf("label:has-text('%s')", config.SiteAgreementLabel()),
 			"label:has-text('agree to the terms')",
 			"label:has-text('Start my free trial')",
 		}, "service agreement checkbox", "")
@@ -1776,8 +1777,8 @@ func (s *Session) stage3Submit(page dom.Page) {
 		s.checkControl()
 		u, body := readBody()
 		bl := strings.ToLower(body)
-		if strings.Contains(u, SiteDoneHost()) || strings.Contains(bl, "setting up your account") ||
-			strings.Contains(bl, "your account is being created") || strings.Contains(bl, SiteWelcomeMarker()) {
+		if strings.Contains(u, config.SiteDoneHost()) || strings.Contains(bl, "setting up your account") ||
+			strings.Contains(bl, "your account is being created") || strings.Contains(bl, config.SiteWelcomeMarker()) {
 			outcomeStatus = "completed"
 			outcomeText = "Submitted successfully; account provisioning started."
 			break

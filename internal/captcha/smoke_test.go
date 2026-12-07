@@ -39,11 +39,8 @@ const hostHTML = `<!doctype html><html><body>
 </body></html>`
 
 func findBrowser() (string, string) {
-	driver := os.Getenv("SELFHOST_PW_DRIVER_DIR")
+	driver := browser.ResolveDriverDir(os.Getenv("SELFHOST_DATA_DIR"))
 	if driver == "" {
-		driver = "/usr/local/lib/python3.10/dist-packages/patchright/driver"
-	}
-	if _, err := os.Stat(filepath.Join(driver, "package", "cli.js")); err != nil {
 		return "", ""
 	}
 	chrome := os.Getenv("SELFHOST_CHROMIUM_PATH")
