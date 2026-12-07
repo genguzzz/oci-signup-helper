@@ -164,6 +164,8 @@ export function defaultProfile(catalog?: CatalogData | null): TaskProfile {
     alternate_name: '',
     email: '',
     password: '',
+    department_name: '',
+    job_title: '',
     account_name: '',
     home_region: catalog?.home_regions?.[0]?.name || 'US West (San Jose)',
     address_line1: '',

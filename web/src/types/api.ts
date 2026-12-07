@@ -145,6 +145,10 @@ export interface TaskProfile {
   alternate_name?: string
   email: string
   password: string
+  /** Required on the account page for some countries (Japan); blank uses the default */
+  department_name?: string
+  /** Shown next to Department Name; blank uses the default */
+  job_title?: string
   account_name: string
   home_region: string
   address_line1: string

@@ -63,6 +63,7 @@ PROFILE_FIELDS = (
     "password",
     "account_type",
     "department_name",
+    "job_title",
     "account_name",
     "home_region",
     # Stage 2 Address

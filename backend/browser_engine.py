@@ -64,6 +64,9 @@ SEL_FIRST_NAME = "#firstName"
 SEL_LAST_NAME = "#lastName"
 SEL_ALTERNATE_NAME = "#alternateName"
 SEL_DEPARTMENT_NAME = "input[name='departmentName']"
+SEL_JOB_TITLE = "input[name='jobTitle']"
+DEFAULT_DEPARTMENT_NAME = "IT Department"
+DEFAULT_JOB_TITLE = "Backend Engineer"
 SEL_EMAIL = "#email"
 # The form's own heading; plain text with no links, in every page language.
 SEL_FORM_HEADING = "form:has(#firstName) h2"
@@ -1348,7 +1351,15 @@ class FormSession:
         try:
             loc = target.locator(selector).first
             page = self._page or target
-            self._human.type_text(page, loc, value, base_delay_ms=delay, mode=mode)
+            try:
+                self._human.type_text(page, loc, value, base_delay_ms=delay, mode=mode)
+            except (_SessionStopped, _StageInterrupted, _StageRedirect):
+                raise
+            except Exception as exc:
+                # A floating label or overlay over an empty input fails the click's hit test
+                # (e.g. Department Name in its error state). fill() needs no pointer hit.
+                self._emit("warn", f"Could not type into {label} ({str(exc).splitlines()[0][:80]}); filling it directly")
+                loc.fill(value, timeout=5_000)
             self._human.pause(150, 380)
             if not self._typed_value_matches(loc, value):
                 # Human typing goes to whatever has focus; when the click did not focus this
@@ -2663,27 +2674,32 @@ class FormSession:
         self._typ(page, SEL_ALTERNATE_NAME, value, "Alternate Name")
 
     def _fill_department_name(self, page: Any) -> None:
-        """Fill input[name='departmentName'], required on the account page for some countries (e.g. Japan).
+        """Fill Department Name and Job Title when the account page shows them.
 
-        Unlike Job Title, Department Name is not marked Optional when rendered; leaving it blank
-        keeps Continue disabled. Uses profile ``department_name`` or falls back to ``"Personal"``.
+        Some countries (e.g. Japan) render both and require Department Name; leaving it blank
+        keeps Continue disabled. Uses profile ``department_name`` / ``job_title`` or the defaults.
         """
-        loc = page.locator(SEL_DEPARTMENT_NAME).first
-        try:
-            if loc.count() == 0 or not loc.is_visible(timeout=1500):
-                return
-            if (loc.input_value(timeout=2000) or "").strip():
-                return
-        except Exception:
-            return
-        value = str(self.profile.get("department_name") or "").strip()[:120] or "Personal"
-        self._typ(page, SEL_DEPARTMENT_NAME, value, "Department Name")
-        try:
-            keyboard = getattr(page, "keyboard", None)
-            if keyboard is not None:
-                keyboard.press("Tab")
-        except Exception:
-            pass
+        filled = False
+        for selector, key, default, label in (
+            (SEL_DEPARTMENT_NAME, "department_name", DEFAULT_DEPARTMENT_NAME, "Department Name"),
+            (SEL_JOB_TITLE, "job_title", DEFAULT_JOB_TITLE, "Job Title"),
+        ):
+            loc = page.locator(selector).first
+            try:
+                if loc.count() == 0 or not loc.is_visible(timeout=1500):
+                    continue
+                if (loc.input_value(timeout=2000) or "").strip():
+                    continue  # keep what is there (an earlier attempt or the operator)
+            except Exception:
+                continue
+            value = str(self.profile.get(key) or "").strip()[:120] or default
+            filled = self._typ(page, selector, value, label) or filled
+        if filled:
+            # Blur the last field so the site re-validates and enables Continue.
+            try:
+                page.keyboard.press("Tab")
+            except Exception:
+                pass
 
     @staticmethod
     def _region_selected(page: Any, home_region: str) -> bool:
@@ -2783,7 +2799,7 @@ class FormSession:
         if cont.is_disabled(timeout=6000):
             raise _StageBlocked(
                 f"Account page Continue button is disabled: {'; '.join(errors[:3]) or 'check account fields'}",
-                "Check Alternate Name (English letters only), Department Name (required for some countries), "
+                "Check Alternate Name (English letters only), Department Name / Job Title (required for some countries), "
                 "account name availability, password rules and the region acknowledgement in noVNC, then click Resume.",
             )
 

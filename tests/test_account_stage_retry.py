@@ -137,11 +137,28 @@ def test_unchanged_value_is_not_retyped() -> None:
 DEPT = "input[name='departmentName']"
 
 
-def test_department_name_defaults_to_personal_and_blurs() -> None:
+JOB = "input[name='jobTitle']"
+
+
+def test_department_name_defaults_and_blurs() -> None:
     page = Page({DEPT})
     _session()._fill_department_name(page)
-    assert page.values[DEPT] == "Personal"
+    assert page.values[DEPT] == "IT Department"
     assert page.keyboard.pressed == ["Tab"]
+
+
+def test_department_and_job_title_filled_together() -> None:
+    page = Page({DEPT, JOB})
+    _session(department_name="Engineering", job_title="Developer")._fill_department_name(page)
+    assert page.values[DEPT] == "Engineering"
+    assert page.values[JOB] == "Developer"
+    assert page.keyboard.pressed == ["Tab"]
+
+
+def test_job_title_defaults_when_blank() -> None:
+    page = Page({DEPT, JOB})
+    _session()._fill_department_name(page)
+    assert page.values[JOB] == "Backend Engineer"
 
 
 def test_department_name_uses_profile_value_when_set() -> None:

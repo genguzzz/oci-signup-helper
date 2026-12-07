@@ -310,6 +310,14 @@ async function saveQuickCard() {
         <NInput v-model:value="profile.account_name" placeholder="全局唯一，不含真实全名" />
       </NFormItem>
 
+      <NFormItem label="部门">
+        <NInput v-model:value="profile.department_name" placeholder="部分国家必填，留空用 IT Department" />
+      </NFormItem>
+
+      <NFormItem label="职称">
+        <NInput v-model:value="profile.job_title" placeholder="留空用 Backend Engineer" />
+      </NFormItem>
+
       <NFormItem label="主区域">
         <NSelect
           v-model:value="profile.home_region"
