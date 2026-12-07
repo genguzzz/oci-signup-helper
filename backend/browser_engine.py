@@ -27,6 +27,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import captcha_solver as cs
+from .stage_state import SESSION_END_STATUSES, settle_stage_states
 from .catalog import CARD_BRANDS, country_defaults, region_search_query
 from .cloakbrowser_kernel import cloakbrowser_launch_options, ensure_cloakbrowser_binary
 from .display_pool import DisplayPool, VirtualDisplay
@@ -522,7 +523,14 @@ class FormSession:
             for k, v in kw.items():
                 setattr(self.state, k, v)
             self.state.updated_at = _utc_iso()
+            self._settle_open_stages()
         self._notify_state()
+
+    def _settle_open_stages(self) -> None:
+        """Once the session has ended, close any stage still marked running (caller holds the lock)."""
+        if self.state.status not in SESSION_END_STATUSES:
+            return
+        settle_stage_states(self.state.stage_states, self.state.status, self.state.updated_at)
 
     def _begin_stage(self, stage_id: str, started_iso: str) -> None:
         with self._lock:
@@ -710,6 +718,7 @@ class FormSession:
                 self.state.status = "stopped"
                 self.state.detail = "Stopped by operator"
             self.state.updated_at = _utc_iso()
+            self._settle_open_stages()
         self._notify_state()
         return self.snapshot()
 

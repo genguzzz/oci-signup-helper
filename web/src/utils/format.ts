@@ -69,6 +69,8 @@ export function stageStatusMeta(status?: StageStatus | string | null): {
       return { label: '失败', type: 'error' }
     case 'skipped':
       return { label: '已跳过', type: 'default' }
+    case 'stopped':
+      return { label: '已停止', type: 'default' }
     case 'pending':
     default:
       return { label: '待执行', type: 'default' }

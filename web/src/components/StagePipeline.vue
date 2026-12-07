@@ -63,12 +63,14 @@ function toggleExpand(stageId: string) {
 
 function getStageState(stageId: string): StageState {
   const existing = props.stageStates?.[stageId]
-  if (existing) return existing
+  // 任务已经不在跑了，残留的 running 阶段按已停止显示（旧数据或状态还没同步到时）
+  if (existing) return existing.status === 'running' && !props.isRunningTask ? { ...existing, status: 'stopped' } : existing
   const isCompleted = props.completedStages?.includes(stageId)
   const isCurrent = props.currentStage === stageId
   return {
     id: stageId,
-    status: isCompleted ? 'completed' : isCurrent ? 'running' : 'pending',
+    // 只有任务真在跑时，当前阶段才算运行中；停止后的残留 current_stage 不算
+    status: isCompleted ? 'completed' : isCurrent && props.isRunningTask ? 'running' : 'pending',
     attempts: 0,
     screenshot_ids: [],
   }

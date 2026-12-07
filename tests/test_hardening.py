@@ -265,3 +265,47 @@ def test_non_ascii_password_is_a_counted_401_not_a_dropped_connection(panel) -> 
     client = HttpClient(_base(srv))
     assert client.json("POST", "/api/login", {"password": "错误的密码xx"})[0] == 401
     assert client.json("POST", "/api/login", {"password": "管理员-password-5678"})[0] == 200
+
+
+# ------------------------------------------------------------ stale stage states
+
+
+def test_settle_stage_states_closes_only_running_stages() -> None:
+    from backend.stage_state import settle_stage_states
+
+    states = {
+        "a": {"status": "completed", "finished_at": "t0"},
+        "b": {"status": "running", "finished_at": None, "detail": ""},
+        "c": {"status": "pending"},
+    }
+    assert settle_stage_states(states, "stopped", "t1") is True
+    assert states["a"] == {"status": "completed", "finished_at": "t0"}
+    assert states["b"]["status"] == "stopped" and states["b"]["finished_at"] == "t1"
+    assert states["c"] == {"status": "pending"}
+    assert settle_stage_states(states, "stopped", "t2") is False
+
+    crashed = {"b": {"status": "running", "detail": "boom"}}
+    settle_stage_states(crashed, "error", "t3")
+    assert crashed["b"]["status"] == "failed" and crashed["b"]["detail"] == "boom"
+
+
+def test_restart_clears_stage_left_running_by_a_stopped_task(tmp_path: Path) -> None:
+    """A task saved as stopped (or running at shutdown) must not reload with a 运行中 stage."""
+    engine, cfg = _engine(tmp_path)
+    stale = _new_task(engine, 1)
+    active = _new_task(engine, 2)
+    raw = engine.store.load()
+    for item in raw["tasks"]:
+        item["status"] = "stopped" if item["id"] == stale else "running"
+        item["stage_states"] = {"stage1_basic": {"status": "running"}, "stage1_captcha": {"status": "pending"}}
+        item["runs"] = [{"run_id": "r1", "status": item["status"], "stage_states": {"stage1_basic": {"status": "running"}}}]
+    engine.store.save(raw)
+
+    reloaded = TaskEngine(cfg, engine.store, CardVault(engine.store), resources=ResourceVault(engine.store))
+
+    for tid in (stale, active):
+        task = reloaded._tasks[tid]
+        assert task["status"] == "stopped"
+        assert task["stage_states"]["stage1_basic"]["status"] == "stopped"
+        assert task["stage_states"]["stage1_captcha"]["status"] == "pending"
+        assert task["runs"][0]["stage_states"]["stage1_basic"]["status"] == "stopped"

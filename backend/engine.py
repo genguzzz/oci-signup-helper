@@ -40,6 +40,7 @@ from .scheduler import (
     normalize_schedule,
 )
 from ._version import __version__
+from .stage_state import settle_stage_states
 from .store import EncryptedStateStore
 from .sysinfo import SystemStatus
 
@@ -260,6 +261,13 @@ class TaskEngine:
                         latest_run["blocker"] = None
                         latest_run["finished_at"] = latest_run.get("finished_at") or now
                 dirty = True
+
+            # A stage cannot still be running once its task has ended (stop, crash, restart).
+            if item.get("status") not in ACTIVE_STATUSES:
+                ended_at = str(item.get("finished_at") or item.get("updated_at") or _utc_iso())
+                for rec in [item, *[r for r in item.get("runs") or [] if isinstance(r, dict)]]:
+                    if isinstance(rec.get("stage_states"), dict) and rec.get("status") not in ACTIVE_STATUSES:
+                        dirty = settle_stage_states(rec["stage_states"], str(rec.get("status") or "stopped"), ended_at) or dirty
 
             self._tasks[str(item["id"])] = item
 

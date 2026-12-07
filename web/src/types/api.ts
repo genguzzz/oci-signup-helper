@@ -6,6 +6,7 @@ export type StageStatus =
   | 'completed'
   | 'failed'
   | 'skipped'
+  | 'stopped'
 
 export interface StageMeta {
   id: string
