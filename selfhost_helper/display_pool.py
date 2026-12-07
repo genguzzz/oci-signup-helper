@@ -24,6 +24,7 @@ import os
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -37,6 +38,9 @@ DISPLAY_SPAN = 64
 SOCKET_WAIT_SECONDS = 8.0
 TERM_GRACE_SECONDS = 3.0
 X11VNC_NOFILE = 4096
+# Fixed by the X server, not chosen by us.
+X11_SOCKET_DIR = "/tmp/.X11-unix"  # noqa: S108
+X11_LOCK_DIR = "/tmp"  # noqa: S108
 
 
 class DisplayError(RuntimeError):
@@ -134,8 +138,8 @@ class DisplayPool:
         for n in range(DISPLAY_BASE, DISPLAY_BASE + DISPLAY_SPAN):
             if n in self._reserved:
                 continue
-            path = f"/tmp/.X11-unix/X{n}"
-            if path in taken or f"@{path}" in taken or Path(path).exists() or Path(f"/tmp/.X{n}-lock").exists():
+            path = f"{X11_SOCKET_DIR}/X{n}"
+            if path in taken or f"@{path}" in taken or Path(path).exists() or Path(f"{X11_LOCK_DIR}/.X{n}-lock").exists():
                 continue
             return n
         raise DisplayError("no free X display number")
@@ -143,8 +147,7 @@ class DisplayPool:
     def acquire(self, owner: str) -> VirtualDisplay:
         """Start a display for owner; an existing one for the same owner is released first."""
         self.release(owner)
-        os.makedirs(self.runtime_dir, mode=0o700, exist_ok=True)
-        os.chmod(self.runtime_dir, 0o700)
+        self._prepare_runtime_dir()
         with self._lock:
             number = self._pick_number()
             self._reserved.add(number)
@@ -159,8 +162,16 @@ class DisplayPool:
         log.info("display :%d started for %s", number, owner[:6])
         return disp
 
+    def _prepare_runtime_dir(self) -> None:
+        """Create the socket directory 0700 and refuse one that someone else owns or that is a symlink."""
+        os.makedirs(self.runtime_dir, mode=0o700, exist_ok=True)
+        st = os.lstat(self.runtime_dir)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            raise DisplayError(f"runtime dir {self.runtime_dir} is not a directory owned by this user")
+        os.chmod(self.runtime_dir, 0o700)
+
     def _start(self, owner: str, number: int) -> VirtualDisplay:
-        x_socket = Path(f"/tmp/.X11-unix/X{number}")
+        x_socket = Path(f"{X11_SOCKET_DIR}/X{number}")
         xvfb = subprocess.Popen(  # noqa: S603
             ["Xvfb", f":{number}", "-screen", "0", self.screen, "-nolisten", "tcp", "-nolisten", "local", "-ac"],
             stdin=subprocess.DEVNULL,
@@ -216,7 +227,7 @@ class DisplayPool:
         _terminate(disp.x11vnc)
         _terminate(disp.xvfb)
         disp.vnc_socket.unlink(missing_ok=True)
-        for leftover in (Path(f"/tmp/.X11-unix/X{disp.number}"), Path(f"/tmp/.X{disp.number}-lock")):
+        for leftover in (Path(f"{X11_SOCKET_DIR}/X{disp.number}"), Path(f"{X11_LOCK_DIR}/.X{disp.number}-lock")):
             try:
                 leftover.unlink(missing_ok=True)
             except OSError:

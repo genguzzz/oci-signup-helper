@@ -73,7 +73,7 @@ class Config:
     # "shared": legacy single display (SELFHOST_NOVNC_DISPLAY) behind an external websockify.
     display_mode: str = "shared"
     novnc_web_root: Path = Path("/usr/share/novnc")
-    runtime_dir: Path = Path("/tmp/selfhost-run")
+    runtime_dir: Path = Path("run")  # load_config puts it under data_dir
     operator_idle_minutes: int = 30
     proxy_presets_raw: str = ""
 
@@ -360,7 +360,7 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
         novnc_display=novnc_display,
         display_mode=display_mode,
         novnc_web_root=novnc_web_root,
-        runtime_dir=Path(env.get("SELFHOST_RUNTIME_DIR", "/tmp/selfhost-run").strip() or "/tmp/selfhost-run"),
+        runtime_dir=Path(env.get("SELFHOST_RUNTIME_DIR", "").strip() or data_dir / "run"),
         operator_idle_minutes=operator_idle_minutes,
         browser_enabled=browser_enabled,
         browser_headless=browser_headless,

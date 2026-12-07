@@ -27,7 +27,7 @@ RFB_POINTER_EVENT = 5
 
 
 def accept_key(client_key: str) -> str:
-    return base64.b64encode(hashlib.sha1((client_key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+    return base64.b64encode(hashlib.sha1((client_key + WS_GUID).encode("ascii"), usedforsecurity=False).digest()).decode("ascii")
 
 
 def encode_frame(opcode: int, payload: bytes) -> bytes:
