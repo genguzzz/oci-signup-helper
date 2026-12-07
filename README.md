@@ -11,7 +11,9 @@ A self-hosted, human-in-the-loop OCI signup & browser form automation panel with
 
 ## Features
 
-- **Vue 3 + Naive UI SPA** — Four-section navigation (`控制台` Live Workspace, `任务` Tasks, `预设` Presets, `资料库` Cards / Addresses / Contacts / Proxies & System), dark/light theme, dual-mode pick-or-type form editors.
+- **Vue 3 + Naive UI SPA** — Five-section navigation (`控制台` Live Workspace, `任务` Tasks, `预设` Presets, `资料库` Cards / Addresses / Contacts, `设置` Proxy pool / Notifications / System), dark/light theme, dual-mode pick-or-type form editors.
+- **sing-box Proxy Pool** — Add subscription URLs or paste share links (ss, vmess, vless incl. Reality, trojan, hysteria2, tuic, anytls, socks, http), base64 subscriptions, Clash YAML or sing-box JSON. Nodes are de-duplicated across sources, quota/expiry pseudo-nodes are dropped, and each enabled node gets a stable loopback HTTP/SOCKS5 inbound (`http://127.0.0.1:21000+`) that tasks pick like any local proxy. Subscriptions auto-update on a schedule; batch latency / exit-IP testing; hand-entered `socks5://127.0.0.1:…` proxies keep working.
+- **Telegram & Bark Notifications** — Configured in the panel (token and device keys are write-only), per-event switches for task started / needs a human / completed / failed / stopped and subscription failures, optional delivery through a pool node, and automatic redaction of e-mails, phones and card numbers. Bark marks "needs a human", "completed" and "failed" as time-sensitive.
 - **Interactive 7-Stage Automation Engine** — `stage1_basic` → `stage1_captcha` → `stage1_email` → `stage2_account` → `stage2_address` → `stage3_payment` → `stage3_submit`, with Pause, Resume, Retry Stage, Skip Stage, prerequisite validation, structured per-stage outputs, and milestone screenshots.
 - **Native Playwright / Patchright Locators Only** — Zero `page.evaluate(...)` calls in all production automation modules (`browser_engine.py`, `captcha_solver.py`, `mcp_captcha.py`), enforced by an AST static test.
 - **Direct OpenAI & Anthropic Vision hCaptcha Solver** — Sends challenge prompts, example images, and tile PNGs directly to any standard OpenAI Chat Completions (`/v1/chat/completions`) or Anthropic Messages (`/v1/messages`) endpoint (including local gateways like CLIProxyAPI, OpenAI, Anthropic, or OpenRouter). No external agent runtime or MCP port required.
@@ -85,6 +87,8 @@ In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`m
 | `CAPTCHA_MAX_ROUNDS` | `5` | Max hCaptcha challenge boards/retries per solve cycle |
 | `SELFHOST_BROWSER_PROXY_URL` | `socks5://127.0.0.1:10808` | Default per-task browser proxy (empty for direct) |
 | `SELFHOST_PROXY_PRESETS` | *(generic defaults)* | Optional custom presets: `Label=url;Label2=url2` or JSON array |
+| `SELFHOST_SINGBOX_BIN` | *(PATH, then `<data>/bin/sing-box`)* | sing-box binary for the proxy pool (bundled in the Docker image) |
+| `SELFHOST_SINGBOX_PORT_BASE` | `21000` | First loopback port for proxy-pool inbounds; each node keeps its port across restarts |
 | `SELFHOST_DISPLAY_MODE` | `session` when Xvfb, x11vnc and noVNC are installed | `session`: each browser session gets a private Xvfb + x11vnc on unix sockets, bridged by the panel at `/novnc/websockify/<task>` (no VNC ports, no shared display). `shared`: legacy single display below |
 | `SELFHOST_OPERATOR_IDLE_MINUTES` | `30` | Release a session waiting for the operator after this long without control actions or keyboard/mouse input in the live view (`0` disables) |
 | `SELFHOST_NOVNC_WEB_ROOT` | `/usr/share/novnc` | noVNC static files served by the panel in `session` mode |

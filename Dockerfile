@@ -8,6 +8,10 @@
 
 FROM python:3.12-slim-bookworm AS runtime
 
+# sing-box kernel for the panel's proxy pool (subscriptions → one loopback inbound per node).
+ARG SINGBOX_VERSION=1.14.8
+ARG TARGETARCH
+
 LABEL org.opencontainers.image.title="oci-signup-helper" \
       org.opencontainers.image.description="Runtime image for oci-signup-helper (Chromium + noVNC): auto-downloads and runs the latest verified release binary" \
       org.opencontainers.image.source="https://github.com/genguzzz/oci-signup-helper" \
@@ -53,6 +57,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
     && pip uninstall -y patchright \
     && rm -rf /var/lib/apt/lists/* /root/.cache/pip
+
+RUN set -eux; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in amd64|arm64) ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac; \
+    name="sing-box-${SINGBOX_VERSION}-linux-${arch}"; \
+    base="https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}"; \
+    curl -fsSL --retry 3 -o /tmp/sb.tar.gz "${base}/${name}.tar.gz"; \
+    tar -xzf /tmp/sb.tar.gz -C /tmp; \
+    install -m 0755 "/tmp/${name}/sing-box" /usr/local/bin/sing-box; \
+    rm -rf /tmp/sb.tar.gz "/tmp/${name}"; \
+    sing-box version
 
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN groupadd -g 1000 appuser \

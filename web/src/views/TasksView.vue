@@ -44,7 +44,6 @@ import {
   formatScheduleSummary,
   isActiveSessionStatus,
   isBlockedStatus,
-  shortProxyLabel,
   shortStageLabel,
   taskStatusMeta,
 } from '@/utils/format'
@@ -62,6 +61,7 @@ const {
   getSessionForTask,
   focusBrowserSession,
   applyStatePatch,
+  proxyDisplayName,
 } = useAppState()
 
 const statusTab = ref('all')
@@ -486,7 +486,7 @@ function handleRowMenu(key: string, task: TaskItem) {
             <span class="sep">·</span>
             <span>{{ cardLabel(task.card_id) }}</span>
             <span class="sep">·</span>
-            <span class="mono">{{ shortProxyLabel(task.proxy_url) }}</span>
+            <span>{{ proxyDisplayName(task.proxy_url) }}</span>
           </div>
         </div>
 

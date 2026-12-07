@@ -21,6 +21,8 @@ from .catalog import (
 )
 from .config import Config, validate_loopback_proxy_url
 from .mail_locator import MailLocator
+from .notify import EV_COMPLETED, EV_FAILED, EV_HUMAN, EV_STARTED, EV_STOPPED, NotifyHub, task_message
+from .proxy_pool import ProxyPool, probe_proxy
 from .resources import (
     EMAIL_RE,
     ResourceError,
@@ -96,6 +98,16 @@ STAGE_META: list[dict[str, Any]] = [
 ]
 
 VALID_STAGE_IDS = {s["id"] for s in STAGE_META}
+STAGE_ZH = {s["id"]: s["zh_label"] for s in STAGE_META}
+# Task status → notification event (first entry into the status only).
+STATUS_EVENTS = {
+    "awaiting_human": EV_HUMAN,
+    "paused": EV_HUMAN,
+    "completed": EV_COMPLETED,
+    "failed": EV_FAILED,
+    "error": EV_FAILED,
+    "stopped": EV_STOPPED,
+}
 TERMINAL_STATUSES = {"completed", "failed", "stopped", "error"}
 ACTIVE_STATUSES = {"starting", "running", "awaiting_human", "paused"}
 
@@ -165,6 +177,8 @@ class TaskEngine:
         self.mail_locator = mail_locator
         self._notifier = notifier
         self._browser = browser
+        self.proxy_pool: ProxyPool | None = None
+        self.notify_hub: NotifyHub | None = None
         self.bus = EventBus()
         self._lock = threading.RLock()
         self._events: list[dict[str, Any]] = []
@@ -267,6 +281,12 @@ class TaskEngine:
 
     def set_notifier(self, notifier: Callable[[str], None] | None) -> None:
         self._notifier = notifier
+
+    def set_proxy_pool(self, pool: ProxyPool | None) -> None:
+        self.proxy_pool = pool
+
+    def set_notify_hub(self, hub: NotifyHub | None) -> None:
+        self.notify_hub = hub
 
     def set_browser(self, browser: Any | None) -> None:
         self._browser = browser
@@ -460,6 +480,18 @@ class TaskEngine:
                 )
                 self.bus.publish("state", self.bootstrap_snapshot())
 
+    def _emit_task_event(self, event: str, task_name: str, detail: str = "", stage: str = "") -> None:
+        """Push a task lifecycle event to the panel channels; fall back to the env Telegram bot."""
+        msg = task_message(event, task_name, detail, STAGE_ZH.get(stage, stage))
+        hub_tg = bool(self.notify_hub and self.notify_hub.channel_state("telegram") == "ok")
+        if self.notify_hub:
+            try:
+                self.notify_hub.emit(msg)
+            except Exception as exc:
+                log.warning("notify hub failed: %s", exc)
+        if not hub_tg:
+            self._notify(f"{msg.title}\n{msg.body}".strip())
+
     def _notify(self, message: str) -> None:
         if self._notifier:
             try:
@@ -501,7 +533,9 @@ class TaskEngine:
             seen_urls.add(self.cfg.browser_proxy_url)
         with self._lock:
             for p in self._custom_proxies:
-                out.append({**p, "custom": True})
+                out.append({**p, "custom": True, "source": "custom"})
+        if self.proxy_pool:
+            out.extend(self.proxy_pool.proxy_entries())
         return out
 
     def add_proxy(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -513,6 +547,8 @@ class TaskEngine:
             allow_empty=False,
             allow_non_local=self.cfg.allow_non_local,
         )
+        if any(p.get("url") == url for p in self.list_proxies()):
+            raise ValidationError("this proxy address is already in the list")
         entry = {
             "id": f"custom-{secrets.token_hex(4)}",
             "label": label[:80],
@@ -542,33 +578,7 @@ class TaskEngine:
             allow_empty=True,
             allow_non_local=self.cfg.allow_non_local,
         )
-        cmd = ["curl", "-sS", "--max-time", "10", "--", "https://ipinfo.io/json"]
-        if cleaned:
-            cmd = ["curl", "-sS", "--max-time", "10", "--proxy", cleaned, "--", "https://ipinfo.io/json"]
-        t0 = time.monotonic()
-        try:
-            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=12)
-        except Exception as exc:
-            raise RuntimeError(f"proxy test failed: {exc}") from None
-        latency_ms = int((time.monotonic() - t0) * 1000)
-        if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:200]
-            return {"ok": False, "url": cleaned, "latency_ms": latency_ms, "error": err}
-        try:
-            info = json.loads(proc.stdout)
-        except Exception:
-            info = {"raw": proc.stdout.strip()[:200]}
-        return {
-            "ok": True,
-            "url": cleaned,
-            "latency_ms": latency_ms,
-            "ip": info.get("ip", ""),
-            "city": info.get("city", ""),
-            "region": info.get("region", ""),
-            "country": info.get("country", ""),
-            "org": info.get("org", ""),
-            "timezone": info.get("timezone", ""),
-        }
+        return probe_proxy(cleaned)
 
     # ------------------------------------------------------------ resources & presets
 
@@ -1258,7 +1268,7 @@ class TaskEngine:
                 self._starting.discard(task_id)
         if cid:
             self.cards.mark_used(cid)
-        self._notify(f"Helper panel: started task {task_name}")
+        self._emit_task_event(EV_STARTED, task_name, stage=effective_stage)
         snap = self.bootstrap_snapshot()
         self.bus.publish("state", snap)
         return self.get_task(task_id)
@@ -1284,6 +1294,7 @@ class TaskEngine:
                 run["finished_at"] = now
             self._save_state()
         self._record_event("task_error", message, task_id, level="error")
+        self._emit_task_event(EV_FAILED, str(task.get("name") or task_id), message)
         self.bus.publish("state", self.bootstrap_snapshot())
 
     def stop_task(self, task_id: str) -> dict[str, Any]:
@@ -1299,9 +1310,12 @@ class TaskEngine:
         ):
             self._browser.stop(task_id=task_id)
 
+        stopped_name = ""
         with self._lock:
             task = self._tasks.get(task_id)
             if task and task["status"] not in ("completed", "failed"):
+                if task["status"] != "stopped":
+                    stopped_name = str(task.get("name") or task_id)
                 now = _utc_iso()
                 task["status"] = "stopped"
                 task["detail"] = "Stopped manually"
@@ -1318,6 +1332,8 @@ class TaskEngine:
                 self._save_state()
 
         self._record_event("task_stopped", f"Stopped task {task_id}", task_id)
+        if stopped_name:
+            self._emit_task_event(EV_STOPPED, stopped_name, "已手动停止")
         self.bus.publish("state", self.bootstrap_snapshot())
         self._maybe_dispatch_queue()
         return self.get_task(task_id)
@@ -1520,7 +1536,7 @@ class TaskEngine:
         if not tid:
             return
         run_id = str(bstate.get("run_id") or "")
-        notify_msg = ""
+        notify_event: tuple[str, str, str, str] | None = None
         is_terminal = False
         with self._lock:
             task = self._tasks.get(tid)
@@ -1592,20 +1608,19 @@ class TaskEngine:
                     else:
                         matched_run["finished_at"] = None
 
-                if prev_status != new_status and new_status in (
-                    "completed",
-                    "failed",
-                    "error",
-                    "awaiting_human",
-                    "paused",
-                ):
-                    notify_msg = f"Task [{task['name']}] status -> {new_status}: {task['detail']}"
+                if prev_status != new_status and new_status in STATUS_EVENTS:
+                    notify_event = (
+                        STATUS_EVENTS[new_status],
+                        str(task["name"]),
+                        str(task.get("detail") or ""),
+                        str(task.get("current_stage") or ""),
+                    )
                 self._save_state()
 
         self.bus.publish("browser", bstate)
         self.bus.publish("state", self.bootstrap_snapshot())
-        if notify_msg:
-            self._notify(notify_msg)
+        if notify_event:
+            self._emit_task_event(*notify_event)
         if is_terminal:
             self._maybe_dispatch_queue()
 
@@ -1650,13 +1665,18 @@ class TaskEngine:
             "browser": self._browser.snapshot() if self._browser else None,
             "sessions": self._browser_sessions_snapshot(),
             "events": self.events()[:50],
+            "proxy_pool": self.proxy_pool.snapshot() if self.proxy_pool else None,
+            "notify": self.notify_hub.public_settings() if self.notify_hub else None,
             "features": {
                 "mailhub": self.cfg.mailhub_enabled,
                 "captcha_solver": self.cfg.captcha_solver_active,
                 "captcha_provider": self.cfg.captcha_api_provider if self.cfg.captcha_solver_active else "",
                 "captcha_model": self.cfg.captcha_model if self.cfg.captcha_solver_active else "",
                 "novnc": bool(self.cfg.novnc_url) or bool(getattr(self._browser, "display_pool", None)),
-                "telegram": self.cfg.telegram_enabled,
+                "telegram": self.cfg.telegram_enabled
+                or bool(self.notify_hub and self.notify_hub.channel_state("telegram") == "ok"),
+                "bark": bool(self.notify_hub and self.notify_hub.channel_state("bark") == "ok"),
+                "singbox": bool(self.proxy_pool and self.proxy_pool.runner and self.proxy_pool.runner.available),
                 "default_proxy": self.cfg.browser_proxy_url,
                 "scheduler": True,
                 "max_concurrent_sessions": self._browser_max_concurrent(),

@@ -268,3 +268,30 @@ export function shortStageLabel(stage: StageMeta | string | null | undefined): s
   }
   return stage.label || stage.id
 }
+
+export function formatBytes(bytes?: number | null): string {
+  if (bytes === undefined || bytes === null || !Number.isFinite(bytes) || bytes < 0) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let idx = 0
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024
+    idx += 1
+  }
+  return `${value >= 100 || idx === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`
+}
+
+/** Latency → tag type: green under 300 ms, amber under 800 ms, red above or failed. */
+export function latencyType(ms?: number | null, ok = true): 'success' | 'warning' | 'error' {
+  if (!ok || ms === undefined || ms === null) return 'error'
+  if (ms < 300) return 'success'
+  if (ms < 800) return 'warning'
+  return 'error'
+}
+
+/** ISO country code → flag emoji ("US" → 🇺🇸); empty for anything else. */
+export function countryFlag(code?: string | null): string {
+  const cc = (code || '').trim().toUpperCase()
+  if (!/^[A-Z]{2}$/.test(cc)) return ''
+  return String.fromCodePoint(...[...cc].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65))
+}

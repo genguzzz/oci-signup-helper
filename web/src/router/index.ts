@@ -3,6 +3,7 @@ import LiveView from '@/views/LiveView.vue'
 import TasksView from '@/views/TasksView.vue'
 import PresetsView from '@/views/PresetsView.vue'
 import VaultView from '@/views/VaultView.vue'
+import SettingsView from '@/views/SettingsView.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -15,7 +16,8 @@ export const router = createRouter({
     { path: '/cards', redirect: { path: '/vault', query: { tab: 'cards' } } },
     { path: '/addresses', redirect: { path: '/vault', query: { tab: 'addresses' } } },
     { path: '/contacts', redirect: { path: '/vault', query: { tab: 'contacts' } } },
-    { path: '/system', redirect: { path: '/vault', query: { tab: 'proxies' } } },
+    { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '设置' } },
+    { path: '/system', redirect: { path: '/settings', query: { tab: 'system' } } },
     { path: '/:pathMatch(.*)*', redirect: '/live' },
   ],
 })

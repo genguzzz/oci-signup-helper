@@ -23,6 +23,7 @@ import {
   LogOutOutline,
   MenuOutline,
   MoonOutline,
+  SettingsOutline,
   ShieldCheckmarkOutline,
   SunnyOutline,
 } from '@vicons/ionicons5'
@@ -76,10 +77,16 @@ const menuOptions = computed<MenuOption[]>(() => [
     key: '/vault',
     icon: renderIcon(FolderOpenOutline),
   },
+  {
+    label: '设置',
+    key: '/settings',
+    icon: renderIcon(SettingsOutline),
+  },
 ])
 
 const activeKey = computed(() => {
   if (route.path.startsWith('/vault')) return '/vault'
+  if (route.path.startsWith('/settings')) return '/settings'
   return route.path
 })
 

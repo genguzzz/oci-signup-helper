@@ -30,13 +30,14 @@ import {
 import { presetsApi } from '@/api/client'
 import { useAppState } from '@/composables/useAppState'
 import type { PresetItem, TaskOptions, TaskProfile } from '@/types/api'
-import { defaultOptions, defaultProfile, shortProxyLabel } from '@/utils/format'
+import { defaultOptions, defaultProfile } from '@/utils/format'
 import TwoFormFields from '@/components/TwoFormFields.vue'
 
 const router = useRouter()
 const message = useMessage()
 const dialog = useDialog()
-const { state, selectedTaskId, isAtSessionLimit, focusBrowserSession, applyStatePatch } = useAppState()
+const { state, selectedTaskId, isAtSessionLimit, focusBrowserSession, applyStatePatch, proxyDisplayName } =
+  useAppState()
 
 const search = ref('')
 const drawerOpen = ref(false)
@@ -267,10 +268,11 @@ function handleMenuAction(key: string, preset: PresetItem) {
           </div>
           <div class="meta-line">
             <span class="meta-k">支付</span>
-            <span class="meta-v">
-              {{ cardSummary(preset.card_id) }} ·
-              <span class="mono">{{ shortProxyLabel(preset.proxy_url) }}</span>
-            </span>
+            <span class="meta-v">{{ cardSummary(preset.card_id) }}</span>
+          </div>
+          <div class="meta-line">
+            <span class="meta-k">代理</span>
+            <span class="meta-v">{{ proxyDisplayName(preset.proxy_url) }}</span>
           </div>
         </div>
 

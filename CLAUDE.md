@@ -24,6 +24,9 @@ selfhost_helper/
   cards.py             encrypted card store; the API returns brand and last four only
   catalog.py           countries, home regions, states, card brands, proxy presets
   store.py             AES-256-GCM encrypted task & vault state
+  sub_parser.py        subscription / share-link / Clash / sing-box JSON → sing-box outbounds, dedupe key
+  proxy_pool.py        subscriptions + nodes, sing-box child process (one loopback inbound per node), probes
+  notify.py            panel-configured Telegram / Bark notifications, per-event switches
 web/                   Vue 3 + Naive UI + TypeScript SPA
 tools/live_debug.py    CLI live debugger for attaching to running browser sessions
 deploy/                Dockerfile entrypoint, systemd units, reverse proxy, env template
@@ -175,4 +178,4 @@ Final submit
 
 ## Secrets
 
-Passwords, card numbers, security codes, and the verification-link query string stay in memory or in the encrypted store. Logs record scheme, host, and path only. The panel never returns a card number or security code.
+Passwords, card numbers, security codes, and the verification-link query string stay in memory or in the encrypted store, as do subscription URLs, proxy node credentials, the notification bot token and Bark device keys. The panel shows subscription URLs as scheme and host only; the generated sing-box config is mode 0600 under the runtime directory and removed on shutdown. Logs record scheme, host, and path only. The panel never returns a card number or security code.

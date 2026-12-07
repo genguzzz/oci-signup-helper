@@ -8,6 +8,7 @@ import logging
 import signal
 import sys
 import threading
+from typing import Callable
 
 from . import __version__
 from .browser_manager import NOVNC_TASK_PLACEHOLDER, BrowserManager
@@ -15,6 +16,8 @@ from .cards import CardVault, CardVaultError
 from .config import load_config
 from .engine import TaskEngine
 from .mail_locator import MailLocator
+from .notify import EV_PROXY, Message, NotifyHub
+from .proxy_pool import ProxyPool, SingBoxRunner, resolve_singbox_binary
 from .privacy import RedactingFilter
 from .resources import ResourceVault
 from .server import AssistantHTTPServer
@@ -22,6 +25,25 @@ from .store import EncryptedStateStore, VaultKeyError
 from .telegram_bot import TelegramBot, TelegramClient
 from .display_pool import DisplayPool
 from .vnc_guard import ensure_healthy_x11vnc
+
+
+class _DynamicSecretsFilter(logging.Filter):
+    """Redact secrets that are configured at runtime from the panel (bot token, Bark device keys)."""
+
+    def __init__(self, source: Callable[[], tuple[str, ...]]) -> None:
+        super().__init__()
+        self._source = source
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        secrets = self._source()
+        if not secrets:
+            return True
+        msg = record.getMessage()
+        for secret in secrets:
+            if secret and len(secret) >= 4:
+                msg = msg.replace(secret, "[REDACTED]")
+        record.msg, record.args = msg, None
+        return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -81,6 +103,26 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
     engine = TaskEngine(cfg, store, cards, resources=resources, mail_locator=locator)
+
+    notify_hub = NotifyHub(store, allow_non_local=cfg.allow_non_local, public_url=cfg.public_url)
+    engine.set_notify_hub(notify_hub)
+    handler.addFilter(_DynamicSecretsFilter(lambda: notify_hub.secrets))
+
+    singbox_bin = resolve_singbox_binary(cfg.singbox_bin, cfg.data_dir)
+    if not singbox_bin:
+        logging.info("sing-box not found; subscription nodes are stored but not served")
+    proxy_pool = ProxyPool(
+        store,
+        SingBoxRunner(singbox_bin, cfg.runtime_dir / "singbox") if singbox_bin else None,
+        port_base=cfg.singbox_port_base,
+        on_change=lambda: engine.bus.publish("state", engine.bootstrap_snapshot()),
+        on_alert=lambda title, body: notify_hub.emit(Message(EV_PROXY, f"🌐 {title}", body)),
+    )
+    engine.set_proxy_pool(proxy_pool)
+    pool_err = proxy_pool.apply()
+    if pool_err:
+        logging.warning("proxy pool: %s", pool_err)
+    proxy_pool.start_auto_update()
 
     screenshots_dir = cfg.data_dir / "screenshots"
     screenshots_dir.mkdir(parents=True, exist_ok=True)
@@ -198,6 +240,8 @@ def main(argv: list[str] | None = None) -> int:
             browser.shutdown()
         if bot:
             bot.stop()
+        proxy_pool.shutdown()
+        notify_hub.shutdown()
         engine.stop_reaper()
         httpd.server_close()
     return 0

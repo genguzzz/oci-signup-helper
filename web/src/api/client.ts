@@ -13,7 +13,11 @@ import type {
   PhonePayload,
   PresetItem,
   PresetPayload,
+  NotifySettings,
+  NotifyUpdatePayload,
+  PoolSubscriptionResult,
   ProxyItem,
+  ProxyPoolSnapshot,
   ProxyTestResult,
   ScreenshotMeta,
   TaskItem,
@@ -394,6 +398,93 @@ export const proxiesApi = {
     return apiFetch<ProxyTestResult>('/api/proxies/test', {
       method: 'POST',
       body: { url },
+    })
+  },
+}
+
+export const proxyPoolApi = {
+  get() {
+    return apiFetch<{ pool: ProxyPoolSnapshot }>('/api/proxy-pool')
+  },
+  log() {
+    return apiFetch<{ log: string }>('/api/proxy-pool/log')
+  },
+  importText(text: string) {
+    return apiFetch<{ result: PoolSubscriptionResult; pool: ProxyPoolSnapshot }>('/api/proxy-pool/import', {
+      method: 'POST',
+      body: { text },
+    })
+  },
+  addSubscription(payload: { name: string; url: string; auto_update_hours: number }) {
+    return apiFetch<{ result: PoolSubscriptionResult; pool: ProxyPoolSnapshot }>(
+      '/api/proxy-pool/subscriptions',
+      { method: 'POST', body: payload },
+    )
+  },
+  updateSubscription(
+    id: string,
+    payload: Partial<{ name: string; url: string; auto_update_hours: number; enabled: boolean }>,
+  ) {
+    return apiFetch<{ pool: ProxyPoolSnapshot }>(`/api/proxy-pool/subscriptions/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    })
+  },
+  refreshSubscription(id: string) {
+    return apiFetch<{ result: PoolSubscriptionResult; pool: ProxyPoolSnapshot }>(
+      `/api/proxy-pool/subscriptions/${encodeURIComponent(id)}/refresh`,
+      { method: 'POST', body: {} },
+    )
+  },
+  removeSubscription(id: string) {
+    return apiFetch<{ removed_nodes: number; pool: ProxyPoolSnapshot }>(
+      `/api/proxy-pool/subscriptions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    )
+  },
+  updateNode(id: string, payload: Partial<{ name: string; enabled: boolean }>) {
+    return apiFetch<{ pool: ProxyPoolSnapshot }>(`/api/proxy-pool/nodes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    })
+  },
+  removeNodes(ids: string[]) {
+    return apiFetch<{ removed: number; pool: ProxyPoolSnapshot }>('/api/proxy-pool/nodes/delete', {
+      method: 'POST',
+      body: { ids },
+    })
+  },
+  removeFailed() {
+    return apiFetch<{ removed: number; pool: ProxyPoolSnapshot }>('/api/proxy-pool/nodes/delete', {
+      method: 'POST',
+      body: { failed: true },
+    })
+  },
+  test(ids?: string[]) {
+    return apiFetch<{ started: number; pool: ProxyPoolSnapshot }>('/api/proxy-pool/test', {
+      method: 'POST',
+      body: ids ? { ids } : {},
+    })
+  },
+  restart() {
+    return apiFetch<{ error: string; pool: ProxyPoolSnapshot }>('/api/proxy-pool/restart', {
+      method: 'POST',
+      body: {},
+    })
+  },
+}
+
+export const notifyApi = {
+  get() {
+    return apiFetch<{ notify: NotifySettings }>('/api/settings/notify')
+  },
+  update(payload: NotifyUpdatePayload) {
+    return apiFetch<{ notify: NotifySettings }>('/api/settings/notify', { method: 'PUT', body: payload })
+  },
+  test(channel: 'telegram' | 'bark') {
+    return apiFetch<{ ok: boolean; error: string }>('/api/settings/notify/test', {
+      method: 'POST',
+      body: { channel },
     })
   },
 }

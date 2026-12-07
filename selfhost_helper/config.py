@@ -76,6 +76,9 @@ class Config:
     runtime_dir: Path = Path("run")  # load_config puts it under data_dir
     operator_idle_minutes: int = 30
     proxy_presets_raw: str = ""
+    # Proxy pool: sing-box binary (empty = PATH or <data_dir>/bin) and the first local inbound port.
+    singbox_bin: str = ""
+    singbox_port_base: int = 21000
 
     @property
     def captcha_solver_configured(self) -> bool:
@@ -328,6 +331,10 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
     if browser_kernel not in ("cloakbrowser", "chromium"):
         browser_kernel = "cloakbrowser"
 
+    singbox_port_base = int(env.get("SELFHOST_SINGBOX_PORT_BASE", "21000") or 21000)
+    if not (1024 <= singbox_port_base <= 65000):
+        raise ValueError("SELFHOST_SINGBOX_PORT_BASE must be between 1024 and 65000")
+
     captcha_provider, captcha_base, captcha_key, captcha_model = _resolve_captcha_config(env)
     captcha_proxy = _validate_proxy_url(env.get("CAPTCHA_API_PROXY", ""), "CAPTCHA_API_PROXY")
     captcha_max_rounds = int(env.get("CAPTCHA_MAX_ROUNDS", "5"))
@@ -374,4 +381,6 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
         captcha_solve_enabled=bool(solve_flag),
         allow_non_local=allow_non_local,
         proxy_presets_raw=env.get("SELFHOST_PROXY_PRESETS", "").strip(),
+        singbox_bin=env.get("SELFHOST_SINGBOX_BIN", "").strip(),
+        singbox_port_base=singbox_port_base,
     )

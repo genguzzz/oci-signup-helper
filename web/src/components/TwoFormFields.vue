@@ -19,7 +19,7 @@ import {
 import { AddOutline, CloseOutline, KeyOutline } from '@vicons/ionicons5'
 import { cardsApi, tasksApi } from '@/api/client'
 import { useAppState } from '@/composables/useAppState'
-import type { TaskOptions, TaskProfile } from '@/types/api'
+import type { ProxyItem, TaskOptions, TaskProfile } from '@/types/api'
 import { cleanPhoneDigits, shortProxyLabel } from '@/utils/format'
 
 const props = defineProps<{
@@ -133,13 +133,31 @@ const brandOptions = computed<SelectOption[]>(() => [
       ]),
 ])
 
-const proxyOptions = computed<SelectOption[]>(() => [
-  { label: '直连（无代理）', value: '' },
-  ...state.proxies.map((p) => ({
-    label: `${p.label} (${shortProxyLabel(p.url)})`,
-    value: p.url,
-  })),
-])
+function proxyOptionLabel(p: ProxyItem): string {
+  const t = p.test
+  const probe = t ? (t.ok ? ` · ${t.latency_ms}ms ${t.country || ''}`.trimEnd() : ' · 不可用') : ''
+  return `${p.label} (${shortProxyLabel(p.url)})${probe}`
+}
+
+const proxyOptions = computed<SelectOption[]>(() => {
+  const direct: SelectOption = { label: '直连（无代理）', value: '' }
+  const manual = state.proxies.filter((p) => p.source !== 'pool' && p.url)
+  const groups = new Map<string, ProxyItem[]>()
+  for (const p of state.proxies.filter((p) => p.source === 'pool')) {
+    const key = p.group || '代理池'
+    groups.set(key, [...(groups.get(key) ?? []), p])
+  }
+  const toOption = (p: ProxyItem): SelectOption => ({ label: proxyOptionLabel(p), value: p.url })
+  if (groups.size === 0) return [direct, ...manual.map(toOption)]
+  const out: SelectOption[] = [direct]
+  if (manual.length) {
+    out.push({ type: 'group', label: '本地代理', key: 'grp-manual', children: manual.map(toOption) })
+  }
+  for (const [name, items] of groups) {
+    out.push({ type: 'group', label: `代理池 · ${name}`, key: `grp-${name}`, children: items.map(toOption) })
+  }
+  return out
+})
 
 function onCountryChange(val: string) {
   props.profile.country = val

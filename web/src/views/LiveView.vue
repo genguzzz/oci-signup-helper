@@ -37,7 +37,6 @@ import {
   formatDateTime,
   isActiveSessionStatus,
   isBlockedStatus,
-  shortProxyLabel,
   taskStatusMeta,
 } from '@/utils/format'
 import StagePipeline from '@/components/StagePipeline.vue'
@@ -60,6 +59,7 @@ const {
   getSessionForTask,
   focusBrowserSession,
   applyStatePatch,
+  proxyDisplayName,
 } = useAppState()
 
 const heroTab = ref<'vnc' | 'screenshots'>('vnc')
@@ -95,7 +95,7 @@ const sessionPills = computed<SessionPill[]>(() => {
       taskId: s.task_id,
       name: task?.name || s.task_id,
       status: s.status || task?.status || 'idle',
-      proxyLabel: shortProxyLabel(s.proxy_url ?? task?.proxy_url),
+      proxyLabel: proxyDisplayName(s.proxy_url ?? task?.proxy_url),
       isSession: true,
     })
   }
@@ -106,7 +106,7 @@ const sessionPills = computed<SessionPill[]>(() => {
       taskId: selectedTask.value.id,
       name: selectedTask.value.name,
       status: selectedTask.value.status || 'idle',
-      proxyLabel: shortProxyLabel(selectedTask.value.proxy_url),
+      proxyLabel: proxyDisplayName(selectedTask.value.proxy_url),
       isSession: false,
     })
   }
@@ -124,7 +124,7 @@ const launchableTaskOptions = computed<DropdownOption[]>(() => {
     const running = activeIds.has(t.id)
     opts.push({
       key: t.id,
-      label: `${t.name} · ${shortProxyLabel(t.proxy_url)}${running ? ' (运行中)' : ''}`,
+      label: `${t.name} · ${proxyDisplayName(t.proxy_url)}${running ? ' (运行中)' : ''}`,
       disabled: running || isAtSessionLimit.value,
     })
   }
@@ -236,7 +236,7 @@ const latestScreenshotUrl = computed(() => {
 
 const displayProxyPill = computed(() => {
   const disp = focusedSession.value?.display || state.browser?.display || ':99'
-  const proxy = shortProxyLabel(focusedSession.value?.proxy_url ?? selectedTask.value?.proxy_url)
+  const proxy = proxyDisplayName(focusedSession.value?.proxy_url ?? selectedTask.value?.proxy_url)
   return `${disp} · ${proxy}`
 })
 

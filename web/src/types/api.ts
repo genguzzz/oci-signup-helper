@@ -132,6 +132,8 @@ export interface FeaturesInfo {
   default_proxy: string
   scheduler: boolean
   max_concurrent_sessions?: number
+  bark?: boolean
+  singbox?: boolean
 }
 
 export interface TaskProfile {
@@ -304,6 +306,142 @@ export interface ProxyItem {
   label: string
   url: string
   custom?: boolean
+  /** custom = added by hand, pool = served by the sing-box proxy pool, absent = env / preset */
+  source?: 'custom' | 'pool'
+  group?: string
+  protocol?: string
+  test?: NodeTestResult | null
+}
+
+export interface NodeTestResult {
+  ok: boolean
+  latency_ms?: number
+  ip?: string
+  city?: string
+  region?: string
+  country?: string
+  org?: string
+  error?: string
+  tested_at?: string
+}
+
+export interface PoolNode {
+  id: string
+  name: string
+  protocol: string
+  server: string
+  server_port: number
+  tls: boolean
+  transport: string
+  local_port: number
+  url: string
+  enabled: boolean
+  source_id: string
+  source_name: string
+  test: NodeTestResult | null
+  created_at: string
+}
+
+export interface PoolSubscriptionResult {
+  added: number
+  duplicates: number
+  removed: number
+  renamed?: number
+  overflow?: number
+  skipped: number
+  skip_reasons?: string[]
+  info_nodes: number
+  format: string
+  apply_error?: string
+}
+
+export interface PoolSubscription {
+  id: string
+  name: string
+  url_masked: string
+  auto_update_hours: number
+  enabled: boolean
+  node_count: number
+  updated_at: string
+  last_error: string
+  last_result?: PoolSubscriptionResult | null
+  userinfo: { upload?: number; download?: number; total?: number; expire?: number }
+  created_at: string
+}
+
+export interface PoolStatus {
+  available: boolean
+  version: string
+  running: boolean
+  pid?: number | null
+  started_at?: string
+  error: string
+  node_count: number
+  enabled_count: number
+  subscription_count: number
+  testing: boolean
+  port_base: number
+}
+
+export interface ProxyPoolSnapshot {
+  status: PoolStatus
+  subscriptions: PoolSubscription[]
+  nodes: PoolNode[]
+}
+
+export type NotifyChannelState = 'ok' | 'disabled' | 'not_configured'
+
+export interface NotifyLastSend {
+  ok: string
+  event: string
+  error: string
+}
+
+export interface NotifySettings {
+  telegram: {
+    enabled: boolean
+    chat_id: string
+    proxy_url: string
+    has_token: boolean
+    token_hint: string
+    state: NotifyChannelState
+    last?: NotifyLastSend | null
+  }
+  bark: {
+    enabled: boolean
+    group: string
+    sound: string
+    icon: string
+    proxy_url: string
+    device_count: number
+    device_hints: string[]
+    state: NotifyChannelState
+    last?: NotifyLastSend | null
+  }
+  events: string[]
+  all_events: string[]
+  include_detail: boolean
+}
+
+export interface NotifyUpdatePayload {
+  telegram?: Partial<{
+    enabled: boolean
+    bot_token: string
+    chat_id: string
+    proxy_url: string
+    clear_token: boolean
+  }>
+  bark?: Partial<{
+    enabled: boolean
+    device_urls: string
+    group: string
+    sound: string
+    icon: string
+    proxy_url: string
+    clear_devices: boolean
+  }>
+  events?: string[]
+  include_detail?: boolean
 }
 
 export interface ProxyTestResult {
@@ -320,13 +458,12 @@ export interface ProxyTestResult {
 }
 
 export interface EventItem {
-  at?: string
-  timestamp?: string
+  id?: string
+  created_at?: string
   level?: string
   type?: string
   task_id?: string
-  message?: string
-  detail?: string
+  summary?: string
 }
 
 export interface BootstrapData {
@@ -343,6 +480,8 @@ export interface BootstrapData {
   sessions?: BrowserState[]
   events: EventItem[]
   features: FeaturesInfo
+  proxy_pool?: ProxyPoolSnapshot | null
+  notify?: NotifySettings | null
 }
 
 export interface EmailCheckResult {

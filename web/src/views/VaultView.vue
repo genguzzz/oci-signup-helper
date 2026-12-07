@@ -6,16 +6,14 @@ import {
   CardOutline,
   LocationOutline,
   MailOutline,
-  ServerOutline,
 } from '@vicons/ionicons5'
 import { useAppState } from '@/composables/useAppState'
 import CardsView from '@/views/CardsView.vue'
 import AddressesView from '@/views/AddressesView.vue'
 import ContactsView from '@/views/ContactsView.vue'
-import SystemView from '@/views/SystemView.vue'
 
-type VaultTab = 'cards' | 'addresses' | 'contacts' | 'proxies'
-const VALID_TABS: VaultTab[] = ['cards', 'addresses', 'contacts', 'proxies']
+type VaultTab = 'cards' | 'addresses' | 'contacts'
+const VALID_TABS: VaultTab[] = ['cards', 'addresses', 'contacts']
 
 const route = useRoute()
 const router = useRouter()
@@ -25,6 +23,9 @@ function resolveTab(raw: unknown): VaultTab {
   const s = typeof raw === 'string' ? raw : ''
   return VALID_TABS.includes(s as VaultTab) ? (s as VaultTab) : 'cards'
 }
+
+// 代理已迁到「设置 · 代理池」，旧书签 /vault?tab=proxies 直接跳过去
+if (route.query.tab === 'proxies') router.replace({ path: '/settings', query: { tab: 'proxies' } })
 
 const activeTab = ref<VaultTab>(resolveTab(route.query.tab))
 
@@ -99,18 +100,6 @@ const contactsCount = computed(() => state.emails.length + state.phones.length)
           </div>
         </NTabPane>
 
-        <NTabPane name="proxies">
-          <template #tab>
-            <span class="tab-label">
-              <NIcon :size="15" :component="ServerOutline" />
-              <span>代理与系统</span>
-              <span class="tab-count mono">{{ state.proxies.length }}</span>
-            </span>
-          </template>
-          <div class="vault-pane">
-            <SystemView embedded />
-          </div>
-        </NTabPane>
       </NTabs>
     </div>
   </div>

@@ -28,6 +28,8 @@ from .catalog import generate_auto_password
 from .config import Config
 from .engine import ConflictError, NotFoundError, TaskEngine, ValidationError
 from .privacy import ProhibitedDataError
+from .notify import NotifyError
+from .proxy_pool import PoolError, PoolNotFound
 from .resources import ResourceError, ResourceNotFoundError
 from .scheduler import ScheduleError
 from . import vnc_bridge
@@ -77,6 +79,8 @@ EXTRA_MIME_TYPES: dict[str, str] = {
 
 BAD_REQUEST_ERRORS = (
     ProhibitedDataError,
+    PoolError,
+    NotifyError,
     ValidationError,
     CardVaultError,
     ResourceError,
@@ -86,6 +90,7 @@ NOT_FOUND_ERRORS = (
     NotFoundError,
     CardNotFoundError,
     ResourceNotFoundError,
+    PoolNotFound,
 )
 
 
@@ -440,6 +445,16 @@ class RequestHandler(BaseHTTPRequestHandler):
                 if path == "/api/proxies":
                     self._send_json(200, {"proxies": self.server.engine.list_proxies()})
                     return
+                if path == "/api/proxy-pool":
+                    self._send_json(200, {"pool": self._pool().snapshot()})
+                    return
+                if path == "/api/proxy-pool/log":
+                    runner = self._pool().runner
+                    self._send_json(200, {"log": runner.tail_log(60) if runner else ""})
+                    return
+                if path == "/api/settings/notify":
+                    self._send_json(200, {"notify": self._hub().public_settings()})
+                    return
                 if path == "/api/events":
                     self._send_json(200, {"events": self.server.engine.events()})
                     return
@@ -727,6 +742,18 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, res)
                 return
 
+            # ---- Proxy pool (sing-box) ----
+            if path.startswith("/api/proxy-pool/"):
+                self._handle_pool_post(path[len("/api/proxy-pool/"):].strip("/"))
+                return
+
+            # ---- Notifications ----
+            if path == "/api/settings/notify/test":
+                body = self._read_json()
+                res = self._hub().send_test(str(body.get("channel") or ""))
+                self._send_json(200, res)
+                return
+
             # ---- Browser / Purge ----
             if path == "/api/browser/debug/action":
                 if not self._require_direct_loopback_debug():
@@ -785,6 +812,52 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(404, "not found")
         except Exception as exc:
             self._send_api_error("POST", path, exc)
+
+    # ------------------------------------------------------------ proxy pool / notify helpers
+
+    def _pool(self) -> Any:
+        pool = getattr(self.server.engine, "proxy_pool", None)
+        if pool is None:
+            raise ValidationError("proxy pool is not enabled")
+        return pool
+
+    def _hub(self) -> Any:
+        hub = getattr(self.server.engine, "notify_hub", None)
+        if hub is None:
+            raise ValidationError("notifications are not enabled")
+        return hub
+
+    def _handle_pool_post(self, sub_path: str) -> None:
+        pool = self._pool()
+        body = self._read_json()
+        parts = [p for p in sub_path.split("/") if p]
+        if parts == ["subscriptions"]:
+            res = pool.add_subscription(body)
+            self._send_json(201, {**res, "pool": pool.snapshot()})
+        elif len(parts) == 3 and parts[0] == "subscriptions" and parts[2] == "refresh":
+            res = pool.refresh_subscription(parts[1])
+            self._send_json(200, {"result": res, "pool": pool.snapshot()})
+        elif parts == ["import"]:
+            res = pool.import_text(str(body.get("text") or ""))
+            self._send_json(200, {"result": res, "pool": pool.snapshot()})
+        elif parts == ["test"]:
+            ids = body.get("ids")
+            res = pool.test_nodes([str(i) for i in ids] if isinstance(ids, list) else None)
+            self._send_json(202, {**res, "pool": pool.snapshot()})
+        elif parts == ["nodes", "delete"]:
+            if body.get("failed"):
+                removed = pool.delete_failed()
+            else:
+                ids = body.get("ids")
+                if not isinstance(ids, list) or not ids:
+                    raise ValidationError("ids is required")
+                removed = pool.delete_nodes([str(i) for i in ids])
+            self._send_json(200, {"removed": removed, "pool": pool.snapshot()})
+        elif parts == ["restart"]:
+            err = pool.apply() if pool.runner else "sing-box binary not found"
+            self._send_json(200, {"error": err, "pool": pool.snapshot()})
+        else:
+            self._send_error_json(404, "not found")
 
     # ------------------------------------------------------------ PUT
 
@@ -870,6 +943,26 @@ class RequestHandler(BaseHTTPRequestHandler):
                     card = self.server.engine.cards.update_card(card_id, body)
                     self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
                     self._send_json(200, {"card": card, "cards": self.server.engine.cards.list_cards()})
+                    return
+
+            if path == "/api/settings/notify":
+                notify = self._hub().update(self._read_json())
+                self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
+                self._send_json(200, {"notify": notify})
+                return
+
+            if path.startswith("/api/proxy-pool/subscriptions/"):
+                sid = path[len("/api/proxy-pool/subscriptions/"):].strip("/")
+                if sid and "/" not in sid:
+                    self._pool().update_subscription(sid, self._read_json())
+                    self._send_json(200, {"pool": self._pool().snapshot()})
+                    return
+
+            if path.startswith("/api/proxy-pool/nodes/"):
+                nid = path[len("/api/proxy-pool/nodes/"):].strip("/")
+                if nid and "/" not in nid:
+                    self._pool().update_node(nid, self._read_json())
+                    self._send_json(200, {"pool": self._pool().snapshot()})
                     return
 
             self._send_error_json(404, "not found")
@@ -961,6 +1054,13 @@ class RequestHandler(BaseHTTPRequestHandler):
                 if "/" not in proxy_id and proxy_id:
                     self.server.engine.delete_proxy(proxy_id)
                     self._send_json(200, {"ok": True, "proxies": self.server.engine.list_proxies()})
+                    return
+
+            if path.startswith("/api/proxy-pool/subscriptions/"):
+                sid = path[len("/api/proxy-pool/subscriptions/"):].strip("/")
+                if sid and "/" not in sid:
+                    removed = self._pool().delete_subscription(sid)
+                    self._send_json(200, {"removed_nodes": removed, "pool": self._pool().snapshot()})
                     return
 
             self._send_error_json(404, "not found")

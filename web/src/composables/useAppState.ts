@@ -1,3 +1,4 @@
+import { shortProxyLabel } from '@/utils/format'
 import { computed, reactive, ref } from 'vue'
 import { ApiError, authApi, bootstrapApi, browserApi, setUnauthorizedHandler } from '@/api/client'
 import type {
@@ -11,7 +12,9 @@ import type {
   FeaturesInfo,
   PhoneItem,
   PresetItem,
+  NotifySettings,
   ProxyItem,
+  ProxyPoolSnapshot,
   StageMeta,
   TaskItem,
 } from '@/types/api'
@@ -47,6 +50,8 @@ const state = reactive<{
   sessions: BrowserState[]
   events: EventItem[]
   features: FeaturesInfo
+  proxyPool: ProxyPoolSnapshot | null
+  notify: NotifySettings | null
 }>({
   authenticated: false,
   authChecked: false,
@@ -80,6 +85,8 @@ const state = reactive<{
     scheduler: true,
     max_concurrent_sessions: 4,
   },
+  proxyPool: null,
+  notify: null,
 })
 
 const selectedTaskId = ref<string>('')
@@ -117,6 +124,8 @@ function applyStatePatch(patch?: Partial<BootstrapData> | null) {
   }
   if (Array.isArray(patch.events)) state.events = patch.events
   if (patch.features) state.features = patch.features
+  if (patch.proxy_pool !== undefined) state.proxyPool = patch.proxy_pool ?? null
+  if (patch.notify !== undefined) state.notify = patch.notify ?? null
 
   // Keep selectedTaskId pointing at focused browser task or a valid task
   if (
@@ -326,8 +335,18 @@ export function useAppState() {
     return isActiveSessionStatus(st)
   })
 
+  /** Human name for a proxy URL: the pool node / preset label, else the short ":port" form. */
+  function proxyDisplayName(url?: string | null): string {
+    const raw = (url || '').trim()
+    if (!raw) return '直连'
+    const found = state.proxies.find((p) => p.url === raw)
+    if (found) return found.label
+    return shortProxyLabel(raw)
+  }
+
   return {
     state,
+    proxyDisplayName,
     selectedTaskId,
     allSessions,
     runningSessions,
