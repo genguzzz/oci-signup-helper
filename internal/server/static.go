@@ -1,10 +1,14 @@
 package server
 
 import (
+	"io/fs"
 	"mime"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/genguzzz/oci-signup-helper/internal/webui"
 )
 
 // extraMimeTypes is EXTRA_MIME_TYPES.
@@ -144,6 +148,12 @@ func isFile(p string) bool {
 // serveStatic is _serve_static: the Vue SPA from web/dist with index.html fallback.
 func (q *request) serveStatic(reqPath string) {
 	root := resolvePath(q.s.webDist)
+	if !isFile(filepath.Join(root, "index.html")) {
+		if efs, ok := webui.FS(); ok {
+			q.serveEmbeddedStatic(efs, reqPath)
+			return
+		}
+	}
 	rel := strings.TrimLeft(pyUnquote(reqPath), "/")
 	isIndexFallback := false
 	var target string
@@ -179,6 +189,31 @@ func (q *request) serveStatic(reqPath string) {
 		cacheControl = "public, max-age=31536000, immutable"
 	}
 	q.sendBody(200, ctype, cacheControl, data, false, nil)
+}
+
+// serveEmbeddedStatic serves the SPA embedded in the binary (webui, -tags embedweb) with the same
+// index.html fallback and cache headers as the on-disk path. Used when no web/dist is on disk.
+func (q *request) serveEmbeddedStatic(efs fs.FS, reqPath string) {
+	rel := strings.TrimLeft(pyUnquote(reqPath), "/")
+	target := "index.html"
+	isIndexFallback := true
+	if rel != "" && fs.ValidPath(rel) && !strings.ContainsRune(rel, 0) {
+		if st, err := fs.Stat(efs, rel); err == nil && st.Mode().IsRegular() {
+			target = rel
+			isIndexFallback = path.Base(rel) == "index.html"
+		}
+	}
+	data, err := fs.ReadFile(efs, target)
+	if err != nil {
+		q.sendErrorJSON(404, "not found")
+		return
+	}
+	isHashedAsset := !isIndexFallback && (strings.HasPrefix(rel, "assets/") || strings.Contains("/"+rel, "/assets/"))
+	cacheControl := "no-cache"
+	if isHashedAsset {
+		cacheControl = "public, max-age=31536000, immutable"
+	}
+	q.sendBody(200, guessContentType(target), cacheControl, data, false, nil)
 }
 
 // serveRunScreenshot is _serve_run_screenshot.

@@ -62,3 +62,12 @@ go test -tags with_quic,with_utls ./...
 ```
 
 `make build|vet|test` runs the same commands (`TAGS` and `VERSION` are overridable).
+
+## Build and deploy
+
+The server needs no toolchain. `scripts/deploy_go.sh <ssh-host>` builds the SPA (only when web/
+changed), embeds it (`internal/webui`, tag `embedweb`), cross-compiles a static binary for the
+server's architecture (`CGO_ENABLED=0`, tags from `build-tags.txt`), uploads it gzipped, swaps it
+in, recreates the container, waits for `/healthz` and rolls back to the previous binary if the new
+one does not come up. `--build-only` stops after the build; the version defaults to the server's
+dev version + 1.

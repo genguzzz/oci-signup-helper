@@ -15,3 +15,8 @@ web/dist/
 FORM_DETAILS.md
 aaaa.txt
 
+
+# SPA copied in for go:embed at build time
+internal/webui/dist/
+.cache/
+dist/
