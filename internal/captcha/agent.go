@@ -633,6 +633,9 @@ func (s *Solver) MaxRounds() int {
 
 // Ready is true when the solver is switched on and has an endpoint, key and model.
 func (s *Solver) Ready() bool {
+	if s == nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.enabled && s.client != nil && s.client.Configured()

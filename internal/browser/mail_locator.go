@@ -141,6 +141,9 @@ func (m *MailLocator) LocateVerificationMail(mailbox string, sinceSeconds int) (
 // WaitForVerificationLink long-polls mailhub for the verification email and returns its link.
 // since is an epoch-ms timestamp (captured before clicking Verify) or a lookback in seconds.
 func (m *MailLocator) WaitForVerificationLink(mailbox, since string, timeoutSeconds int) (string, error) {
+	if m == nil {
+		return "", errors.New("mailhub is not configured")
+	}
 	if timeoutSeconds == 0 {
 		timeoutSeconds = 240
 	}

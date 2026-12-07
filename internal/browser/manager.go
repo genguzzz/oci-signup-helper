@@ -96,10 +96,13 @@ var (
 	_ browserapi.ManagerExtras = (*Manager)(nil)
 )
 
-// NewManager builds a manager.
+// NewManager builds a manager. Start from DefaultManagerOptions(): KeepAliveSeconds and
+// OperatorIdleSeconds are taken literally (0 = no keep-alive / never release), as in Python.
 func NewManager(o ManagerOptions) *Manager {
-	if o.WaitScale < 0 {
-		o.WaitScale = 0
+	// A zero WaitScale would skip every human pause and wait; only tests want tiny scales, so the
+	// zero value means the production default (1.0).
+	if o.WaitScale <= 0 {
+		o.WaitScale = 1.0
 	}
 	if o.BrowserKernel == "" {
 		o.BrowserKernel = "cloakbrowser"

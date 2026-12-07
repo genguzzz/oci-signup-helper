@@ -444,7 +444,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 		mail:              c.Mail,
 		keepAlive:         time.Duration(max(0, c.KeepAliveSeconds)) * time.Second,
 		launcher:          c.Launcher,
-		waitScale:         math.Max(0, c.WaitScale),
+		waitScale:         c.WaitScale,
 		operatorIdle:      time.Duration(max(0, c.OperatorIdleSeconds)) * time.Second,
 		countryDefaults:   c.CountryDefaults,
 		regionSearchQuery: c.RegionSearchQuery,
@@ -457,6 +457,9 @@ func NewSession(c SessionConfig) (*Session, error) {
 	}
 	if s.browserKernel == "" {
 		s.browserKernel = "cloakbrowser"
+	}
+	if s.waitScale <= 0 {
+		s.waitScale = 1.0 // zero value = production default (see NewManager)
 	}
 	for k, v := range c.Profile {
 		s.profile[k] = v
