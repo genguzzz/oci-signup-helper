@@ -640,14 +640,15 @@ func (s *Session) stage1Email(page dom.Page) {
 	link := s.takeManualLink()
 	if link == "" && autoMail {
 		s.emit("info", "Polling mailbox for verification email link")
-		var gotLink, gotErr string
-		done := make(chan struct{})
+		type mailResult struct{ link, err string }
+		results := make(chan mailResult, 1)
 		go func() {
-			defer close(done)
+			var res mailResult
 			defer func() {
 				if r := recover(); r != nil {
-					gotErr = runeTrunc(fmt.Sprint(r), 240)
+					res.err = runeTrunc(fmt.Sprint(r), 240)
 				}
+				results <- res
 			}()
 			// The Verify-click timestamp from stage1_basic, else a 30 min lookback (link TTL).
 			ts := int64(0)
@@ -670,15 +671,20 @@ func (s *Session) stage1Email(page dom.Page) {
 			}
 			l, err := s.mail.WaitForVerificationLink(email, since, 240)
 			if err != nil {
-				gotErr = runeTrunc(err.Error(), 240)
+				res.err = runeTrunc(err.Error(), 240)
 				return
 			}
-			gotLink = l
+			res.link = l
 		}()
 	poll:
 		for {
 			select {
-			case <-done:
+			case res := <-results:
+				if res.link != "" {
+					link = res.link
+				} else if res.err != "" {
+					s.emit("warn", "Mailbox poll error: "+res.err)
+				}
 				break poll
 			default:
 			}
@@ -688,14 +694,6 @@ func (s *Session) stage1Email(page dom.Page) {
 				break
 			}
 			s.commands.Serve(200 * time.Millisecond)
-		}
-		if link == "" {
-			<-done
-			if gotLink != "" {
-				link = gotLink
-			} else if gotErr != "" {
-				s.emit("warn", "Mailbox poll error: "+gotErr)
-			}
 		}
 	}
 
