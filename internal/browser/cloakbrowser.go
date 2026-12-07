@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -22,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 )
 
 const CloakBrowserRepo = "CloakHQ/CloakBrowser"
@@ -44,7 +45,7 @@ var (
 	validTagRE   = regexp.MustCompile(`^[A-Za-z0-9._-]{4,80}$`)
 	sha256HexRE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	downloadLock sync.Mutex
-	cloakLog     = slog.Default().With("logger", "backend.cloakbrowser")
+	cloakLog     = captcha.NamedLogger("backend.cloakbrowser")
 )
 
 // ValidFPPlatforms are accepted SELFHOST_FINGERPRINT_PLATFORM values.

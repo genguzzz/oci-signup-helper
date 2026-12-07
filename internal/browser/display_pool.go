@@ -8,7 +8,6 @@ package browser
 
 import (
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -19,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 	"golang.org/x/sys/unix"
 )
 
@@ -44,7 +44,7 @@ var X11VNCFlags = []string{
 	"-nowf", "-noscr", "-noxrecord",
 }
 
-var displayLog = slog.Default().With("logger", "backend.display_pool")
+var displayLog = captcha.NamedLogger("backend.display_pool")
 
 // DisplayError is a virtual display that could not be started.
 type DisplayError struct{ Msg string }

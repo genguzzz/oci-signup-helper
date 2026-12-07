@@ -6,7 +6,6 @@ package browser
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 	NovncTaskPlaceholder = "{task}"
 )
 
-var managerLog = slog.Default().With("logger", "backend.browser_manager")
+var managerLog = captcha.NamedLogger("backend.browser_manager")
 
 // ErrSessionNotFound is focus()'s KeyError.
 var ErrSessionNotFound = errors.New("browser session not found")

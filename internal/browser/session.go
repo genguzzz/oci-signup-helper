@@ -11,7 +11,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -27,7 +26,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 )
 
-var browserLog = slog.Default().With("logger", "backend.browser")
+var browserLog = captcha.NamedLogger("backend.browser")
 
 // Stage ids, in order.
 var Stages = browserapi.Stages

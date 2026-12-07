@@ -6,7 +6,6 @@ package captcha
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync"
 	"time"
 
@@ -192,7 +191,7 @@ func (b *Bridge) Note(message string, logIt bool) {
 	}
 	b.mu.Unlock()
 	if logIt {
-		slog.Default().With("logger", "backend.captcha_bridge").Info(message)
+		NamedLogger("backend.captcha_bridge").Info(message)
 	}
 }
 

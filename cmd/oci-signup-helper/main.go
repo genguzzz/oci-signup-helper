@@ -37,13 +37,11 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/version"
 )
 
-// BrowserFactory builds the browser manager once internal/browser lands. Nil means the panel
-// runs without browser automation (the engine answers "Browser engine is not enabled").
-// TODO(port): set this from internal/browser (BrowserManager + solver settings + mail locator).
+// BrowserFactory builds the browser manager (set in browser.go). Nil means the panel runs
+// without browser automation (the engine answers "Browser engine is not enabled").
 var BrowserFactory func(cfg *config.Config, st *store.Store, eng *engine.Engine) (browserapi.Manager, error)
 
-// DebugMain is tools/live_debug.py's entry point, provided by the browser half.
-// TODO(port): wire to the internal/browser live debugger CLI.
+// DebugMain is tools/live_debug.py's entry point (internal/browser/debugcli, set in browser.go).
 var DebugMain func(args []string) int
 
 func main() { os.Exit(run(os.Args[1:])) }
@@ -150,13 +148,21 @@ func panelMain(argv []string) int {
 		m := notify.TaskMessage(ev, name, detail, stage)
 		return m.Title, m.Body
 	}
-	// TODO(port): MailLocator comes from internal/browser (mail_locator.py); without it the
-	// panel reports "Mailhub is not configured" for the check-mail buttons.
+	locator, err := newMailLocator(cfg)
+	if err != nil {
+		logRoot.Error(fmt.Sprintf("refusing to start: %s (data dir left untouched)", err))
+		return 2
+	}
+	mailLocator = locator
 	sysStatus := sysinfo.NewSystemStatus("", "")
-	eng, err := engine.New(cfg, st, cardStore{vault}, resVault, engine.Options{
+	engOpts := engine.Options{
 		Sysinfo: sysStatus,
 		Probe:   func(url string) map[string]any { return proxypool.ProbeProxy(url, 10) },
-	})
+	}
+	if locator != nil {
+		engOpts.MailLocator = mailChecker{locator}
+	}
+	eng, err := engine.New(cfg, st, cardStore{vault}, resVault, engOpts)
 	if err != nil {
 		logRoot.Error(fmt.Sprintf("refusing to start: %s (data dir left untouched)", err))
 		return 2

@@ -11,6 +11,10 @@
 #   DEPLOY_DIR  compose directory on the server (default /opt/selfhost-helper)
 #   GOARCH      target architecture (default: the server's, from `uname -m`; amd64 with --build-only)
 #
+# The browser driver (patchright, version in pw-driver-version.txt, matching playwright-go in
+# go.mod) is uploaded once per version and architecture into <data>/pw-driver, where the binary
+# finds it by default; a stamp file (<data>/pw-driver/.stamp) skips the upload when it is current.
+#
 # The working tree is built as it is (uncommitted changes included). The SPA is rebuilt only when
 # web/ changed since the last build (vite only; types are checked before committing).
 set -euo pipefail
@@ -86,8 +90,53 @@ out="${repo_root}/dist/oci-signup-helper-linux-${GOARCH}"
 step "built ${out#"$repo_root"/} ($(du -h "$out" | cut -f1), linux/${GOARCH}, ${version})"
 [[ "$build_only" == 1 ]] && exit 0
 
-gzip -1 -c "$out" | ssh "$host" "gunzip > '${deploy_dir}/data/bin/.oci-signup-helper.upload'"
-step "uploaded"
+# Browser driver: the patchright wheel's driver/ (node + package/cli.js) for the server's arch.
+pw_version="$(tr -d '[:space:]' < "$repo_root/pw-driver-version.txt")"
+pw_stamp="patchright-${pw_version}-linux-${GOARCH}"
+if [[ "$(ssh "$host" cat "${deploy_dir}/data/pw-driver/.stamp" 2>/dev/null || true)" == "$pw_stamp" ]]; then
+    step "browser driver ${pw_version} already on the server"
+else
+    pw_tar="${cache}/${pw_stamp}.tar.gz"
+    if [[ ! -s "$pw_tar" ]]; then
+        case "$GOARCH" in
+            amd64) plat=(--platform manylinux1_x86_64 --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64) ;;
+            arm64) plat=(--platform manylinux2014_aarch64 --platform manylinux_2_17_aarch64) ;;
+            *) echo "no patchright wheel for ${GOARCH}" >&2; exit 1 ;;
+        esac
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        mkdir "$tmp/wheel" "$tmp/x"
+        python3 -m pip download --quiet --no-deps --only-binary=:all: "${plat[@]}" \
+            --python-version 3.12 -d "$tmp/wheel" "patchright==${pw_version}"
+        # Extract only driver/ (the wheel is untrusted data: nothing in it is run here).
+        (cd "$tmp/x" && python3 -I -c 'import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+z.extractall(".", [n for n in z.namelist() if n.startswith("patchright/driver/")])' "$tmp"/wheel/*.whl)
+        tar -C "$tmp/x/patchright/driver" -czf "$pw_tar.part" .
+        mv "$pw_tar.part" "$pw_tar"
+        rm -rf "$tmp"
+        trap - EXIT
+    fi
+    ssh "$host" "cat > '${deploy_dir}/data/.pw-driver.upload.tgz'" < "$pw_tar"
+    ssh "$host" bash -s -- "$deploy_dir" "$pw_version" "$pw_stamp" <<'REMOTE'
+set -euo pipefail
+deploy_dir="$1"; want="$2"; stamp="$3"
+dir="${deploy_dir}/data/pw-driver"
+up="${deploy_dir}/data/.pw-driver.upload"
+rm -rf "$up"; mkdir -p "$up"
+tar -xzf "${up}.tgz" -C "$up"
+rm -f "${up}.tgz"
+got="$("$up/node" "$up/package/cli.js" --version 2>/dev/null || true)"
+[[ "$got" == *"$want"* ]] || { echo "uploaded driver reports '${got}', expected ${want}" >&2; rm -rf "$up"; exit 1; }
+printf '%s\n' "$stamp" > "$up/.stamp"
+chown -R 1000:1000 "$up"
+rm -rf "${dir}.old"
+if [[ -d "$dir" ]]; then mv "$dir" "${dir}.old"; fi
+mv "$up" "$dir"
+rm -rf "${dir}.old"
+REMOTE
+    step "browser driver ${pw_version} uploaded"
+fi
 
 ssh "$host" bash -s -- "$deploy_dir" "$version" "$force" <<'REMOTE'
 set -euo pipefail

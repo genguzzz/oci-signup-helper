@@ -48,10 +48,13 @@ internal/captcha         captcha_solver.py, captcha_agent.py, mcp_captcha.py,   
   helpers, scheduler cron, sub_parser, net_errors, captcha placeholder/tile logic, stage flow
   with fake pages. `go test ./...` and `go vet ./...` must pass.
 
-Browser driver: `SELFHOST_PW_DRIVER_DIR` is a driver directory (`<dir>/node`, `<dir>/package/cli.js`,
-e.g. the patchright wheel's `driver/`). A driver of the same Playwright major.minor as playwright-go
-but another patch release is accepted through a generated overlay (see internal/browser/launcher.go).
-Use `browser.DefaultManagerOptions()` when wiring the manager.
+Browser driver: the patchright driver (`<dir>/node`, `<dir>/package/cli.js`, the patchright wheel's
+`driver/`) of the version in `pw-driver-version.txt`, which must share major.minor with playwright-go
+in go.mod (a test checks it). The binary looks in `SELFHOST_PW_DRIVER_DIR`, else
+`<SELFHOST_DATA_DIR>/pw-driver`; `scripts/deploy_go.sh` uploads it there once per version and
+architecture (stamp file `pw-driver/.stamp`). Another patch release of the same minor is accepted
+through a generated version overlay (internal/browser/launcher.go). `oci-signup-helper debug ...` is
+tools/live_debug.py (internal/browser/debugcli).
 
 ## Toolchain
 
@@ -77,5 +80,6 @@ The server needs no toolchain. `scripts/deploy_go.sh <ssh-host>` builds the SPA 
 changed), embeds it (`internal/webui`, tag `embedweb`), cross-compiles a static binary for the
 server's architecture (`CGO_ENABLED=0`, tags from `build-tags.txt`), uploads it gzipped, swaps it
 in, recreates the container, waits for `/healthz` and rolls back to the previous binary if the new
-one does not come up. `--build-only` stops after the build; the version defaults to the server's
+one does not come up. Before the binary it uploads the browser driver when the server's stamp differs.
+`--build-only` stops after the build; the version defaults to the server's
 dev version + 1.

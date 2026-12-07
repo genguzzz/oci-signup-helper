@@ -8,7 +8,6 @@ package captcha
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/url"
 	"reflect"
@@ -28,12 +27,15 @@ const (
 	MaxRounds      = 10
 )
 
-var settingsLog = slog.Default().With("logger", "backend.captcha")
+var settingsLog = NamedLogger("backend.captcha")
 
 // SettingsError is a bad solver setting (maps to HTTP 400).
 type SettingsError struct{ Msg string }
 
 func (e *SettingsError) Error() string { return e.Msg }
+
+// SolverSettingsError marks it as browserapi.SolverSettingsError (HTTP 400).
+func (e *SettingsError) SolverSettingsError() {}
 
 func sErr(format string, a ...any) error { return &SettingsError{Msg: fmt.Sprintf(format, a...)} }
 

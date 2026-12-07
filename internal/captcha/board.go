@@ -18,7 +18,6 @@ import (
 	"errors"
 	"image"
 	"image/png"
-	"log/slog"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -46,7 +45,7 @@ var TileSelectors = []string{".task", "[aria-label^='Challenge Image']"}
 // PromptSelectors are tried in order for the challenge prompt.
 var PromptSelectors = []string{".prompt-text", ".challenge-prompt", "body"}
 
-var solverLog = slog.Default().With("logger", "backend.captcha")
+var solverLog = NamedLogger("backend.captcha")
 
 // Challenge is one hCaptcha challenge as the model needs to see it.
 type Challenge struct {
