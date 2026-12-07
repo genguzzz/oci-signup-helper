@@ -1,6 +1,10 @@
 # Go port (branch `go-rewrite`)
 
-The Python service in `backend/` is the specification. The Go port must behave the same: same
+> Status: the port is complete and the Python implementation has been removed. This file is kept
+> as the module→package map and the behavioural reference (the `backend/*.py` names below refer to
+> that former Python code, preserved in git history).
+
+The former Python service in `backend/` was the specification. The Go port behaves the same: same
 HTTP routes and JSON, same stored data, same stage flow, selectors, waits, retries and log
 messages. When the Python code and this file disagree, the Python code wins.
 

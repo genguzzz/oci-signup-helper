@@ -7,7 +7,8 @@ Thank you for contributing! This document defines the coding standards, security
 ## 1. Quick Start & Local Hooks
 
 ### Prerequisites
-- **Python**: `3.11+` (CI runs `3.12`)
+- **Go**: `1.24+` (CI runs `1.27`); `make build|vet|test` wrap the release build tags
+- **Python**: `3.12` (only for `scripts/security_gate.py` and the PR-review bot)
 - **Node.js**: `20+` / `22 LTS` (for the Vue 3 + TypeScript frontend in `web/`)
 - **Docker**: optional, for testing multi-stage container builds
 
@@ -17,8 +18,8 @@ Thank you for contributing! This document defines the coding standards, security
 # 1. Enable repository pre-commit & commit-msg hooks (mandatory)
 git config core.hooksPath .githooks
 
-# 2. Install Python runtime, test, and security tooling
-pip install -r requirements-dev.txt
+# 2. Go toolchain (see go.mod); modules fetch on first build
+go build ./...
 
 # 3. Install frontend dependencies
 cd web && npm ci
@@ -30,15 +31,13 @@ cd web && npm ci
 
 ## 2. Coding Standards
 
-### 2.1 Python (`backend/`, `tools/`, `tests/`)
-- **Standard library first**: Keep runtime dependencies minimal (`requirements.txt` currently has only `cryptography`, `patchright`, and `pillow`). Do not add heavy frameworks without clear justification.
-- **Type annotations & modern syntax**: Use `from __future__ import annotations`, explicit type hints on public functions/methods, and Python 3.11+ union syntax (`str | None`, `dict[str, Any]`).
-- **Linting & formatting**: Code must pass `ruff check` using the rules configured in `pyproject.toml` (syntax errors, undefined names, unused imports, and `flake8-bandit` security rules).
-- **Native browser automation only**:
-  - `backend/browser_engine.py` and `backend/captcha_solver.py` **must not** call `.evaluate(`, `.evaluate_handle(`, `.add_init_script(`, or `page.add_script_tag(`.
-  - Always use native Patchright/Playwright locators, bounding boxes, and mouse/keyboard actions.
-- **Subprocess safety**: Never use `subprocess.*(..., shell=True)`. Always pass an argument list, include `--` before untrusted/URL positional arguments (e.g. `curl`), set `stdin=subprocess.DEVNULL`, and enforce explicit timeouts.
-- **Error handling**: Return sanitized error messages on HTTP 500 responses. Never expose stack traces, secrets, or filesystem paths to API clients.
+### 2.1 Go (`cmd/`, `internal/`)
+- **Standard library first**: keep dependencies minimal. The app deps are playwright-go, the sing-box library (+ QUIC/uTLS), the SQLite driver, `golang.org/x/*`, `gopkg.in/yaml.v3`. Do not add heavy frameworks without clear justification.
+- **Formatting & vet**: code must be `gofmt`ed and pass `go vet` with the release build tags.
+- **Build tags**: always build/vet/test with the tags in `build-tags.txt` (`with_quic,with_utls`); `make build|vet|test` do this.
+- **Native browser automation only**: `internal/browser`, `internal/browser/human`, `internal/browser/dom`, `internal/captcha` **must not** call `Evaluate`, `EvaluateHandle`, `AddInitScript`, or `ExposeFunction`. Always use native playwright-go locators, bounding boxes, and mouse/keyboard actions. (`internal/browser/driver_test.go` enforces this.)
+- **Subprocess safety**: pass an argument list, include `--` before untrusted/URL positional arguments (e.g. `curl`), and enforce explicit timeouts.
+- **Error handling**: return sanitized error messages on HTTP 500 responses. Never expose stack traces, secrets, or filesystem paths to API clients.
 
 ### 2.2 Frontend (`web/src/`)
 - **Stack**: Vue 3 (`<script setup lang="ts">`), TypeScript (`strict`), Naive UI, Vite, Vitest.
@@ -99,13 +98,12 @@ Examples:
 Run the full verification suite before pushing or marking a PR ready for review:
 
 ```bash
-# 1. Python compilation & lint check
-python3 -m compileall -q backend tools tests
-ruff check backend tools tests
+# 1. Go vet & tests (release build tags)
+go vet -tags "$(tr -d '\n' < build-tags.txt)" ./...
+go test -tags "$(tr -d '\n' < build-tags.txt)" ./...
 
-# 2. Security invariants & unit/integration/security tests
+# 2. Secret gate
 python3 scripts/security_gate.py
-python3 -m pytest -v
 
 # 3. Frontend TypeScript compile, production build, and unit tests
 cd web && npm run build && npm test
@@ -119,9 +117,9 @@ Every Pull Request targeting `main` is automatically checked by our CI gates and
 
 | Gate Workflow | Checks Enforced | Blocking |
 |---|---|---|
-| **Compile & Test Gate** (`ci-gate.yml`) | Python `compileall`, `ruff`, `pytest` (including `tests/test_security.py`), Vue `vue-tsc` + `vite build` + `vitest`, Docker image build check | Yes |
-| **Security Gate** (`security-gate.yml`) | `bandit` SAST, `gitleaks` secret scan, `pip-audit` & `npm audit` SCA, Trivy filesystem & IaC scan, `scripts/security_gate.py` invariants | Yes |
-| **CodeQL Analysis** (`codeql.yml`) | Static semantic security analysis for Python and TypeScript/JavaScript | Yes (Security tab + PR alerts) |
+| **Compile & Test Gate** (`ci-gate.yml`) | `go vet` + `go test` (release tags), the secret gate, and Vue `vue-tsc` + `vite build` + `vitest` | Yes |
+| **Security Gate** (`security-gate.yml`) | `scripts/security_gate.py` secret scan, `npm audit`, Trivy filesystem & IaC scan | Yes |
+| **CodeQL Analysis** (`codeql.yml`) | Static semantic security analysis for Go and TypeScript/JavaScript | Yes (Security tab + PR alerts) |
 | **MR Review Bot** (`pr-review-bot.yml`) | Diff risk classification, high-risk security pattern detection, PR title & test coverage check, sticky automated review summary comment | Yes (on policy violations) |
 
 ### Review Expectations

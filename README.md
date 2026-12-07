@@ -15,11 +15,11 @@ A self-hosted, human-in-the-loop OCI signup & browser form automation panel with
 - **sing-box Proxy Pool** — Add subscription URLs or paste share links (ss, vmess, vless incl. Reality, trojan, hysteria2, tuic, anytls, socks, http), base64 subscriptions, Clash YAML or sing-box JSON. Nodes are de-duplicated across sources, quota/expiry pseudo-nodes are dropped, and each enabled node gets a stable loopback HTTP/SOCKS5 inbound (`http://127.0.0.1:21000+`) that tasks pick like any local proxy. Subscriptions auto-update on a schedule; batch latency / exit-IP testing; hand-entered `socks5://127.0.0.1:…` proxies keep working.
 - **Telegram & Bark Notifications** — Configured in the panel (token and device keys are write-only), per-event switches for task started / needs a human / completed / failed / stopped and subscription failures, optional delivery through a pool node, and automatic redaction of e-mails, phones and card numbers. Bark marks "needs a human", "completed" and "failed" as time-sensitive.
 - **Interactive 6-Stage Automation Engine** — `stage1_basic` (form + hCaptcha + Verify; a retry reloads the page) → `stage1_email` → `stage2_account` → `stage2_address` → `stage3_payment` → `stage3_submit`, with Pause, Resume, Retry Stage, Skip Stage, prerequisite validation, structured per-stage outputs, and milestone screenshots.
-- **Native Playwright / Patchright Locators Only** — Zero `page.evaluate(...)` calls in all production automation modules (`browser_engine.py`, `captcha_solver.py`, `mcp_captcha.py`), enforced by an AST static test.
+- **Native Playwright / Patchright Locators Only** — Zero JS-evaluation calls in all production automation packages (`internal/browser`, `internal/captcha`), enforced by a static test. Driven with playwright-go through the patchright driver and the CloakBrowser Chromium kernel.
 - **Direct OpenAI & Anthropic Vision hCaptcha Solver** — Sends challenge prompts, example images, and tile PNGs directly to any standard OpenAI Chat Completions (`/v1/chat/completions`) or Anthropic Messages (`/v1/messages`) endpoint (including local gateways like CLIProxyAPI, OpenAI, Anthropic, or OpenRouter). No external agent runtime or MCP port required.
 - **Multi-Session Concurrency + Embedded noVNC** — Run up to 4 concurrent browser sessions with independent per-task proxies, instant session pill switching, and zero-reconnect WebSocket noVNC live viewing for human takeover at any step.
-- **Encrypted Vaults & Built-in Scheduler** — AES-256-GCM encryption for cards (write-only PAN/CVV), tasks, addresses, phones, emails, and multi-group presets, plus a pure-Python scheduler (`manual`, `once`, `interval`, `daily`, and 5-field `cron`).
-- **Online Live Debugger CLI (`tools/live_debug.py`)** — Inspect live frames, buttons, inputs, alerts, stage outputs, and interact with active browser sessions directly from the terminal.
+- **Encrypted Vaults & Built-in Scheduler** — AES-256-GCM encryption for cards (write-only PAN/CVV), tasks, addresses, phones, emails, and multi-group presets, plus a built-in scheduler (`manual`, `once`, `interval`, `daily`, and 5-field `cron`). sing-box is embedded as a library (no child process).
+- **Online Live Debugger CLI (`oci-signup-helper debug`)** — Inspect live frames, buttons, inputs, alerts, stage outputs, and interact with active browser sessions directly from the terminal.
 
 ---
 
@@ -98,7 +98,7 @@ The `CAPTCHA_*` values are only defaults: **Settings → 验证码求解** edits
 | `SELFHOST_NOVNC_URL` | `http://127.0.0.1:6080/vnc.html` | `shared` mode only: noVNC backend proxied over `/novnc/` |
 
 > Images built from v1.2.3 default to `session` mode and no longer start the shared :99 display. If you pin `SELFHOST_VERSION` to an older release on a newer image, also set `SELFHOST_DISPLAY_MODE=shared`.
-| `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`backend/targets.py`) |
+| `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`internal/config`) |
 
 ---
 
@@ -107,24 +107,24 @@ The `CAPTCHA_*` values are only defaults: **Settings → 验证码求解** edits
 Inspect running browser sessions without restarting or losing state:
 
 ```bash
-python tools/live_debug.py sessions
-python tools/live_debug.py inspect
-python tools/live_debug.py logs --limit 30
-python tools/live_debug.py query "button:has-text('Continue')"
-python tools/live_debug.py screenshot --out /tmp/live.png
+oci-signup-helper debug sessions
+oci-signup-helper debug inspect
+oci-signup-helper debug logs --limit 30
+oci-signup-helper debug query "button:has-text('Continue')"
+oci-signup-helper debug screenshot --out /tmp/live.png
 ```
 
 Inside Docker:
 
 ```bash
-docker exec oci-signup-helper python tools/live_debug.py --env-file /dev/null sessions
+docker exec oci-signup-helper oci-signup-helper debug sessions
 ```
 
 ---
 
 ## Security & Governance
 
-- See [`SECURITY.md`](SECURITY.md) for the full threat model, vulnerability reporting process, and CI security gates (Bandit SAST, CodeQL, Gitleaks, `pip-audit`, `npm audit`, Trivy, and security regression tests).
+- See [`SECURITY.md`](SECURITY.md) for the full threat model, vulnerability reporting process, and CI security gates (CodeQL, the secret gate, `npm audit`, Trivy, and Go tests).
 - See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) for coding standards, git hooks, Conventional Commits, and pull request review bot rules.
 
 ---
@@ -135,12 +135,10 @@ docker exec oci-signup-helper python tools/live_debug.py --env-file /dev/null se
 # Enable repository git hooks (secret scan, syntax check, Conventional Commits)
 git config core.hooksPath .githooks
 
-# Backend compile, lint, security invariants & full test suite
-pip install -r requirements-dev.txt
-python3 -m compileall -q backend tools tests scripts
-ruff check backend tools tests scripts
+# Go vet, tests (release build tags) & secret gate
+go vet -tags "$(tr -d '\n' < build-tags.txt)" ./...
+go test -tags "$(tr -d '\n' < build-tags.txt)" ./...
 python3 scripts/security_gate.py
-pytest -v
 
 # Frontend TypeScript compile, production build & Vitest suite
 cd web

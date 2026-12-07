@@ -4,38 +4,40 @@
 
 A self-hosted form helper for one website. It is meant for someone who cannot comfortably retype a long form: the panel stores the answers, then a real browser fills the site page by page. The person can watch the browser and take over at any step.
 
-The site name, page URL, mail filter, and success-page markers are not written here. They load from the environment through `backend/targets.py`.
+The site name, page URL, mail filter, and success-page markers are not written here. They load from the environment (`internal/config`).
 
 ## Layout
 
+The application is Go (see `GO_PORT.md` for the Python→Go port map and build/deploy). One static
+binary with the SPA embedded; sing-box is linked in as a library.
+
 ```
-backend/
-  targets.py           site URL and page markers (environment)
-  config.py            listen address, vault key, panel login, mail, proxy, Vision API
-  server.py            panel HTTP API, login cookie, SSE log stream, noVNC WebSocket proxy
-  engine.py            tasks, presets, schedules, run history, proxy testing
-  run_history.py       run metadata snapshots, light run summaries, capped archive for trimmed / deleted runs
-  resources.py         encrypted addresses, phones, emails, multi-group presets
-  scheduler.py         manual / once / interval / daily / 5-field cron scheduler
-  browser_manager.py   multi-session browser pool (up to 4 concurrent sessions)
-  browser_engine.py    6-stage interactive Playwright/Patchright driver; Stage 1 (form, hCaptcha, Verify) retries by reloading the page
-  captcha_solver.py    reads hCaptcha tiles and clicks selections (native locators only)
-  mcp_captcha.py       thread-safe browser command queue and CaptchaBridge
-  captcha_agent.py     direct OpenAI / Anthropic Vision API solver loop, standard model list
-  solver_settings.py   panel-editable solver endpoint / key / model (env defaults, encrypted overrides)
-  live_debugger.py     on-demand live session inspector & debugger (isolated from automation)
-  mail_locator.py      queries mailhub for the verification link
-  cards.py             encrypted card store; the API returns brand and last four only
-  catalog.py           countries, home regions, states, card brands, proxy presets
-  store.py             AES-256-GCM encrypted task & vault state
-  sub_parser.py        subscription / share-link / Clash / sing-box JSON → sing-box outbounds, dedupe key
-  proxy_pool.py        subscriptions + nodes, sing-box child process (one loopback inbound per node), probes
-  notify.py            panel-configured Telegram / Bark notifications, per-event switches
-  sysinfo.py           /proc + cgroup reader for the 系统 page: sessions, per-process PSS/RSS/USS, container memory
-web/                   Vue 3 + Naive UI + TypeScript SPA
-tools/live_debug.py    CLI live debugger for attaching to running browser sessions
-deploy/                Dockerfile entrypoint, systemd units, reverse proxy, env template
+cmd/oci-signup-helper/  main: flags (--version, --import-cards, debug ...) and wiring
+internal/config         listen address, vault key, panel login, mail, proxy, Vision API; site URL + page markers
+internal/server         panel HTTP API, login cookie, SSE log stream, noVNC WebSocket proxy, static SPA
+internal/engine         tasks, presets, run history, scheduler dispatch, proxy testing
+internal/scheduler      manual / once / interval / daily / 5-field cron scheduler
+internal/resources      encrypted addresses, phones, emails, multi-group presets
+internal/cards          encrypted card store (SQLite); the API returns brand and last four only
+internal/catalog        countries, home regions, states, card brands, proxy presets
+internal/store          AES-256-GCM encrypted task & vault state
+internal/proxypool      subscriptions + nodes, embedded sing-box (one loopback inbound per node), probes; sub_parser
+internal/notify         panel Telegram / Bark notifications, per-event switches
+internal/telegram       Telegram bot API (create bots, send)
+internal/sysinfo        /proc + cgroup reader for the 系统 page
+internal/browser        BrowserManager + 6-stage driver (Stage 1 = form+hCaptcha+Verify, retries by reloading),
+                        human input, display pool, CloakBrowser kernel, net errors, live debugger, mail locator
+internal/browser/human  native mouse/keyboard human-input layer (bezier moves, typing cadence)
+internal/browser/dom    page/frame/locator interfaces + playwright-go adapter (debugeval: opt-in debug eval_js only)
+internal/captcha        hCaptcha board reader, Vision API solver loop, bridge, solver settings
+internal/webui          embeds web/dist into the binary (build tag embedweb)
+web/                    Vue 3 + Naive UI + TypeScript SPA
+deploy/                 runtime image entrypoint, systemd units, reverse proxy, env template
+scripts/deploy_go.sh    cross-compile locally + ship one binary to the server (bero needs no toolchain)
 ```
+
+The live debugger is the `debug` subcommand: `oci-signup-helper debug sessions|inspect|logs|query|...`
+(in the container: `docker exec oci-signup-helper oci-signup-helper debug ...`).
 
 The panel listens on loopback. A reverse proxy publishes it. The browser runs on a virtual display; the panel embeds that display so a person can click when the script stops.
 
