@@ -1,3 +1,11 @@
+<script lang="ts">
+import { ref as moduleRef } from 'vue'
+import type { SystemStatus as CachedStatus } from '@/types/api'
+
+// 上次采集结果留在模块里：再次进入页面先显示它，同时立刻重新采集，避免整页空白后再闪出来
+const lastStatus = moduleRef<CachedStatus | null>(null)
+</script>
+
 <script setup lang="ts">
 // 系统：会话、进程与内存明细（每 5 秒采集一次），以及功能开关和最近事件
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -8,6 +16,7 @@ import {
   NEmpty,
   NIcon,
   NProgress,
+  NSkeleton,
   NSwitch,
   NTag,
   NText,
@@ -18,7 +27,7 @@ import {
 import { RefreshOutline, SparklesOutline } from '@vicons/ionicons5'
 import { systemApi } from '@/api/client'
 import { useAppState } from '@/composables/useAppState'
-import type { ProcessCategory, SystemProcess, SystemSessionRow, SystemStatus } from '@/types/api'
+import type { ProcessCategory, SystemProcess, SystemSessionRow } from '@/types/api'
 import { formatBytes, formatUptime, shortStageLabel, taskStatusMeta } from '@/utils/format'
 import FeatureEventsPanel from '@/components/system/FeatureEventsPanel.vue'
 
@@ -42,7 +51,7 @@ const CONTAINER_PARTS: Array<{ key: 'anon' | 'file' | 'kernel' | 'shmem' | 'sock
 ]
 
 const { state } = useAppState()
-const status = ref<SystemStatus | null>(null)
+const status = lastStatus
 const loading = ref(false)
 const trimming = ref(false)
 const message = useMessage()
@@ -317,6 +326,30 @@ const sessionColumns = computed<DataTableColumns<SystemSessionRow>>(() => [
       有 {{ status.totals.orphans }} 个浏览器或显示进程不属于任何会话，可能是上次运行的残留，会一直占用内存。
     </NAlert>
 
+    <template v-if="!status && !error">
+      <div class="tile-grid">
+        <div v-for="i in 5" :key="i" class="tile sh-panel">
+          <NSkeleton text width="40%" />
+          <NSkeleton text width="65%" :height="24" />
+          <NSkeleton text :height="4" />
+          <NSkeleton text width="80%" />
+        </div>
+      </div>
+      <section class="sh-panel card">
+        <div class="card-head"><span>内存明细</span></div>
+        <NSkeleton :height="10" :sharp="false" />
+        <NSkeleton text :repeat="5" class="skeleton-rows" />
+      </section>
+      <section class="sh-panel card">
+        <div class="card-head"><span>会话</span></div>
+        <NSkeleton text :repeat="2" />
+      </section>
+      <section class="sh-panel card">
+        <div class="card-head"><span>进程</span></div>
+        <NSkeleton text :repeat="8" />
+      </section>
+    </template>
+
     <div v-if="status" class="tile-grid">
       <div class="tile sh-panel">
         <div class="tile-label">浏览器会话</div>
@@ -510,6 +543,10 @@ const sessionColumns = computed<DataTableColumns<SystemSessionRow>>(() => [
 </template>
 
 <style scoped>
+.skeleton-rows {
+  margin-top: 12px;
+}
+
 .sys-page {
   display: flex;
   flex-direction: column;
