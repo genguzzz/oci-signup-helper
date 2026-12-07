@@ -94,7 +94,9 @@ def is_challenge_visible(frame: Any) -> bool:
                     return False
                 if box.get("width", 0) < 80 or box.get("height", 0) < 80:
                     return False
-                if box.get("x", 0) < -500 or box.get("y", 0) < -500:
+                # The pre-mounted frame is parked far off-screen (about -10000 px). An open board can
+                # sit partly above or left of a short window, so only reject the far-away parking spot.
+                if box.get("x", 0) < -5000 or box.get("y", 0) < -5000:
                     return False
         except Exception:
             return False
@@ -368,15 +370,23 @@ def capture_images(frame: Any, locators: list[Any]) -> list[bytes]:
     """
     if not locators:
         return []
-    for loc in (locators[-1], locators[0]):
+    page = getattr(frame, "page", None)
+    image = _viewport_image(page)
+    crops = [_crop_png(image, loc) if image is not None else None for loc in locators]
+    if image is not None and any(c is None for c in crops):
+        # Scroll only when part of the board is outside the window, then re-read just those tiles.
+        missing = [i for i, c in enumerate(crops) if c is None]
         try:
-            loc.scroll_into_view_if_needed(timeout=3000)
+            locators[missing[0]].scroll_into_view_if_needed(timeout=3000)
         except Exception:
             pass
-    image = _viewport_image(getattr(frame, "page", None))
+        image = _viewport_image(page)
+        if image is not None:
+            for i in missing:
+                crops[i] = _crop_png(image, locators[i])
     shots: list[bytes] = []
     for i, loc in enumerate(locators):
-        png = _crop_png(image, loc) if image is not None else None
+        png = crops[i]
         if png is None:
             try:
                 png = _capture_locator_png(loc, timeout=5000)

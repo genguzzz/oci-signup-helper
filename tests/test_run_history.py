@@ -66,7 +66,7 @@ def test_summarize_run_computes_duration_and_drops_heavy_fields() -> None:
     assert s["country"] == "Japan" and s["home_region"] == "Japan East (Tokyo)"
     assert (s["email"], s["address"]) == ("", "")
     assert s["stage_ms"] == {"stage1_basic": 1200}
-    assert s["blocker_stage"] == "stage1_captcha"
+    assert s["blocker_stage"] == "stage1_basic"  # legacy stage1_captcha folds into stage1_basic
     assert (s["log_count"], s["screenshot_count"]) == (2, 1)
     assert len(s["error"]) == 240
     assert "logs" not in s and "screenshots" not in s

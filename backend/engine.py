@@ -41,7 +41,7 @@ from .scheduler import (
 )
 from ._version import __version__
 from .run_history import MAX_ARCHIVED_RUNS, archive_summary, merge_history, run_meta, summarize_run
-from .stage_state import settle_stage_states
+from .stage_state import canonical_stage, settle_stage_states
 from .store import EncryptedStateStore
 from .sysinfo import SystemStatus
 
@@ -94,8 +94,7 @@ REQUIRED_FIELDS = (
 )
 
 STAGE_META: list[dict[str, Any]] = [
-    {"id": "stage1_basic", "phase": 1, "label": "Stage 1 · Identity & Email", "zh_label": "一阶段 · 基础信息"},
-    {"id": "stage1_captcha", "phase": 1, "label": "Stage 1 · Human Verification", "zh_label": "一阶段 · 人机验证"},
+    {"id": "stage1_basic", "phase": 1, "label": "Stage 1 · Identity & hCaptcha", "zh_label": "一阶段 · 基础信息与人机验证"},
     {"id": "stage1_email", "phase": 1, "label": "Stage 1 · Verification Link", "zh_label": "一阶段 · 邮箱验证"},
     {"id": "stage2_account", "phase": 2, "label": "Stage 2 · Account & Region", "zh_label": "二阶段 · 账号与区域"},
     {"id": "stage2_address", "phase": 2, "label": "Stage 2 · Billing Address & Phone", "zh_label": "二阶段 · 地址与电话"},
@@ -105,6 +104,8 @@ STAGE_META: list[dict[str, Any]] = [
 
 VALID_STAGE_IDS = {s["id"] for s in STAGE_META}
 STAGE_ZH = {s["id"]: s["zh_label"] for s in STAGE_META}
+# Old runs, notifications and API calls may still name stage1_captcha (merged into stage1_basic).
+STAGE_ZH["stage1_captcha"] = STAGE_ZH["stage1_basic"]
 # Task status → notification event (first entry into the status only).
 STATUS_EVENTS = {
     "awaiting_human": EV_HUMAN,
@@ -1251,7 +1252,7 @@ class TaskEngine:
     ) -> dict[str, Any]:
         if not self._browser:
             raise ValidationError("Browser engine is not enabled")
-        stage_clean = (start_stage or "").strip()
+        stage_clean = canonical_stage(start_stage)
         if stage_clean and stage_clean not in VALID_STAGE_IDS:
             raise ValidationError(f"invalid start_stage: {stage_clean}")
 
@@ -1475,7 +1476,7 @@ class TaskEngine:
     def retry_task_stage(self, task_id: str, stage_id: str = "") -> dict[str, Any]:
         if not self._browser:
             raise ValidationError("Browser engine is not enabled")
-        stage_clean = (stage_id or "").strip()
+        stage_clean = canonical_stage(stage_id)
         if stage_clean and stage_clean not in VALID_STAGE_IDS:
             raise ValidationError(f"invalid stage_id: {stage_clean}")
         with self._lock:
@@ -1503,7 +1504,7 @@ class TaskEngine:
         )
 
     def skip_task_stage(self, task_id: str, stage_id: str = "") -> dict[str, Any]:
-        stage_clean = (stage_id or "").strip()
+        stage_clean = canonical_stage(stage_id)
         if stage_clean and stage_clean not in VALID_STAGE_IDS:
             raise ValidationError(f"invalid stage_id: {stage_clean}")
         snap = self._require_live_session(task_id, allow_terminal=False)

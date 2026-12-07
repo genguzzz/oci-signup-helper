@@ -920,3 +920,29 @@ def test_stage1_blur_never_clicks_fixed_coordinates() -> None:
     session = FormSession("blur", SAMPLE_PROFILE, wait_scale=0.01)
     session._blur_stage1_form(page)
     assert not [a for a in page.actions if a[0] == "mouse.click"]
+
+
+def test_stage1_failure_reloads_the_page_and_starts_over() -> None:
+    from backend.browser_engine import _Stage1Retry
+
+    page = FakePage()
+    session = FormSession("reload", SAMPLE_PROFILE, wait_scale=0.01)
+    calls = {"captcha": 0}
+
+    def flaky_captcha(_page: Any) -> None:
+        calls["captcha"] += 1
+        if calls["captcha"] == 1:
+            raise _Stage1Retry("hCaptcha not passed")
+
+    session._pass_captcha = flaky_captcha  # type: ignore[method-assign]
+    session._stage1_basic(page)
+
+    gotos = [a for a in page.actions if a[0] == "goto"]
+    assert len(gotos) == 2  # second try opened a fresh page
+    assert calls["captcha"] == 2
+    assert session._get_stage_output("stage1_basic").get("verify_email_clicked") is True
+
+
+def test_legacy_stage1_captcha_maps_to_stage1_basic() -> None:
+    session = FormSession("legacy", SAMPLE_PROFILE, start_stage="stage1_captcha", wait_scale=0.01)
+    assert session.start_stage == "stage1_basic"

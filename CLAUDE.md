@@ -18,7 +18,7 @@ backend/
   resources.py         encrypted addresses, phones, emails, multi-group presets
   scheduler.py         manual / once / interval / daily / 5-field cron scheduler
   browser_manager.py   multi-session browser pool (up to 4 concurrent sessions)
-  browser_engine.py    7-stage interactive Playwright/Patchright automation driver
+  browser_engine.py    6-stage interactive Playwright/Patchright driver; Stage 1 (form, hCaptcha, Verify) retries by reloading the page
   captcha_solver.py    reads hCaptcha tiles and clicks selections (native locators only)
   mcp_captcha.py       thread-safe browser command queue and CaptchaBridge
   captcha_agent.py     direct OpenAI / Anthropic Vision API solver loop, standard model list

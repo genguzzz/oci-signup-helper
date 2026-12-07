@@ -226,7 +226,8 @@ export function shortProxyLabel(url?: string | null): string {
 }
 
 const SHORT_STAGE_LABELS: Record<string, string> = {
-  stage1_basic: '基础信息',
+  stage1_basic: '基础信息与验证',
+  // Older runs and logs still name the merged stage
   stage1_captcha: '人机验证',
   stage1_email: '邮箱验证',
   stage2_account: '账号与区域',

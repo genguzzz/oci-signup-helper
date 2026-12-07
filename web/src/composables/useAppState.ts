@@ -24,8 +24,7 @@ import { isActiveSessionStatus } from '@/utils/format'
 export type SseStatus = 'connected' | 'reconnecting' | 'disconnected'
 
 export const DEFAULT_STAGES: StageMeta[] = [
-  { id: 'stage1_basic', phase: 1, label: 'Basic Identity', zh_label: '基础信息' },
-  { id: 'stage1_captcha', phase: 1, label: 'Image Challenge', zh_label: '人机验证' },
+  { id: 'stage1_basic', phase: 1, label: 'Identity & hCaptcha', zh_label: '基础信息与人机验证' },
   { id: 'stage1_email', phase: 1, label: 'Email Verification', zh_label: '邮箱验证' },
   { id: 'stage2_account', phase: 2, label: 'Account & Region', zh_label: '账号与区域' },
   { id: 'stage2_address', phase: 2, label: 'Billing Address', zh_label: '账单地址' },

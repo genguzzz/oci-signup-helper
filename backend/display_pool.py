@@ -57,6 +57,13 @@ X11_SOCKET_DIR = "/tmp/.X11-unix"  # noqa: S108  # nosec B108
 X11_LOCK_DIR = "/tmp"  # noqa: S108  # nosec B108
 
 
+
+# Session display size. The headed browser window fills it (there is no window manager, and no
+# viewport is emulated), so this is also the page size. Tall enough for the signup form plus the
+# hCaptcha board without scrolling.
+SCREEN_WIDTH = 1440
+SCREEN_HEIGHT = 1000
+
 class DisplayError(RuntimeError):
     """A virtual display could not be started."""
 
@@ -138,7 +145,7 @@ class DisplayPool:
         self,
         runtime_dir: Path,
         *,
-        screen: str = "1280x900x24",
+        screen: str = f"{SCREEN_WIDTH}x{SCREEN_HEIGHT}x24",
         temp_dir: Path | None = None,
         backend: str | None = None,
     ) -> None:

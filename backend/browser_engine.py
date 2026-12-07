@@ -1,13 +1,13 @@
 """Full-chain browser engine using native Patchright / Playwright Locator & Driver APIs.
 
 Stages automated end-to-end:
-  1. stage1_basic   - Country, First Name, Last Name, Email (trap inputs verified empty)
-  2. stage1_captcha - hCaptcha via Vision API solver (or pause for human via noVNC) + Verify my email
-  3. stage1_email   - Wait for verification link via mailhub (or manual link) + open it
-  4. stage2_account - Password, Account Type, Account Name, Home Region, Ack + Continue
-  5. stage2_address - Street 1/2, City, State/Province, Postal Code, County, Phone + Continue
-  6. stage3_payment - CyberSource Credit Card iframe (Visa / Mastercard / Amex / Discover) + close success modal
-  7. stage3_submit  - Agreement checkbox + #startMyTrialBtn + capture outcome
+  1. stage1_basic   - Open the page, Country, First/Last Name, Email, hCaptcha, Verify my email
+                      (one retry unit: any failure reloads the page and starts over)
+  2. stage1_email   - Wait for verification link via mailhub (or manual link) + open it
+  3. stage2_account - Password, Account Type, Department/Job Title, Account Name, Home Region, Ack + Continue
+  4. stage2_address - Street 1/2, City, State/Province, Postal Code, County, Phone + Continue
+  5. stage3_payment - CyberSource Credit Card iframe (Visa / Mastercard / Amex / Discover) + close success modal
+  6. stage3_submit  - Agreement checkbox + #startMyTrialBtn + capture outcome
 
 Sensitive values (passwords, card numbers, CVV, verification-link query strings) are never logged.
 """
@@ -27,10 +27,10 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import captcha_solver as cs
-from .stage_state import SESSION_END_STATUSES, settle_stage_states
+from .stage_state import SESSION_END_STATUSES, canonical_stage, settle_stage_states
 from .catalog import CARD_BRANDS, country_defaults, region_search_query
 from .cloakbrowser_kernel import cloakbrowser_launch_options, ensure_cloakbrowser_binary
-from .display_pool import DisplayPool, VirtualDisplay
+from .display_pool import SCREEN_HEIGHT, SCREEN_WIDTH, DisplayPool, VirtualDisplay
 from .human_input import HumanInput, jitter_ms
 from .mcp_captcha import BrowserCommandQueue
 from .net_errors import parse_network_error, should_inspect_response
@@ -50,8 +50,10 @@ _PROXY_TZ_LOCK = threading.Lock()
 _PROXY_TZ_CACHE: dict[str, tuple[float, str]] = {}
 
 TRAP_FIELD_MARKER = "_signup_"
-# Each attempt clicks the checkbox afresh; a board hCaptcha closed after misses costs one attempt.
-CAPTCHA_ATTEMPTS = 3
+# hCaptcha checkbox rounds per page load; a board hCaptcha closed after misses costs one round.
+CAPTCHA_ATTEMPTS = 2
+# Full Stage 1 tries (page load -> form -> hCaptcha -> Verify) before asking a person.
+STAGE1_PAGE_LOADS = 2
 
 # The site styles its react-select widgets with emotion, so class names such as ``css-yk16xz``
 # change with every site deploy and the focused option gets a different class from the others.
@@ -72,18 +74,10 @@ SEL_EMAIL = "#email"
 SEL_FORM_HEADING = "form:has(#firstName) h2"
 SEL_VERIFY_BUTTON = "#verifyMyEmail"
 
-CAPTCHA_SELECTOR = (
-    "[class*='h-captcha' i], [id*='h-captcha' i], "
-    "[class*='hcaptcha' i], [id*='hcaptcha' i], "
-    "iframe[src*='hcaptcha' i], iframe[title*='hCaptcha' i], "
-    "[class*='recaptcha' i], iframe[src*='recaptcha' i], "
-    "[class*='arkose' i], iframe[src*='arkose' i]"
-)
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 STAGES: tuple[str, ...] = (
     "stage1_basic",
-    "stage1_captcha",
     "stage1_email",
     "stage2_account",
     "stage2_address",
@@ -273,6 +267,10 @@ class _StageInterrupted(Exception):
         self.reason = reason
 
 
+class _Stage1Retry(Exception):
+    """Stage 1 went wrong in a way a fresh page load can fix (reload and start over)."""
+
+
 class _StageBlocked(Exception):
     """Internal control-flow signal when a stage requires operator intervention."""
 
@@ -393,7 +391,7 @@ class FormSession:
         display_pool: DisplayPool | None = None,
         operator_idle_seconds: int = 1800,
     ) -> None:
-        cleaned_start = (start_stage or "").strip()
+        cleaned_start = canonical_stage(start_stage)
         if cleaned_start and cleaned_start not in STAGES:
             raise ValueError(f"Unknown start stage: {cleaned_start}")
 
@@ -701,7 +699,7 @@ class FormSession:
     def retry_stage(self, stage_id: str = "") -> dict[str, Any]:
         self.note_operator_activity()
         with self._lock:
-            target = (stage_id or "").strip() or self.state.current_stage or STAGES[0]
+            target = canonical_stage(stage_id) or self.state.current_stage or STAGES[0]
             if target not in STAGES:
                 raise ValueError(f"Unknown stage: {target}")
             self._pause_event.clear()
@@ -714,7 +712,7 @@ class FormSession:
     def skip_stage(self, stage_id: str = "") -> dict[str, Any]:
         self.note_operator_activity()
         with self._lock:
-            target = (stage_id or "").strip() or self.state.current_stage or STAGES[0]
+            target = canonical_stage(stage_id) or self.state.current_stage or STAGES[0]
             if target not in STAGES:
                 raise ValueError(f"Unknown stage: {target}")
             self._pause_event.clear()
@@ -1375,6 +1373,8 @@ class FormSession:
                     pass
             self._emit("info", f"Filled {label}" + (" [redacted]" if redact else ""))
             return True
+        except (_SessionStopped, _StageInterrupted, _StageRedirect):
+            raise
         except Exception as exc:
             self._emit("warn", f"Failed to fill {label}: {str(exc)[:140]}")
             return False
@@ -1528,7 +1528,6 @@ class FormSession:
     def _stage_handler(self, stage_id: str) -> Callable[[Any], None]:
         return {
             "stage1_basic": self._stage1_basic,
-            "stage1_captcha": self._stage1_captcha,
             "stage1_email": self._stage1_email,
             "stage2_account": self._stage2_account,
             "stage2_address": self._stage2_address,
@@ -1541,8 +1540,11 @@ class FormSession:
         if page is None:
             return False
         try:
-            if stage_id == "stage1_captcha":
-                return self._captcha_cleared(page)
+            if stage_id == "stage1_basic":
+                # The operator solved hCaptcha and clicked Verify in the live view.
+                return self._get_stage_output("stage1_basic").get("verify_email_clicked") or (
+                    cs.token_length(page) > 20 and page.locator(SEL_VERIFY_BUTTON).first.is_disabled(timeout=1500)
+                )
             if stage_id == "stage1_email":
                 return page.locator("input[name='password']").count() > 0
             if stage_id == "stage2_account":
@@ -1868,7 +1870,7 @@ class FormSession:
                 "args": [
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
-                    "--window-size=1280,900",
+                    f"--window-size={SCREEN_WIDTH},{SCREEN_HEIGHT}",
                     "--window-position=0,0",  # no window manager on per-session displays
                     "--disable-blink-features=AutomationControlled",
                     "--autoplay-policy=no-user-gesture-required",
@@ -2096,64 +2098,160 @@ class FormSession:
         return False
 
     def _stage1_basic(self, page: Any) -> None:
-        self._set(detail="Stage 1: Opening page and filling identity fields")
+        """Stage 1: open the signup page, fill identity, pass hCaptcha, click Verify my email.
+
+        One retry unit: a failure anywhere (country, typing, hCaptcha, a disabled Verify button)
+        reloads the page and starts over, at most STAGE1_PAGE_LOADS times. A missing task value
+        or auto-solve being off blocks at once, since a reload cannot fix either.
+        """
+        self._check_stage1_profile()
+        if self._stage1_ready_to_verify(page):
+            # The operator solved hCaptcha in the live view and clicked Resume: keep their work.
+            self._emit("info", "Form is filled and hCaptcha is solved; clicking Verify my email")
+            self._submit_verify_email(page)
+            return
+        last_error = ""
+        for load in range(1, STAGE1_PAGE_LOADS + 1):
+            self._check_control()
+            if load > 1:
+                self._emit("warn", f"Stage 1 try {load - 1} failed ({last_error}); reloading the signup page")
+            try:
+                self._open_signup_page(page)
+                self._fill_identity(page)
+                self._pass_captcha(page)
+                self._submit_verify_email(page)
+                return
+            except (_SessionStopped, _StageInterrupted, _StageRedirect, _StageBlocked):
+                raise
+            except _Stage1Retry as exc:
+                last_error = str(exc)
+            except Exception as exc:  # page load timeout, detached frame, ...: a reload fixes these
+                last_error = str(exc).splitlines()[0][:160] or exc.__class__.__name__
+        raise _StageBlocked(
+            f"Stage 1 failed after {STAGE1_PAGE_LOADS} page loads: {last_error}",
+            "Finish the form and hCaptcha in the live view, then click Resume; or click Retry to reload and start over.",
+        )
+
+    def _check_stage1_profile(self) -> None:
+        email = (self.profile.get("email") or "").strip()
+        missing = [k for k in ("first_name", "last_name") if not (self.profile.get(k) or "").strip()]
+        if not EMAIL_RE.match(email):
+            missing.append("email")
+        if missing:
+            raise _StageBlocked(f"Task is missing Stage 1 values: {', '.join(missing)}", "Edit the task, then click Retry.")
+
+    def _stage1_ready_to_verify(self, page: Any) -> bool:
+        try:
+            on_form = page.locator(SEL_VERIFY_BUTTON).count() > 0
+        except Exception:
+            return False
+        return on_form and cs.token_length(page) > 20 and not self._stage1_form_issues(page)
+
+    def _open_signup_page(self, page: Any) -> None:
+        self._set(detail="Stage 1: Opening the signup page")
         page_url = site_page_url()
         self._emit("info", f"Navigating to target page ({_safe_url(page_url)})")
         page.goto(page_url, wait_until="domcontentloaded", timeout=90_000)
-        self._wait(6000)
+        try:
+            page.locator(SEL_COUNTRY_CONTROL).first.wait_for(state="visible", timeout=60_000)
+        except Exception as exc:
+            raise _Stage1Retry("the signup form did not render") from exc
         self._human.idle_wander(page)
         self._dismiss_cookie_banner(page)
-        shot_open = self._capture_milestone("page_opened", caption="Initial signup page loaded", stage="stage1_basic")
-        if shot_open:
-            self._emit("info", "Signup page loaded", screenshot_id=shot_open["id"])
+        shot = self._capture_milestone("page_opened", caption="Initial signup page loaded", stage="stage1_basic")
+        self._emit("info", "Signup page loaded", screenshot_id=shot["id"] if shot else "")
 
+    def _fill_identity(self, page: Any) -> None:
+        self._set(detail="Stage 1: Filling country, name and email")
         country = (self.profile.get("country") or "United States").strip()
         if not self._select_country(page, country):
-            raise _StageBlocked(
-                f"Could not select country/territory '{country}'",
-                "Pick the country in noVNC, then click Resume. The site may have changed its country list.",
-            )
-
-        filled: list[str] = []
-        first = (self.profile.get("first_name") or "").strip()
-        last = (self.profile.get("last_name") or "").strip()
+            raise _Stage1Retry(f"could not select country '{country}'")
         email = (self.profile.get("email") or "").strip().lower()
-
-        if first and self._typ(page, SEL_FIRST_NAME, first, "First Name", delay=80):
-            filled.append("first_name")
-        if last and self._typ(page, SEL_LAST_NAME, last, "Last Name", delay=80):
-            filled.append("last_name")
-        if email and EMAIL_RE.match(email):
-            if self._typ(page, SEL_EMAIL, email, "Email", delay=75):
-                filled.append("email")
-        else:
-            self._emit("warn", "Email address is missing or invalid")
-
-        self._set(filled_fields=filled)
-        missing = [f for f in ("first_name", "last_name", "email") if f not in filled]
-        if missing:
-            raise _StageBlocked(
-                f"Stage 1 fields not filled: {', '.join(missing)}",
-                "Fill them in noVNC (or fix the task), then click Resume.",
-            )
+        for selector, value, label in (
+            (SEL_FIRST_NAME, (self.profile.get("first_name") or "").strip(), "First Name"),
+            (SEL_LAST_NAME, (self.profile.get("last_name") or "").strip(), "Last Name"),
+            (SEL_EMAIL, email, "Email"),
+        ):
+            if not self._typ(page, selector, value, label, delay=75):
+                raise _Stage1Retry(f"could not fill {label}")
+        self._set(filled_fields=["first_name", "last_name", "email"])
         self._verify_traps_empty(page)
-        self._wait(2000)
-
-        # Blur the last input so the site validates the form and renders hCaptcha.
+        # Blurring the last input makes the site validate the form and render hCaptcha.
         self._blur_stage1_form(page)
-        self._wait(3500)
-        shot_filled = self._capture_milestone("stage1_filled", caption="Stage 1 identity fields filled", stage="stage1_basic")
-        if shot_filled:
-            self._emit("info", f"Stage 1 fields filled ({', '.join(filled) or 'none'})", screenshot_id=shot_filled["id"])
-        masked_email = (email[:3] + "***@" + email.split("@", 1)[1]) if "@" in email else ""
+        if not self._wait_captcha_ready(page):
+            raise _Stage1Retry("hCaptcha did not render after the form was filled")
+        shot = self._capture_milestone("stage1_filled", caption="Stage 1 identity fields filled", stage="stage1_basic")
+        self._emit("info", "Stage 1 fields filled", screenshot_id=shot["id"] if shot else "")
         self._set_stage_output(
             "stage1_basic",
             {
                 "country": country,
-                "email_masked": masked_email,
-                "filled_fields": list(filled),
-                "form_filled": bool(email and EMAIL_RE.match(email)),
+                "email_masked": (email[:3] + "***@" + email.split("@", 1)[1]) if "@" in email else "",
+                "form_filled": True,
             },
+        )
+
+    def _wait_captcha_ready(self, page: Any) -> bool:
+        """Wait until the hCaptcha checkbox renders, or hCaptcha already passed without one."""
+        deadline = time.monotonic() + CHECKBOX_WAIT_SECONDS * max(0.05, self._wait_scale)
+        while True:
+            if cs.token_length(page) > 20 or cs.find_checkbox_frame(page) is not None:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            self._check_control()
+            self._wait(400)
+
+    def _pass_captcha(self, page: Any) -> None:
+        if cs.token_length(page) > 20:
+            self._emit("success", "hCaptcha already cleared")
+            return
+        if not (bool(self.options.get("auto_solve_captcha", True)) and bool(self._solver and self._solver.ready)):
+            raise _StageBlocked(
+                "hCaptcha needs a person (auto-solve is off or the solver is not configured)",
+                "Solve hCaptcha in the live view, then click Resume.",
+            )
+        self._set(captcha_present=True, detail="Stage 1: Solving hCaptcha")
+        for attempt in range(1, CAPTCHA_ATTEMPTS + 1):
+            self._check_control()
+            self._emit("info", f"hCaptcha attempt {attempt}/{CAPTCHA_ATTEMPTS}")
+            if self._solve_with_agent(page):
+                self._set(captcha_solved=True, captcha_present=False)
+                return
+        raise _Stage1Retry(f"hCaptcha not passed in {CAPTCHA_ATTEMPTS} attempts")
+
+    def _submit_verify_email(self, page: Any) -> None:
+        self._set(detail="Stage 1: Clicking Verify my email")
+        if not self._wait_verify_enabled(page, 8.0):
+            issues = self._stage1_form_issues(page)
+            if issues:
+                self._emit("warn", f"Verify my email is disabled; empty fields: {', '.join(issues)}. Refilling them")
+                self._repair_stage1_form(page, issues)
+            if not self._wait_verify_enabled(page, 8.0):
+                if cs.token_length(page) <= 20:
+                    raise _Stage1Retry("the hCaptcha token expired before Verify my email")
+                issues = self._stage1_form_issues(page)
+                raise _Stage1Retry(
+                    "Verify my email stayed disabled" + (f" (empty: {', '.join(issues)})" if issues else "")
+                )
+        self._verify_ts_ms = int(time.time() * 1000) - 5000
+        btn = page.locator(SEL_VERIFY_BUTTON).first
+        self._human.click_locator(page, btn, timeout=15_000)
+        self._emit("info", "Clicked Verify my email; waiting for the site to send the mail")
+        # The site disables or removes the button once the request is accepted.
+        deadline = time.monotonic() + 15.0 * max(0.05, self._wait_scale)
+        while time.monotonic() < deadline:
+            self._check_control()
+            try:
+                if btn.count() == 0 or not btn.is_enabled(timeout=1000):
+                    break
+            except Exception:
+                break
+            self._wait(500)
+        self._capture_milestone("verify_email_clicked", caption="Clicked Verify my email button", stage="stage1_basic")
+        self._set_stage_output(
+            "stage1_basic",
+            {**self._get_stage_output("stage1_basic"), "verify_email_clicked": True, "verify_ts_ms": self._verify_ts_ms},
         )
 
     def _blur_stage1_form(self, page: Any) -> None:
@@ -2284,116 +2382,8 @@ class FormSession:
     # --------------------------------------------------------------- Stage 1B
 
     def _captcha_cleared(self, page: Any) -> bool:
-        btn_enabled = False
-        try:
-            btn = page.locator(SEL_VERIFY_BUTTON).first
-            if btn.count() > 0:
-                btn_enabled = bool(btn.is_enabled(timeout=1500))
-        except Exception:
-            btn_enabled = False
-        return bool(btn_enabled or cs.token_length(page) > 20)
-
-    def _stage1_captcha(self, page: Any) -> None:
-        self._set(detail="Stage 1: Solving hCaptcha and submitting email verification")
-        auto_captcha = bool(self.options.get("auto_solve_captcha", True)) and bool(self._solver and self._solver.ready)
-
-        # Wait up to 20s for either hCaptcha already cleared or widget to appear
-        widget_deadline = time.monotonic() + (20.0 * max(0.05, self._wait_scale))
-        appeared = False
-        while True:
-            self._check_control()
-            if self._captcha_cleared(page):
-                self._set(captcha_solved=True, captcha_present=False)
-                self._emit("success", "hCaptcha already cleared")
-                break
-            try:
-                present = page.locator(CAPTCHA_SELECTOR).count() > 0
-            except Exception:
-                present = False
-            if present:
-                appeared = True
-                self._set(captcha_present=True)
-                self._emit("info", "Detected hCaptcha widget on page")
-                break
-            if time.monotonic() >= widget_deadline:
-                raise _StageBlocked(
-                    "hCaptcha widget did not appear and Verify Email button is still disabled",
-                    "Inspect the form in noVNC, ensure Stage 1 inputs are valid, then click Resume or Retry stage1_basic.",
-                )
-            self._wait(500)
-
-        if not self._captcha_cleared(page):
-            if not auto_captcha:
-                raise _StageBlocked(
-                    "hCaptcha requires manual completion (auto-solve disabled)",
-                    "Complete the hCaptcha challenge in noVNC, then click Resume.",
-                )
-
-            solved = False
-            for attempt in range(1, CAPTCHA_ATTEMPTS + 1):
-                self._check_control()
-                self._emit("info", f"Starting automated hCaptcha solve attempt {attempt}/{CAPTCHA_ATTEMPTS}")
-                if self._solve_with_agent(page):
-                    solved = True
-                    break
-                if attempt < CAPTCHA_ATTEMPTS:
-                    self._wait(1500)
-
-            if not solved and not self._captcha_cleared(page):
-                raise _StageBlocked(
-                    f"Automated hCaptcha solver did not pass after {CAPTCHA_ATTEMPTS} attempts",
-                    "Complete the hCaptcha challenge manually in noVNC, then click Resume.",
-                )
-
-        self._set(captcha_solved=True, captcha_present=False)
-        shot_cleared = self._capture_milestone(
-            "captcha_cleared",
-            caption="hCaptcha cleared before Verify Email",
-            stage="stage1_captcha",
-        )
-        self._emit(
-            "success",
-            "hCaptcha solved; clicking Verify my email",
-            screenshot_id=shot_cleared["id"] if shot_cleared else "",
-        )
-
-        self._set(detail="Stage 1: Clicking Verify my email (#verifyMyEmail)")
-        if not self._wait_verify_enabled(page, 5.0):
-            # The token is there but the form is not valid yet: say which field, fix it once.
-            issues = self._stage1_form_issues(page)
-            if issues:
-                self._emit("warn", f"Verify my email is disabled; empty fields: {', '.join(issues)}. Refilling them")
-                self._repair_stage1_form(page, issues)
-            if not self._wait_verify_enabled(page, 10.0) and cs.token_length(page) <= 20 and auto_captcha:
-                self._emit("warn", "hCaptcha token is gone (expired or reset); solving it again")
-                self._solve_with_agent(page)
-            if not self._wait_verify_enabled(page, 10.0):
-                issues = self._stage1_form_issues(page)
-                if cs.token_length(page) <= 20:
-                    reason = "hCaptcha token expired before Verify my email could be clicked"
-                elif issues:
-                    reason = f"Verify my email stays disabled; empty fields: {', '.join(issues)}"
-                else:
-                    reason = "Verify my email stays disabled although the form looks complete"
-                raise _StageBlocked(reason, "Check the form in noVNC, then click Retry stage1_captcha or Resume.")
-        self._verify_ts_ms = int(time.time() * 1000) - 5000
-        self._human.pause(280, 700)
-        self._human.click_locator(page, page.locator(SEL_VERIFY_BUTTON).first, timeout=15_000)
-        self._emit("info", "Clicked #verifyMyEmail; waiting for verification email")
-        self._wait(6000)
-        self._capture_milestone(
-            "verify_email_clicked",
-            caption="Clicked Verify my email button",
-            stage="stage1_captcha",
-        )
-        self._set_stage_output(
-            "stage1_captcha",
-            {
-                "captcha_cleared": True,
-                "verify_email_clicked": True,
-                "verify_ts_ms": self._verify_ts_ms,
-            },
-        )
+        """hCaptcha passed: its response token is on the page. The Verify button is checked separately."""
+        return cs.token_length(page) > 20
 
     def _solve_with_agent(self, page: Any) -> bool:
         if self._captcha_cleared(page):
@@ -2449,7 +2439,7 @@ class FormSession:
                 self._capture_milestone(
                     "captcha_canvas",
                     caption="hCaptcha served non-tile canvas challenge",
-                    stage="stage1_captcha",
+                    stage="stage1_basic",
                 )
                 self._emit("warn", "hCaptcha served a canvas/drag challenge (not a tile grid); manual completion needed")
             else:
@@ -2459,7 +2449,7 @@ class FormSession:
         shot_chal = self._capture_milestone(
             "captcha_challenge",
             caption=f"hCaptcha image challenge opened ({tile_count} tiles)",
-            stage="stage1_captcha",
+            stage="stage1_basic",
         )
         outcome: dict[str, Any] = {}
 
@@ -2563,8 +2553,8 @@ class FormSession:
 
             def _poll_mail() -> None:
                 try:
-                    # Use stage1_captcha verify timestamp when available; otherwise look back 30m (link TTL).
-                    cap_out = self._get_stage_output("stage1_captcha")
+                    # Use the Verify-click timestamp from stage1_basic when available; otherwise look back 30m (link TTL).
+                    cap_out = self._get_stage_output("stage1_basic")
                     ts_ms = int(cap_out.get("verify_ts_ms") or self._verify_ts_ms or 0)
                     since_arg = str(ts_ms) if ts_ms else "1800"
                     box["link"] = self._mail.wait_for_verification_link(email, since=since_arg, timeout=240)
@@ -2595,7 +2585,7 @@ class FormSession:
             )
             raise _StageBlocked(
                 "Missing verification link: no verification email link received from mailbox or pasted",
-                "Run stage1_captcha to trigger a fresh verification email, or paste the verification link in the panel.",
+                "Retry stage1_basic to trigger a fresh verification email, or paste the verification link in the panel.",
             )
 
         self._verification_link = link
@@ -3031,25 +3021,6 @@ class FormSession:
         """Verify that required outputs from the previous stage exist before running `stage_id`."""
         if stage_id == "stage1_basic":
             return
-
-        if stage_id == "stage1_captcha":
-            basic_out = self._get_stage_output("stage1_basic")
-            if basic_out.get("form_filled"):
-                return
-            if self._captcha_cleared(page):
-                return
-            try:
-                if page.locator(CAPTCHA_SELECTOR).count() > 0:
-                    return
-                email_loc = page.locator(SEL_EMAIL).first
-                if email_loc.count() > 0 and (email_loc.input_value(timeout=1500) or "").strip():
-                    return
-            except Exception:
-                pass
-            raise _StageBlocked(
-                "Missing required output from stage1_basic: Stage 1 identity form is not filled",
-                "Run stage1_basic first so email and identity fields are populated before solving hCaptcha.",
-            )
 
         if stage_id == "stage1_email":
             # stage1_email itself validates whether a verification link is available (mailhub / manual / active Stage 2)

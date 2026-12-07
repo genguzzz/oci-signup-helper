@@ -110,7 +110,7 @@ describe('helpers', () => {
     expect(isActiveSessionStatus('running')).toBe(true)
     expect(isActiveSessionStatus('awaiting_human')).toBe(true)
     expect(isActiveSessionStatus('stopped')).toBe(false)
-    expect(shortStageLabel('stage1_basic')).toBe('基础信息')
+    expect(shortStageLabel('stage1_basic')).toBe('基础信息与验证')
     expect(shortStageLabel('stage3_payment')).toBe('支付验证')
   })
 })

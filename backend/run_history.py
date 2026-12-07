@@ -12,6 +12,8 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
+from .stage_state import canonical_stage
+
 MAX_ARCHIVED_RUNS = 2000
 SUMMARY_TEXT_LIMIT = 240
 FIRST_STAGE = "stage1_basic"
@@ -86,7 +88,8 @@ def _stage_ms(stage_states: Any) -> dict[str, int]:
         except (TypeError, ValueError):
             continue
         if ms > 0:
-            out[str(stage_id)] = ms
+            key = canonical_stage(str(stage_id))
+            out[key] = out.get(key, 0) + ms
     return out
 
 
@@ -116,11 +119,12 @@ def summarize_run(run: dict[str, Any], task: dict[str, Any] | None) -> dict[str,
         "task_exists": task is not None,
         "trigger": str(run.get("trigger") or "manual"),
         # Runs recorded before start_stage existed always began at the first stage.
-        "start_stage": str(run.get("start_stage") or FIRST_STAGE),
+        "start_stage": canonical_stage(str(run.get("start_stage") or FIRST_STAGE)),
         "status": str(run.get("status") or ""),
-        "current_stage": str(run.get("current_stage") or ""),
-        "completed_stages": [str(s) for s in (run.get("completed_stages") or [])],
-        "blocker_stage": str(blocker.get("stage") or "") if isinstance(blocker, dict) else "",
+        # Older runs name stage1_captcha, now part of stage1_basic.
+        "current_stage": canonical_stage(str(run.get("current_stage") or "")),
+        "completed_stages": list(dict.fromkeys(canonical_stage(str(s)) for s in (run.get("completed_stages") or []))),
+        "blocker_stage": canonical_stage(str(blocker.get("stage") or "")) if isinstance(blocker, dict) else "",
         "error": _clip(run.get("error")),
         "result_summary": _clip(run.get("result_summary")),
         "started_at": run.get("started_at"),
