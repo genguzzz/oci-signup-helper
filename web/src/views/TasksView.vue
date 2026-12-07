@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -11,7 +11,6 @@ import {
   NIcon,
   NInput,
   NModal,
-  NPopover,
   NSelect,
   NSpace,
   NSwitch,
@@ -31,7 +30,6 @@ import {
   DesktopOutline,
   DocumentTextOutline,
   EllipsisHorizontalOutline,
-  FilterOutline,
   LayersOutline,
   PlayOutline,
   SearchOutline,
@@ -59,6 +57,7 @@ import {
   shortStageLabel,
   taskStatusMeta,
 } from '@/utils/format'
+import InlineFilters from '@/components/InlineFilters.vue'
 import TaskEditorDrawer from '@/components/TaskEditorDrawer.vue'
 import RunHistoryDrawer from '@/components/RunHistoryDrawer.vue'
 import ScheduleFields from '@/components/ScheduleFields.vue'
@@ -98,34 +97,9 @@ watch(dims, (v) => localStorage.setItem(DIMS_KEY, JSON.stringify(v)), { deep: tr
 
 const dimFilterCount = computed(() => Object.values(dims.value).flat().length)
 
-// 工具栏空白处按宽度平铺最常用的维度，其余收进「更多」
+// 工具栏空白处平铺最常用的维度，其余收进「更多」（InlineFilters 按宽度决定）
 const DIM_PRIORITY: TaskDim[] = ['email', 'home_region', 'tag', 'proxy', 'card_brand', 'country', 'address']
-const DIM_SELECT_W = 168
-const DIM_GAP = 8
-const MORE_BTN_W = 84
-const dimInlineEl = ref<HTMLElement | null>(null)
-const inlineCount = ref(2)
-let dimObserver: ResizeObserver | null = null
-
-function fitInline(width: number) {
-  const all = DIM_PRIORITY.length
-  if (width >= all * DIM_SELECT_W + (all - 1) * DIM_GAP) {
-    inlineCount.value = all
-    return
-  }
-  inlineCount.value = Math.max(0, Math.floor((width - MORE_BTN_W) / (DIM_SELECT_W + DIM_GAP)))
-}
-
-onMounted(() => {
-  if (!dimInlineEl.value || typeof ResizeObserver === 'undefined') return
-  dimObserver = new ResizeObserver((entries) => fitInline(entries[0].contentRect.width))
-  dimObserver.observe(dimInlineEl.value)
-})
-onBeforeUnmount(() => dimObserver?.disconnect())
-
-const inlineDims = computed(() => DIM_PRIORITY.slice(0, inlineCount.value))
-const moreDims = computed(() => DIM_PRIORITY.slice(inlineCount.value))
-const moreFilterCount = computed(() => moreDims.value.reduce((n, d) => n + (dims.value[d]?.length || 0), 0))
+const moreDims = ref<TaskDim[]>([])
 const tagOptions = computed(() => allTaskTags(state.tasks))
 
 function toggleDim(dim: TaskDim, value: string) {
@@ -141,17 +115,8 @@ function dimOptions(dim: TaskDim): SelectOption[] {
   }))
 }
 
-/** 平铺的下拉框很窄：选中值只显示纯文字并截断，不带「· 次数」 */
-function dimTagRenderer(dim: TaskDim) {
-  return ({ option, handleClose }: { option: SelectOption; handleClose: () => void }) => {
-    const raw = String(option.value ?? '')
-    const text = dimValueLabel(dim, raw === EMPTY_TOKEN ? '' : raw)
-    return h(
-      NTag,
-      { size: 'small', closable: true, bordered: false, onClose: handleClose, class: 'dim-tag', title: text },
-      { default: () => text },
-    )
-  }
+function dimChipLabel(dim: TaskDim, raw: string): string {
+  return dimValueLabel(dim, raw === EMPTY_TOKEN ? '' : raw)
 }
 
 function dimSelectValue(dim: TaskDim): string[] {
@@ -286,11 +251,26 @@ function cardLabel(cardId: string): string {
   return c ? `${c.brand_label || c.brand} ${c.masked}` : cardId
 }
 
+/** 「分 时,时 * * *」（UTC）这种每日定时按本地时间显示，如「每日 04:33 · 16:33」；其它写法返回空 */
+function cronDailyLocal(cron?: string): string {
+  const m = /^(\d{1,2}) (\d{1,2}(?:,\d{1,2})*) \* \* \*$/.exec((cron || '').trim())
+  if (!m) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const times = m[2]
+    .split(',')
+    .map((h) => {
+      const d = new Date(Date.UTC(2000, 0, 1, Number(h), Number(m[1])))
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    })
+    .sort()
+  return `每日 ${times.join(' · ')}`
+}
+
 function compactScheduleText(schedule?: TaskSchedule | null): string {
   if (!schedule || !schedule.enabled || schedule.mode === 'manual') return '手动'
   if (schedule.mode === 'interval') return `每 ${schedule.interval_minutes || 60}m`
   if (schedule.mode === 'daily') return `每日 ${schedule.daily_time || '08:00'}`
-  if (schedule.mode === 'cron') return schedule.cron || 'Cron'
+  if (schedule.mode === 'cron') return cronDailyLocal(schedule.cron) || schedule.cron || 'Cron'
   return formatScheduleSummary(schedule)
 }
 
@@ -507,51 +487,15 @@ function handleRowMenu(key: string, task: TaskItem) {
         </button>
       </div>
 
-      <div ref="dimInlineEl" class="dim-inline">
-        <NSelect
-          v-for="dim in inlineDims"
-          :key="dim"
-          class="dim-inline__select"
-          size="small"
-          multiple
-          filterable
-          clearable
-          :max-tag-count="1"
-          :render-tag="dimTagRenderer(dim)"
-          :placeholder="DIM_LABELS[dim]"
-          :options="dimOptions(dim)"
-          :value="dimSelectValue(dim)"
-          :consistent-menu-width="false"
-          @update:value="(v: string[]) => onDimSelect(dim, v)"
-        />
-        <NPopover v-if="moreDims.length" trigger="click" placement="bottom-end" :show-arrow="false">
-          <template #trigger>
-            <NButton size="small" secondary :type="moreFilterCount ? 'primary' : 'default'" class="dim-inline__more">
-              <template #icon>
-                <NIcon :component="FilterOutline" />
-              </template>
-              {{ inlineDims.length ? '更多' : '筛选' }}<span v-if="moreFilterCount" class="mono">&nbsp;{{ moreFilterCount }}</span>
-            </NButton>
-          </template>
-          <div class="dim-grid">
-            <div v-for="dim in moreDims" :key="dim" class="dim-grid__item">
-              <span>{{ DIM_LABELS[dim] }}</span>
-              <NSelect
-                size="small"
-                multiple
-                filterable
-                clearable
-                max-tag-count="responsive"
-                placeholder="不限"
-                :consistent-menu-width="false"
-                :options="dimOptions(dim)"
-                :value="dimSelectValue(dim)"
-                @update:value="(v: string[]) => onDimSelect(dim, v)"
-              />
-            </div>
-          </div>
-        </NPopover>
-      </div>
+      <InlineFilters
+        :dims="DIM_PRIORITY"
+        :dim-label="(d: string) => DIM_LABELS[d as TaskDim]"
+        :value-label="(d: string, v: string) => dimChipLabel(d as TaskDim, v)"
+        :options="(d: string) => dimOptions(d as TaskDim)"
+        :value="(d: string) => dimSelectValue(d as TaskDim)"
+        @change="(d: string, v: string[]) => onDimSelect(d as TaskDim, v)"
+        @hidden="(d: string[]) => (moreDims = d as TaskDim[])"
+      />
 
       <NSpace :size="8" align="center" wrap>
         <NInput
@@ -666,6 +610,7 @@ function handleRowMenu(key: string, task: TaskItem) {
               <span
                 class="sched-label"
                 :class="{ 'sched-label--on': task.schedule?.enabled && task.schedule?.mode !== 'manual' }"
+                :title="task.schedule?.mode === 'cron' ? `cron (UTC): ${task.schedule?.cron}` : undefined"
                 @click="openScheduleModal(task)"
               >
                 {{ compactScheduleText(task.schedule) }}
@@ -868,67 +813,13 @@ function handleRowMenu(key: string, task: TaskItem) {
 }
 
 .filter-count {
+  /* 固定两位数宽度：筛选时数字位数变化不会让按钮和整行跳动 */
+  display: inline-block;
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   opacity: 0.75;
-}
-
-.dim-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 240px);
-  gap: var(--sh-space-3) var(--sh-space-4);
-  padding: var(--sh-space-2) var(--sh-space-1);
-}
-
-.dim-grid__item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--sh-text-muted);
-}
-
-.dim-inline {
-  display: flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 84px;
-}
-
-.dim-inline__select {
-  flex: 0 0 168px;
-  width: 168px;
-}
-
-.dim-inline__more {
-  flex-shrink: 0;
-}
-
-/* 始终一行：已选值可收缩截断，搜索输入接在同一行，聚焦时高度不变 */
-.dim-inline :deep(.n-base-selection-tags) {
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-.dim-inline :deep(.n-base-selection-tag-wrapper) {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.dim-inline :deep(.n-base-selection-input-tag) {
-  flex: 1 0 16px;
-  min-width: 16px;
-}
-
-.dim-inline :deep(.dim-tag) {
-  max-width: 100%;
-}
-
-.dim-inline :deep(.dim-tag .n-tag__content) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tag-bar {
@@ -1017,14 +908,6 @@ function handleRowMenu(key: string, task: TaskItem) {
   color: var(--sh-bad);
 }
 
-@media (max-width: 768px) {
-  .dim-grid {
-    grid-template-columns: minmax(0, 1fr);
-    width: min(320px, calc(100vw - 48px));
-    max-height: 60vh;
-    overflow-y: auto;
-  }
-}
 
 .empty-box {
   padding: 64px 20px;

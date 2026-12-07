@@ -9,8 +9,6 @@ import {
   NIcon,
   NInput,
   NPagination,
-  NPopover,
-  NSelect,
   NSkeleton,
   NTag,
   NTooltip,
@@ -20,7 +18,6 @@ import {
 import {
   CloseOutline,
   DownloadOutline,
-  FilterOutline,
   RefreshOutline,
   SearchOutline,
   TrendingDownOutline,
@@ -51,6 +48,7 @@ import {
   type Outcome,
   type TimeBucket,
 } from '@/utils/history'
+import InlineFilters from '@/components/InlineFilters.vue'
 import OutcomeTimeline from '@/components/history/OutcomeTimeline.vue'
 import PivotPanel from '@/components/history/PivotPanel.vue'
 import StageFunnel from '@/components/history/StageFunnel.vue'
@@ -406,7 +404,10 @@ const activeChips = computed(() => {
       clear: () => writeQuery({ day: undefined, span: undefined }),
     })
   }
+  // 平铺在工具栏里的维度，已选值就显示在框里，不再重复成小块
+  const inline = new Set(filterPanelDims.filter((d) => !hiddenDims.value.includes(d)))
   for (const dim of FILTER_DIMS) {
+    if (inline.has(dim)) continue
     for (const value of dims.value[dim] || []) {
       chips.push({ id: `${dim}:${value}`, text: `${DIM_LABELS[dim]}：${labelFor(dim, value)}`, clear: () => toggleDim(dim, value) })
     }
@@ -435,19 +436,21 @@ function dimSelectValue(dim: HistoryDim): string[] {
   return (dims.value[dim] || []).map((v) => (v === '' ? EMPTY_TOKEN : v))
 }
 
+// 最常用的在前：工具栏按宽度平铺前几个，其余收进「更多」
 const filterPanelDims: HistoryDim[] = [
   'outcome',
+  'email',
+  'home_region',
   'tag',
   'task',
-  'home_region',
-  'country',
-  'email',
-  'address',
-  'trigger',
   'end_stage',
   'proxy',
   'card_brand',
+  'country',
+  'address',
+  'trigger',
 ]
+const hiddenDims = ref<HistoryDim[]>([])
 
 // ------------------------------------------------------------ 列表
 
@@ -649,32 +652,16 @@ function outcomeToggle(o: Outcome) {
           :is-date-disabled="(ts: number) => ts > Date.now()"
           @update:value="onPickRange"
         />
-        <NPopover trigger="click" placement="bottom-start" :show-arrow="false" class="filter-pop">
-          <template #trigger>
-            <NButton size="small" :type="Object.keys(dims).length ? 'primary' : 'default'" secondary>
-              <template #icon><NIcon :component="FilterOutline" /></template>
-              筛选<span v-if="Object.keys(dims).length" class="mono">&nbsp;{{ Object.values(dims).flat().length }}</span>
-            </NButton>
-          </template>
-          <div class="filter-grid">
-            <div v-for="dim in filterPanelDims" :key="dim" class="filter-grid__item">
-              <span>{{ DIM_LABELS[dim] }}</span>
-              <NSelect
-                size="small"
-                multiple
-                filterable
-                clearable
-                max-tag-count="responsive"
-                placeholder="不限"
-                :consistent-menu-width="false"
-                :options="dimOptions(dim)"
-                :value="dimSelectValue(dim)"
-                @update:value="(v: string[]) => onDimSelect(dim, v)"
-              />
-            </div>
-          </div>
-        </NPopover>
       </div>
+      <InlineFilters
+        :dims="filterPanelDims"
+        :dim-label="(d: string) => DIM_LABELS[d as HistoryDim]"
+        :value-label="(d: string, v: string) => labelFor(d as HistoryDim, v === EMPTY_TOKEN ? '' : v)"
+        :options="(d: string) => dimOptions(d as HistoryDim)"
+        :value="(d: string) => dimSelectValue(d as HistoryDim)"
+        @change="(d: string, v: string[]) => onDimSelect(d as HistoryDim, v)"
+        @hidden="(d: string[]) => (hiddenDims = d as HistoryDim[])"
+      />
       <div class="page-toolbar__group">
         <NInput v-model:value="searchText" size="small" clearable placeholder="搜索任务 / 邮箱 / 地址 / 错误 / 运行 ID" class="search">
           <template #prefix><NIcon :component="SearchOutline" /></template>
@@ -921,20 +908,7 @@ function outcomeToggle(o: Outcome) {
   width: 260px;
 }
 
-.filter-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 240px);
-  gap: var(--sh-space-3) var(--sh-space-4);
-  padding: var(--sh-space-2) var(--sh-space-1);
-}
 
-.filter-grid__item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--sh-text-muted);
-}
 
 .chips {
   position: relative;
@@ -1399,12 +1373,6 @@ function outcomeToggle(o: Outcome) {
     min-width: 0;
   }
 
-  .filter-grid {
-    grid-template-columns: minmax(0, 1fr);
-    width: min(320px, calc(100vw - 48px));
-    max-height: 60vh;
-    overflow-y: auto;
-  }
 
   .chips {
     margin-top: 0;
