@@ -96,15 +96,15 @@ var (
 // captchaSolverLock serializes concurrent sessions' access to the shared captcha bridge.
 var captchaSolverLock = make(chan struct{}, 1)
 
-// Exit-IP timezone cache shared by sessions (keyed by proxy URL).
+// Exit-IP probe cache shared by sessions (keyed by proxy URL).
 var (
-	proxyTZMu    sync.Mutex
-	proxyTZCache = map[string]tzEntry{}
+	proxyTZMu      sync.Mutex
+	proxyExitCache = map[string]exitEntry{}
 )
 
-type tzEntry struct {
-	at time.Time
-	tz string
+type exitEntry struct {
+	at   time.Time
+	info map[string]any
 }
 
 func inList(s string, list []string) bool { return slices.Contains(list, s) }

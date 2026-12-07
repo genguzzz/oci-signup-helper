@@ -89,9 +89,9 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	if profile["locale"] == "" {
 		profile["locale"] = cdef["locale"]
 	}
-	if profile["timezone_id"] == "" {
-		profile["timezone_id"] = cdef["timezone"]
-	}
+	// timezone_id is left empty on purpose when the user did not set one: the browser then aligns
+	// the timezone to the proxy exit IP, keeping timezone consistent with where the proxy exits
+	// (see internal/browser buildFingerprint). An explicit value still wins.
 	var missing []string
 	for _, k := range RequiredFields {
 		if !Truthy(profile[k]) {
@@ -614,11 +614,6 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 		opts[k] = v
 	}
 	proxyURL := S(task["proxy_url"])
-	if proxyURL != "" && profile["timezone_id"] == "" && e.ProxyPool != nil {
-		if tz := e.ProxyPool.TimezoneForURL(proxyURL); tz != "" {
-			profile["timezone_id"] = tz
-		}
-	}
 	taskName := Str(task["name"])
 	e.mu.Unlock()
 

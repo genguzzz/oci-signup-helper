@@ -92,6 +92,25 @@ func CloakBrowserLaunchOptions(seed int) ([]string, []string, int) {
 	return args, append([]string(nil), IgnoreDefaultArgs...), seed
 }
 
+// kernelArgs returns the CloakBrowser flags for this session's fingerprint, so timezone,
+// language and WebRTC all match the proxy exit. Empty fields are left at the kernel default.
+func (fp sessionFP) kernelArgs() []string {
+	var a []string
+	if fp.Timezone != "" {
+		a = append(a, "--fingerprint-timezone="+fp.Timezone)
+	}
+	if fp.Locale != "" {
+		a = append(a, "--fingerprint-locale="+fp.Locale)
+	}
+	if fp.AcceptLang != "" {
+		a = append(a, "--accept-lang="+fp.AcceptLang)
+	}
+	if fp.WebRTCIP != "" {
+		a = append(a, "--fingerprint-webrtc-ip="+fp.WebRTCIP)
+	}
+	return a
+}
+
 // parseSHA256Sums returns the digest for filename in a SHA256SUMS text, or "".
 func parseSHA256Sums(text, filename string) string {
 	for _, line := range strings.Split(text, "\n") {

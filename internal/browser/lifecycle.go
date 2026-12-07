@@ -2,6 +2,7 @@ package browser
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"slices"
 	"strconv"
@@ -462,56 +463,90 @@ func (s *Session) drive() {
 	s.driveBrowser()
 }
 
-// resolveTimezone aligns the browser timezone to the profile value, the exit IP, or the
-// country default.
-func (s *Session) resolveTimezone(country, fallback string) string {
-	if explicit := strings.TrimSpace(s.prof("timezone_id")); explicit != "" && validTZRE.MatchString(explicit) {
-		return explicit
+// exitInfo returns the cached exit-IP probe for this session's proxy (keys ok/ip/country/
+// timezone/city...), or nil. It only probes for a real launcher, so tests stay hermetic.
+func (s *Session) exitInfo() map[string]any {
+	if !s.isRealLauncher() || s.probeExitIP == nil {
+		return nil
 	}
-	// Only probe the live exit IP when launching a real browser (keeps tests hermetic).
-	if s.isRealLauncher() && s.probeExitIP != nil {
-		key := s.ProxyURL
-		if key == "" {
-			key = "__direct__"
-		}
-		now := time.Now()
-		cached, hit := "", false
-		proxyTZMu.Lock()
-		if e, ok := proxyTZCache[key]; ok && now.Sub(e.at) < proxyTZTTL {
-			cached, hit = e.tz, true
-		}
+	key := s.ProxyURL
+	if key == "" {
+		key = "__direct__"
+	}
+	now := time.Now()
+	proxyTZMu.Lock()
+	if e, ok := proxyExitCache[key]; ok && now.Sub(e.at) < proxyTZTTL {
 		proxyTZMu.Unlock()
-		if !hit {
-			cached = ""
-			func() {
-				defer func() { _ = recover() }()
-				info := s.probeExitIP(s.ProxyURL, 4)
-				if ok, _ := info["ok"].(bool); ok {
-					cand := strings.TrimSpace(fmt.Sprint(info["timezone"]))
-					if validTZRE.MatchString(cand) {
-						cached = cand
-					}
-				}
-			}()
-			proxyTZMu.Lock()
-			proxyTZCache[key] = tzEntry{at: now, tz: cached}
-			if len(proxyTZCache) > 64 {
-				oldestK, oldestT := "", time.Time{}
-				for k, e := range proxyTZCache {
-					if oldestK == "" || e.at.Before(oldestT) {
-						oldestK, oldestT = k, e.at
-					}
-				}
-				delete(proxyTZCache, oldestK)
+		return e.info
+	}
+	proxyTZMu.Unlock()
+	var info map[string]any
+	func() {
+		defer func() { _ = recover() }()
+		info = s.probeExitIP(s.ProxyURL, 4)
+	}()
+	proxyTZMu.Lock()
+	proxyExitCache[key] = exitEntry{at: now, info: info}
+	if len(proxyExitCache) > 64 {
+		oldestK, oldestT := "", time.Time{}
+		for k, e := range proxyExitCache {
+			if oldestK == "" || e.at.Before(oldestT) {
+				oldestK, oldestT = k, e.at
 			}
-			proxyTZMu.Unlock()
 		}
-		if cached != "" {
-			s.emit("info", "Aligned browser timezone to exit IP: "+cached)
-			return cached
+		delete(proxyExitCache, oldestK)
+	}
+	proxyTZMu.Unlock()
+	return info
+}
+
+// sessionFP holds the per-session fingerprint values passed to the browser kernel so that
+// timezone, language and WebRTC all match where the proxy exits (report items #2/#3/#5/#6).
+type sessionFP struct {
+	Timezone   string // IANA tz; "" leaves the kernel default
+	Locale     string // e.g. en-US
+	AcceptLang string // e.g. en-US,en  (two values, like real Chrome)
+	WebRTCIP   string // the exit IP, so WebRTC candidates match the proxy
+}
+
+// buildFingerprint resolves the session fingerprint: an explicit task value wins, else the proxy
+// exit IP, else the country default. The exit IP is probed at most once (cached).
+func (s *Session) buildFingerprint(country, localeDefault, tzDefault string) sessionFP {
+	info := s.exitInfo()
+	exitTZ, exitIP := "", ""
+	if ok, _ := info["ok"].(bool); ok {
+		if c := strings.TrimSpace(fmt.Sprint(info["timezone"])); validTZRE.MatchString(c) {
+			exitTZ = c
+		}
+		exitIP = strings.TrimSpace(fmt.Sprint(info["ip"]))
+	}
+	fp := sessionFP{}
+	switch {
+	case func() bool { e := strings.TrimSpace(s.prof("timezone_id")); return e != "" && validTZRE.MatchString(e) }():
+		fp.Timezone = strings.TrimSpace(s.prof("timezone_id"))
+	case exitTZ != "":
+		fp.Timezone = exitTZ
+		s.emit("info", "Aligned browser timezone to exit IP: "+exitTZ)
+	default:
+		fp.Timezone = tzDefault
+	}
+	fp.Locale = localeDefault
+	if l := strings.TrimSpace(s.prof("locale")); l != "" {
+		fp.Locale = l
+	}
+	// Two-value Accept-Language like real Chrome: "<locale>,<primary>".
+	fp.AcceptLang = fp.Locale
+	if al := strings.TrimSpace(s.prof("accept_language")); al != "" {
+		fp.AcceptLang = al
+	} else if fp.Locale != "" {
+		if prim, _, found := strings.Cut(fp.Locale, "-"); found && prim != "" && prim != fp.Locale {
+			fp.AcceptLang = fp.Locale + "," + prim
 		}
 	}
-	return fallback
+	if net.ParseIP(exitIP) != nil {
+		fp.WebRTCIP = exitIP
+	}
+	return fp
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -542,11 +577,8 @@ func (s *Session) driveBrowser() {
 	if country == "" {
 		country = "United States"
 	}
-	locale, tzDefault := s.countryDefaults(country)
-	if l := s.prof("locale"); l != "" {
-		locale = l
-	}
-	tz := s.resolveTimezone(country, tzDefault)
+	localeDefault, tzDefault := s.countryDefaults(country)
+	fp := s.buildFingerprint(country, localeDefault, tzDefault)
 
 	opts := LaunchOptions{
 		Headless: s.headless,
@@ -566,6 +598,7 @@ func (s *Session) driveBrowser() {
 	if s.browserKernel == "cloakbrowser" && s.isRealLauncher() {
 		if bin := EnsureCloakBrowserBinary(s.dataDir, CloakOptions{}); bin != "" {
 			stealth, ignore, seed := CloakBrowserLaunchOptions(0)
+			stealth = append(stealth, fp.kernelArgs()...)
 			opts.ExecutablePath = bin
 			for _, a := range stealth {
 				if !inList(a, opts.Args) {
@@ -609,8 +642,13 @@ func (s *Session) driveBrowser() {
 	}()
 
 	// Never hardcode a user agent: CloakBrowser (or Chromium) sends its own consistent UA and
-	// client hints. Headed mode uses no viewport, so CDP device-metrics emulation is never used.
-	co := ContextOptions{Locale: locale, TimezoneID: tz}
+	// client hints. With CloakBrowser the timezone/locale go in through kernel flags (above), so
+	// the context sets neither (CDP Emulation would only add an inconsistent second source).
+	// Headed mode uses no viewport, so CDP device-metrics emulation is never used.
+	co := ContextOptions{}
+	if !usedCloak {
+		co.Locale, co.TimezoneID = fp.Locale, fp.Timezone
+	}
 	if s.headless {
 		co.ViewportWidth, co.ViewportHeight = 1280, 900
 	} else {

@@ -545,26 +545,39 @@ func TestBrowserContextOmitsHardcodedUAUsesNoViewportWhenHeaded(t *testing.T) {
 	}
 }
 
-func TestResolveTimezoneUsesProxyProbeAndCaches(t *testing.T) {
+func TestBuildFingerprintAlignsToExitIPAndCaches(t *testing.T) {
 	proxyTZMu.Lock()
-	proxyTZCache = map[string]tzEntry{}
+	proxyExitCache = map[string]exitEntry{}
 	proxyTZMu.Unlock()
 	calls := 0
 	probe := func(string, int) map[string]any {
 		calls++
 		return map[string]any{"ok": true, "ip": "1.2.3.4", "timezone": "Asia/Tokyo"}
 	}
-	mk := func(id string) *Session {
-		s, err := NewSession(SessionConfig{TaskID: id, Profile: map[string]string{"country": "United States"},
+	mk := func(id string, prof map[string]string) *Session {
+		prof["country"] = "United States"
+		s, err := NewSession(SessionConfig{TaskID: id, Profile: prof,
 			ProxyURL: "http://127.0.0.1:21001", ProbeExitIP: probe, WaitScale: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return s
 	}
-	if mk("tz1").resolveTimezone("United States", "America/Denver") != "Asia/Tokyo" ||
-		mk("tz2").resolveTimezone("United States", "America/Denver") != "Asia/Tokyo" || calls != 1 {
-		t.Fatal(calls)
+	// No explicit timezone: align to the exit IP; locale defaults give a two-value Accept-Language;
+	// the WebRTC IP is the exit IP. The probe is cached across sessions (called once).
+	fp := mk("fp1", map[string]string{}).buildFingerprint("United States", "en-US", "America/Denver")
+	if fp.Timezone != "Asia/Tokyo" || fp.WebRTCIP != "1.2.3.4" || fp.AcceptLang != "en-US,en" {
+		t.Fatal(fp)
+	}
+	a := mk("fp1", map[string]string{}).buildFingerprint("United States", "en-US", "America/Denver").kernelArgs()
+	if !inList("--fingerprint-timezone=Asia/Tokyo", a) || !inList("--accept-lang=en-US,en", a) ||
+		!inList("--fingerprint-webrtc-ip=1.2.3.4", a) || calls != 1 {
+		t.Fatal(a, calls)
+	}
+	// An explicit task timezone wins over the exit IP.
+	if mk("fp2", map[string]string{"timezone_id": "Europe/London"}).
+		buildFingerprint("United States", "en-US", "America/Denver").Timezone != "Europe/London" {
+		t.Fatal("explicit timezone should win")
 	}
 }
 

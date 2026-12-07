@@ -183,8 +183,12 @@ func TestTaskCRUDAndDefaults(t *testing.T) {
 		t.Fatal(task["tags"])
 	}
 	prof := task["profile"].(M)
-	if prof["locale"] == "" || prof["timezone_id"] == "" {
-		t.Fatal("country defaults not applied")
+	if prof["locale"] == "" {
+		t.Fatal("locale default not applied")
+	}
+	// timezone_id is intentionally left empty so the browser aligns it to the proxy exit IP.
+	if prof["timezone_id"] != "" {
+		t.Fatal("timezone_id should stay empty for exit-IP alignment, got", prof["timezone_id"])
 	}
 	opts := task["options"].(M)
 	if opts["auto_solve_captcha"] != true || opts["auto_start_trial"] != true {
