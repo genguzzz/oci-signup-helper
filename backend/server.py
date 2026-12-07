@@ -8,6 +8,7 @@ import http.client
 import json
 import logging
 import mimetypes
+import os
 import queue
 import re
 import secrets
@@ -44,7 +45,8 @@ SESSION_COOKIE = "selfhost_session"
 SESSION_TTL_SECONDS = 24 * 3600
 MAX_BODY_BYTES = 256 * 1024
 _BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-WEB_DIST_DIR = _BUNDLE_ROOT / "web" / "dist"
+# A dev source overlay (see scripts/entry_bin.py) points this at its own SPA build.
+WEB_DIST_DIR = Path(os.environ.get("SELFHOST_WEB_DIST") or _BUNDLE_ROOT / "web" / "dist")
 
 SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 WS_KEY_RE = re.compile(r"^[A-Za-z0-9+/=]{16,64}$")
