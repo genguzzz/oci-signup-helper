@@ -511,10 +511,9 @@ func NewSession(c SessionConfig) (*Session, error) {
 		proxyURL: c.ProxyURL, filledFields: []string{},
 	}
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
-	if envTruthy("SELFHOST_BROWSER_DEBUG") {
-		// Verbose per-action log (scroll/click/type) to the process log, for debugging.
-		s.human.Debug = func(m string) { browserLog.Info(fmt.Sprintf("[%s] act %s", short(s.TaskID), m)) }
-	}
+	// Verbose per-action log (every scroll / click / type) to the process log (console), always on;
+	// filter at the log platform if needed.
+	s.human.Debug = func(m string) { browserLog.Debug(fmt.Sprintf("[%s] act %s", short(s.TaskID), m)) }
 	if c.Headless {
 		s.human.ViewportWidth, s.human.ViewportHeight = 1280, 900 // the emulated headless viewport
 	}
@@ -1386,6 +1385,9 @@ func (s *Session) typ(target dom.Target, selector, value, label string, o typOpt
 			// A floating label or overlay over an empty input fails the click's hit test
 			// (e.g. Department Name in its error state). fill() needs no pointer hit.
 			s.emit("warn", fmt.Sprintf("Could not type into %s (%s); filling it directly", label, runeTrunc(firstLine(terr.Error()), 80)))
+			if s.human.Debug != nil {
+				s.human.Debug("fill (click failed): " + label)
+			}
 			s.noteFillFallback(label)
 			must(loc.Fill(value, 5_000))
 		}
@@ -1394,6 +1396,9 @@ func (s *Session) typ(target dom.Target, selector, value, label string, o typOpt
 			// Human typing goes to whatever has focus; when the click did not focus this input the
 			// text lands elsewhere or is cut short. Put the value in directly.
 			s.emit("warn", fmt.Sprintf("%s did not take the typed value; filling it directly", label))
+			if s.human.Debug != nil {
+				s.human.Debug("fill (value mismatch): " + label)
+			}
 			s.noteFillFallback(label)
 			must(loc.Fill(value, 5_000))
 			if v, err := loc.InputValue(2000); err == nil && v == "" {

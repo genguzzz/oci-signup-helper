@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -21,13 +22,28 @@ type pyLogHandler struct {
 	logger  string
 	attrs   []slog.Attr
 	secrets func() []string
+	min     slog.Level
 }
 
 func newPyLogHandler(w io.Writer, secrets func() []string) *pyLogHandler {
-	return &pyLogHandler{mu: &sync.Mutex{}, w: w, logger: "root", secrets: secrets}
+	return &pyLogHandler{mu: &sync.Mutex{}, w: w, logger: "root", secrets: secrets, min: minLogLevel()}
 }
 
-func (h *pyLogHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
+// minLogLevel is the lowest level emitted. Default DEBUG (everything to the console, tagged with
+// its level so the log platform can filter); SELFHOST_LOG_LEVEL=info|warn|error raises it.
+func minLogLevel() slog.Level {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SELFHOST_LOG_LEVEL"))) {
+	case "info":
+		return slog.LevelInfo
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	}
+	return slog.LevelDebug
+}
+
+func (h *pyLogHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.min }
 
 func levelName(l slog.Level) string {
 	switch {
