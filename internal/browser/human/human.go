@@ -7,6 +7,7 @@ package human
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"runtime"
@@ -254,6 +255,8 @@ type Input struct {
 	// whether an element needs scrolling. Zero means the headed default (1440x878).
 	ViewportWidth  float64
 	ViewportHeight float64
+	// Debug, when set, receives a one-line note for each scroll/click/type (verbose action log).
+	Debug func(string)
 }
 
 // New returns an Input with the given wait scale.
@@ -395,6 +398,9 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 			opts.Delay = float64(holdMs)
 		}
 	}
+	if h.Debug != nil {
+		h.Debug(fmt.Sprintf("click: force=%t pos=%t", o.Force, rel != nil))
+	}
 	err = loc.Click(opts)
 	if err != nil && rel != nil && !o.Force {
 		// The offset click with a hold can wait out its timeout inside some iframes (seen on the
@@ -442,49 +448,42 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	if vw <= 0 || vh <= 0 {
 		vw, vh = 1440, 878
 	}
-	for attempt := 0; attempt < 6; attempt++ {
-		box, err := loc.BoundingBox(2000)
-		if err != nil || box == nil || box.Height <= 0 {
-			return // not laid out; Playwright's own actionability handles it
+	box, err := loc.BoundingBox(2000)
+	if err != nil || box == nil || box.Height <= 0 {
+		return // not laid out; the click's own actionability handles it
+	}
+	// Visible band: the viewport with a margin, narrowed to the container (an open menu) if given.
+	top, bottom, left, right := 10.0, vh-10, 10.0, vw-10
+	if container != nil {
+		if cb, err := container.BoundingBox(1500); err == nil && cb != nil && cb.Height > 0 {
+			top, bottom = math.Max(top, cb.Y+4), math.Min(bottom, cb.Y+cb.Height-4)
+			left, right = math.Max(left, cb.X+8), math.Min(right, cb.X+cb.Width-8)
 		}
-		// Visible band: the viewport with a margin, narrowed to the container when there is one.
-		// Already fully on screen: leave the page alone (scrolling also closes open dropdowns).
-		top, bottom, left, right := 10.0, vh-10, 10.0, vw-10
-		if container != nil {
-			if cb, err := container.BoundingBox(1500); err == nil && cb != nil && cb.Height > 0 {
-				top, bottom = math.Max(top, cb.Y+4), math.Min(bottom, cb.Y+cb.Height-4)
-				left, right = math.Max(left, cb.X+8), math.Min(right, cb.X+cb.Width-8)
-			}
+	}
+	if bottom-top < 10 || (box.Y >= top && box.Y+box.Height <= bottom) {
+		return // already on screen; leave the page alone (page scroll closes open dropdowns)
+	}
+	// One pass of wheel notches toward the target. If the wheel scrolls a different container than
+	// the element (e.g. inside the payment iframe), it just does a few harmless notches and the
+	// click's own scroll finalises it — no looping, no oscillation.
+	delta := (box.Y + box.Height/2) - (top + (bottom-top)*0.45)
+	x := math.Max(left, math.Min(right, box.X+box.Width/2))
+	y := math.Max(top+6, math.Min(bottom-6, box.Y+box.Height/2))
+	h.MoveTo(page, x, y)
+	h.Pause(60, 160)
+	if h.Debug != nil {
+		h.Debug(fmt.Sprintf("scroll: y=%.0f band=[%.0f,%.0f] delta=%.0f", box.Y, top, bottom, delta))
+	}
+	for math.Abs(delta) > 4 {
+		step := math.Min(uniform(90, 160), math.Abs(delta))
+		if delta < 0 {
+			step = -step
 		}
-		if bottom-top < 10 {
+		if wheel.Wheel(0, step) != nil {
 			return
 		}
-		if box.Y >= top && box.Y+box.Height <= bottom {
-			return
-		}
-		delta := (box.Y + box.Height/2) - (top + (bottom-top)*0.45)
-		x := math.Max(left, math.Min(right, box.X+box.Width/2))
-		y := math.Max(top+6, math.Min(bottom-6, box.Y+box.Height/2))
-		h.MoveTo(page, x, y)
-		h.Pause(60, 160)
-		for math.Abs(delta) > 4 {
-			// Far from the target the wheel is flicked (bigger notches, short gaps); the last
-			// stretch is scrolled notch by notch.
-			lo, hi, pLo, pHi := 90.0, 160.0, 18, 55
-			if math.Abs(delta) > 600 {
-				lo, hi, pLo, pHi = 200, 400, 8, 24
-			}
-			step := math.Min(uniform(lo, hi), math.Abs(delta))
-			if delta < 0 {
-				step = -step
-			}
-			if wheel.Wheel(0, step) != nil {
-				return
-			}
-			delta -= step
-			h.Pause(pLo, pHi)
-		}
-		h.Pause(140, 280) // smooth scrolling settles before the next measurement
+		delta -= step
+		h.Pause(18, 55)
 	}
 }
 

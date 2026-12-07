@@ -109,6 +109,15 @@ type exitEntry struct {
 
 func inList(s string, list []string) bool { return slices.Contains(list, s) }
 
+// envTruthy reports whether an environment variable is set to a truthy value.
+func envTruthy(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 // SafeURL returns scheme + host + path only (no query string or fragment).
 func SafeURL(raw string) string {
 	r := strings.TrimSpace(raw)
@@ -502,6 +511,10 @@ func NewSession(c SessionConfig) (*Session, error) {
 		proxyURL: c.ProxyURL, filledFields: []string{},
 	}
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
+	if envTruthy("SELFHOST_BROWSER_DEBUG") {
+		// Verbose per-action log (scroll/click/type) to the process log, for debugging.
+		s.human.Debug = func(m string) { browserLog.Info(fmt.Sprintf("[%s] act %s", short(s.TaskID), m)) }
+	}
 	if c.Headless {
 		s.human.ViewportWidth, s.human.ViewportHeight = 1280, 900 // the emulated headless viewport
 	}
