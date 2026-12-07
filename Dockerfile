@@ -52,7 +52,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       fonts-noto-cjk \
     && pip install --no-cache-dir "patchright>=1.52.0" \
     && patchright install-deps chromium \
-    && patchright install chromium \
+    && patchright install --no-shell chromium \
     && CHROME_BIN="$(find /ms-playwright -maxdepth 4 -type f -name chrome | head -n 1)" \
     && test -n "$CHROME_BIN" \
     && ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
