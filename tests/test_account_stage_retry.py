@@ -57,6 +57,14 @@ class Box:
         self.page.values[self.sel] = self.page.values.get(self.sel, "") + value
 
 
+class Keyboard:
+    def __init__(self) -> None:
+        self.pressed: list[str] = []
+
+    def press(self, key: str) -> None:
+        self.pressed.append(key)
+
+
 class Page:
     def __init__(self, present: set[str]) -> None:
         self.present = present
@@ -64,6 +72,7 @@ class Page:
         self.clicks: list[str] = []
         self.typed: list[tuple[str, str]] = []
         self.checked = False
+        self.keyboard = Keyboard()
 
     def locator(self, sel: str) -> Box:
         return Box(self, sel)
@@ -123,3 +132,33 @@ def test_unchanged_value_is_not_retyped() -> None:
     assert page.typed == []
     assert _session()._typ_if_changed(page, "#accountNameInput", "acme02", "Account Name") is True
     assert page.values["#accountNameInput"] == "acme02"
+
+
+DEPT = "input[name='departmentName']"
+
+
+def test_department_name_defaults_to_personal_and_blurs() -> None:
+    page = Page({DEPT})
+    _session()._fill_department_name(page)
+    assert page.values[DEPT] == "Personal"
+    assert page.keyboard.pressed == ["Tab"]
+
+
+def test_department_name_uses_profile_value_when_set() -> None:
+    page = Page({DEPT})
+    _session(department_name="Engineering")._fill_department_name(page)
+    assert page.values[DEPT] == "Engineering"
+    assert page.keyboard.pressed == ["Tab"]
+
+
+def test_department_name_skipped_when_absent_or_filled() -> None:
+    page = Page(set())
+    _session()._fill_department_name(page)
+    assert page.typed == []
+    assert page.keyboard.pressed == []
+
+    page = Page({DEPT})
+    page.values[DEPT] = "Research"
+    _session()._fill_department_name(page)
+    assert page.typed == []
+    assert page.keyboard.pressed == []

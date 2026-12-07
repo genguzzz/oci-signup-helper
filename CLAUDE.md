@@ -127,7 +127,8 @@ Account page, after the verification link
 | Confirm password | `input[name='matchPassword']` | Same value. |
 | Individual | `#individual-customer-radio` | Personal account. |
 | Corporate | `#corporate-customer-radio` | |
-| Alternate name | `#alternateName` | Shown only for some billing countries (China). Required when shown; English letters and spaces only, otherwise Continue stays disabled. |
+| Alternate name | `#alternateName` | Shown only for some billing countries (China, Japan). Required when shown; English letters and spaces only, otherwise Continue stays disabled. |
+| Department name | `input[name='departmentName']` | Shown only for some billing countries (Japan). Required when shown (not marked Optional); defaults to `Personal` when blank, otherwise Continue stays disabled. |
 | Account name | `#accountNameInput` | |
 | Home region | `#react-select-3-input` | Click `[class*='control']:has(#react-select-3-input)`, type the region search word, then click `[class*='-option']`. |
 | Region acknowledgement | `label:has-text('home region cannot be changed')` | Required. |

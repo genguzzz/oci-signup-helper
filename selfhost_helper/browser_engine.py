@@ -42,6 +42,7 @@ SEL_COUNTRY_OPTION = ".css-tnxfa6-option"
 SEL_FIRST_NAME = "#firstName"
 SEL_LAST_NAME = "#lastName"
 SEL_ALTERNATE_NAME = "#alternateName"
+SEL_DEPARTMENT_NAME = "input[name='departmentName']"
 SEL_EMAIL = "#email"
 SEL_VERIFY_BUTTON = "#verifyMyEmail"
 
@@ -2314,6 +2315,29 @@ class FormSession:
             return
         self._typ(page, SEL_ALTERNATE_NAME, value, "Alternate Name")
 
+    def _fill_department_name(self, page: Any) -> None:
+        """Fill input[name='departmentName'], required on the account page for some countries (e.g. Japan).
+
+        Unlike Job Title, Department Name is not marked Optional when rendered; leaving it blank
+        keeps Continue disabled. Uses profile ``department_name`` or falls back to ``"Personal"``.
+        """
+        loc = page.locator(SEL_DEPARTMENT_NAME).first
+        try:
+            if loc.count() == 0 or not loc.is_visible(timeout=1500):
+                return
+            if (loc.input_value(timeout=2000) or "").strip():
+                return
+        except Exception:
+            return
+        value = str(self.profile.get("department_name") or "").strip()[:120] or "Personal"
+        self._typ(page, SEL_DEPARTMENT_NAME, value, "Department Name")
+        try:
+            keyboard = getattr(page, "keyboard", None)
+            if keyboard is not None:
+                keyboard.press("Tab")
+        except Exception:
+            pass
+
     @staticmethod
     def _region_selected(page: Any, home_region: str) -> bool:
         try:
@@ -2362,6 +2386,8 @@ class FormSession:
         except Exception as exc:
             self._emit("warn", f"Account type selection failed: {str(exc)[:120]}")
 
+        self._fill_department_name(page)
+
         account_name = str(self.profile.get("account_name") or "").strip()
         if account_name:
             self._typ_if_changed(page, "#accountNameInput", account_name, "Account Name")
@@ -2406,8 +2432,8 @@ class FormSession:
         if cont.is_disabled(timeout=6000):
             raise _StageBlocked(
                 f"Account page Continue button is disabled: {'; '.join(errors[:3]) or 'check account fields'}",
-                "Check Alternate Name (English letters only, shown for some countries), account name "
-                "availability, password rules and the region acknowledgement in noVNC, then click Resume.",
+                "Check Alternate Name (English letters only), Department Name (required for some countries), "
+                "account name availability, password rules and the region acknowledgement in noVNC, then click Resume.",
             )
 
         cont.click(timeout=10_000)

@@ -32,6 +32,7 @@ PRESET_PROFILE_FIELDS = (
     "email",
     # Form 2 - Account & Region
     "password",
+    "department_name",
     "account_name",
     "home_region",
     # Form 2 - Billing Address & Phone
