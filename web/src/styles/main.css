@@ -252,6 +252,14 @@ body,
   border-radius: var(--sh-radius-sm);
 }
 
+/* Naive UI draws its own focus state; the ring on its inner inputs showed as a stray bracket
+   next to the cursor in multi-selects. */
+.n-base-selection :focus-visible,
+.n-input :focus-visible,
+.n-input-number :focus-visible {
+  box-shadow: none;
+}
+
 ::selection {
   background: rgba(16, 185, 129, 0.28);
 }

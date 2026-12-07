@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, reactive, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -43,7 +43,6 @@ import { presetsApi, tasksApi } from '@/api/client'
 import { useAppState } from '@/composables/useAppState'
 import { DIM_LABELS, useHistoryLabels } from '@/composables/useHistoryLabels'
 import {
-  TASK_DIMS,
   allTaskTags,
   filterTasksByDims,
   taskDimCounts,
@@ -98,6 +97,35 @@ const dims = ref<TaskDims>(loadDims())
 watch(dims, (v) => localStorage.setItem(DIMS_KEY, JSON.stringify(v)), { deep: true })
 
 const dimFilterCount = computed(() => Object.values(dims.value).flat().length)
+
+// 工具栏空白处按宽度平铺最常用的维度，其余收进「更多」
+const DIM_PRIORITY: TaskDim[] = ['email', 'home_region', 'tag', 'proxy', 'card_brand', 'country', 'address']
+const DIM_SELECT_W = 168
+const DIM_GAP = 8
+const MORE_BTN_W = 84
+const dimInlineEl = ref<HTMLElement | null>(null)
+const inlineCount = ref(2)
+let dimObserver: ResizeObserver | null = null
+
+function fitInline(width: number) {
+  const all = DIM_PRIORITY.length
+  if (width >= all * DIM_SELECT_W + (all - 1) * DIM_GAP) {
+    inlineCount.value = all
+    return
+  }
+  inlineCount.value = Math.max(0, Math.floor((width - MORE_BTN_W) / (DIM_SELECT_W + DIM_GAP)))
+}
+
+onMounted(() => {
+  if (!dimInlineEl.value || typeof ResizeObserver === 'undefined') return
+  dimObserver = new ResizeObserver((entries) => fitInline(entries[0].contentRect.width))
+  dimObserver.observe(dimInlineEl.value)
+})
+onBeforeUnmount(() => dimObserver?.disconnect())
+
+const inlineDims = computed(() => DIM_PRIORITY.slice(0, inlineCount.value))
+const moreDims = computed(() => DIM_PRIORITY.slice(inlineCount.value))
+const moreFilterCount = computed(() => moreDims.value.reduce((n, d) => n + (dims.value[d]?.length || 0), 0))
 const tagOptions = computed(() => allTaskTags(state.tasks))
 
 function toggleDim(dim: TaskDim, value: string) {
@@ -113,6 +141,19 @@ function dimOptions(dim: TaskDim): SelectOption[] {
   }))
 }
 
+/** 平铺的下拉框很窄：选中值只显示纯文字并截断，不带「· 次数」 */
+function dimTagRenderer(dim: TaskDim) {
+  return ({ option, handleClose }: { option: SelectOption; handleClose: () => void }) => {
+    const raw = String(option.value ?? '')
+    const text = dimValueLabel(dim, raw === EMPTY_TOKEN ? '' : raw)
+    return h(
+      NTag,
+      { size: 'small', closable: true, bordered: false, onClose: handleClose, class: 'dim-tag', title: text },
+      { default: () => text },
+    )
+  }
+}
+
 function dimSelectValue(dim: TaskDim): string[] {
   return (dims.value[dim] || []).map((v) => (v === '' ? EMPTY_TOKEN : v))
 }
@@ -125,9 +166,9 @@ function onDimSelect(dim: TaskDim, values: string[]) {
   dims.value = next
 }
 
-/** 标签之外的已选条件，显示成可移除的小块 */
+/** 收在「更多」里的已选条件，显示成可移除的小块（标签另有快捷按钮） */
 const dimChips = computed(() =>
-  TASK_DIMS.filter((d) => d !== 'tag').flatMap((dim) =>
+  moreDims.value.filter((d) => d !== 'tag').flatMap((dim) =>
     (dims.value[dim] || []).map((value) => ({
       id: `${dim}:${value}`,
       text: `${DIM_LABELS[dim]}：${dimValueLabel(dim, value)}`,
@@ -466,18 +507,34 @@ function handleRowMenu(key: string, task: TaskItem) {
         </button>
       </div>
 
-      <NSpace :size="8" align="center" wrap>
-        <NPopover trigger="click" placement="bottom-end" :show-arrow="false">
+      <div ref="dimInlineEl" class="dim-inline">
+        <NSelect
+          v-for="dim in inlineDims"
+          :key="dim"
+          class="dim-inline__select"
+          size="small"
+          multiple
+          filterable
+          clearable
+          :max-tag-count="1"
+          :render-tag="dimTagRenderer(dim)"
+          :placeholder="DIM_LABELS[dim]"
+          :options="dimOptions(dim)"
+          :value="dimSelectValue(dim)"
+          :consistent-menu-width="false"
+          @update:value="(v: string[]) => onDimSelect(dim, v)"
+        />
+        <NPopover v-if="moreDims.length" trigger="click" placement="bottom-end" :show-arrow="false">
           <template #trigger>
-            <NButton size="small" secondary :type="dimFilterCount ? 'primary' : 'default'">
+            <NButton size="small" secondary :type="moreFilterCount ? 'primary' : 'default'" class="dim-inline__more">
               <template #icon>
                 <NIcon :component="FilterOutline" />
               </template>
-              筛选<span v-if="dimFilterCount" class="mono">&nbsp;{{ dimFilterCount }}</span>
+              {{ inlineDims.length ? '更多' : '筛选' }}<span v-if="moreFilterCount" class="mono">&nbsp;{{ moreFilterCount }}</span>
             </NButton>
           </template>
           <div class="dim-grid">
-            <label v-for="dim in TASK_DIMS" :key="dim" class="dim-grid__item">
+            <label v-for="dim in moreDims" :key="dim" class="dim-grid__item">
               <span>{{ DIM_LABELS[dim] }}</span>
               <NSelect
                 size="small"
@@ -493,7 +550,9 @@ function handleRowMenu(key: string, task: TaskItem) {
             </label>
           </div>
         </NPopover>
+      </div>
 
+      <NSpace :size="8" align="center" wrap>
         <NInput
           v-model:value="search"
           size="small"
@@ -527,8 +586,8 @@ function handleRowMenu(key: string, task: TaskItem) {
       </NSpace>
     </div>
 
-    <!-- 标签快捷筛选 + 其它已选条件 -->
-    <div v-if="tagOptions.length || dimChips.length" class="tag-bar">
+    <!-- 标签快捷筛选 + 收在「更多」里的已选条件 -->
+    <div v-if="tagOptions.length || dimChips.length || dimFilterCount" class="tag-bar">
       <button
         v-for="tag in tagOptions"
         :key="tag"
@@ -825,6 +884,34 @@ function handleRowMenu(key: string, task: TaskItem) {
   gap: 6px;
   font-size: 12px;
   color: var(--sh-text-muted);
+}
+
+.dim-inline {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 84px;
+}
+
+.dim-inline__select {
+  flex: 0 0 168px;
+  width: 168px;
+}
+
+.dim-inline__more {
+  flex-shrink: 0;
+}
+
+.dim-inline :deep(.dim-tag) {
+  max-width: 100%;
+}
+
+.dim-inline :deep(.dim-tag .n-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tag-bar {
