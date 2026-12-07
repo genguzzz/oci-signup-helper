@@ -158,6 +158,7 @@ func (m pwMouse) Move(x, y float64) error  { return m.m.Move(x, y) }
 func (m pwMouse) Down() error              { return m.m.Down() }
 func (m pwMouse) Up() error                { return m.m.Up() }
 func (m pwMouse) Click(x, y float64) error { return m.m.Click(x, y) }
+func (m pwMouse) Wheel(dx, dy float64) error { return m.m.Wheel(dx, dy) }
 
 type pwKeyboard struct{ k playwright.Keyboard }
 

@@ -311,6 +311,9 @@ func pressKey(page dom.Page, key string) {
 	}
 }
 
+// selCountryMenu is the open country menu; its box is the visible part of the scrolling list.
+const selCountryMenu = "[class*='-menu']:has([id^='react-select-'][id*='-option-'])"
+
 // selectCountry opens the country menu, clicks the option whose text is exactly country, and
 // confirms the control shows it. False only after every attempt failed.
 func (s *Session) selectCountry(page dom.Page, country string, attempts int) bool {
@@ -332,7 +335,8 @@ func (s *Session) selectCountry(page dom.Page, country string, attempts int) boo
 			if dom.Count(opt) == 0 {
 				panic(fmt.Errorf("no option named '%s' among %d options", country, dom.Count(options)))
 			}
-			must(opt.ScrollIntoViewIfNeeded(5_000))
+			// Wheel through the open menu to the option, as a person would.
+			s.human.ScrollIntoViewWithin(page, opt, page.Locator(selCountryMenu).First())
 			must(s.human.ClickLocator(page, opt, clickOpts(8_000)))
 			s.wait(600)
 			shown := s.countryValue(page)
@@ -1389,7 +1393,7 @@ func (s *Session) selectCardBrand(pframe dom.Target, brand CardBrand) {
 		if dom.Count(radio) == 0 {
 			return
 		}
-		must(radio.ScrollIntoViewIfNeeded(4000))
+		s.human.ScrollIntoView(s.pageOr(pframe), radio)
 		must(radio.Check(true, 8000))
 		s.wait(250)
 		if isChecked() {
@@ -1489,7 +1493,7 @@ func (s *Session) stage3Payment(page dom.Page) {
 		if ccBtn == nil {
 			add := page.Locator("button:has-text('Add payment verification method')").First()
 			if dom.Count(add) > 0 {
-				must(add.ScrollIntoViewIfNeeded(5000))
+				s.human.ScrollIntoView(page, add)
 				if isDisabled(add, 4000) {
 					if siteErr := s.detectSiteErrorBanner(page); siteErr != "" {
 						panic(blocked("Site returned error before opening payment modal: "+siteErr,
@@ -1610,10 +1614,14 @@ func (s *Session) stage3Payment(page dom.Page) {
 
 	s.typ(pframe, "#card_number", cardStr(card, "number"), "Card Number", typOpts{redact: true, delay: 95, mode: "card"})
 	if err := try(func() {
-		s.human.Pause(180, 420)
-		must(pframe.Locator("#card_expiry_month").First().SelectOption(cardStr(card, "exp_month"), 8000))
-		s.human.Pause(180, 420)
-		must(pframe.Locator("#card_expiry_year").First().SelectOption(cardStr(card, "exp_year"), 8000))
+		// Bring the cursor to each select before choosing, as a person reaching for it would
+		// (the native dropdown itself is not part of the page, so the choice is made directly).
+		for _, sel := range []struct{ id, key string }{{"#card_expiry_month", "exp_month"}, {"#card_expiry_year", "exp_year"}} {
+			loc := pframe.Locator(sel.id).First()
+			s.human.Hover(s.pageOr(pframe), loc)
+			s.human.Pause(180, 420)
+			must(loc.SelectOption(cardStr(card, sel.key), 8000))
+		}
 		s.emit("info", "Selected card expiry [redacted]")
 	}); err != nil {
 		s.emit("warn", "Failed to select card expiry: "+runeTrunc(err.Error(), 120))

@@ -250,6 +250,10 @@ type Input struct {
 	// CheckControl is called before every pause and click; the session's hook panics with its
 	// control signals (stop / pause / stage redirect), exactly as the Python hook raises.
 	CheckControl func()
+	// ViewportWidth / ViewportHeight are the visible page size in CSS pixels, used to decide
+	// whether an element needs scrolling. Zero means the headed default (1440x878).
+	ViewportWidth  float64
+	ViewportHeight float64
 }
 
 // New returns an Input with the given wait scale.
@@ -363,7 +367,7 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 	if timeout <= 0 {
 		timeout = 10_000
 	}
-	_ = loc.ScrollIntoViewIfNeeded(math.Min(timeout, 4000))
+	h.ScrollIntoView(page, loc)
 
 	box, err := loc.BoundingBox(math.Min(timeout, 2500))
 	if err != nil {
@@ -387,7 +391,96 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 			opts.Delay = float64(holdMs)
 		}
 	}
-	return loc.Click(opts)
+	err = loc.Click(opts)
+	if err != nil && rel != nil && !o.Force {
+		// The offset click with a hold can wait out its timeout inside some iframes (seen on the
+		// CyberSource card-brand label) where a plain click goes through at once. The human
+		// touch is a nicety; do not fail the action over it.
+		plain := dom.ClickOptions{Timeout: math.Min(timeout, 5000), NoWaitAfter: o.NoWaitAfter}
+		if err2 := loc.Click(plain); err2 == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// Hover wheels loc into view if needed and moves the cursor onto it along a curved path.
+func (h *Input) Hover(page dom.Page, loc dom.Locator) {
+	h.ScrollIntoView(page, loc)
+	if !SupportsMouseMove(page) {
+		return
+	}
+	if box, err := loc.BoundingBox(2000); err == nil && box != nil && box.Width >= 4 && box.Height >= 4 {
+		ax, ay, _, _ := PickBoxPoint(*box)
+		h.MoveTo(page, ax, ay)
+	}
+}
+
+// ScrollIntoView brings loc into the middle band of the viewport with mouse-wheel steps, the way
+// a person scrolls: the cursor goes over the element's column (so the wheel scrolls the container
+// under it, e.g. the payment form inside its iframe), then the wheel turns in uneven notches.
+// It does nothing when the element is already comfortably visible. Pages without a wheel (test
+// doubles) fall back to Playwright's instant scroll.
+func (h *Input) ScrollIntoView(page dom.Page, loc dom.Locator) {
+	h.ScrollIntoViewWithin(page, loc, nil)
+}
+
+// ScrollIntoViewWithin is ScrollIntoView for an element inside a scrolling container (a dropdown
+// list): the visible band is the container's box clipped to the viewport, and the wheel turns
+// with the cursor over the container.
+func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) {
+	wheel, ok := mouseOf(page).(dom.MouseWheeler)
+	if !ok || !SupportsMouseMove(page) {
+		_ = loc.ScrollIntoViewIfNeeded(3000)
+		return
+	}
+	vw, vh := h.ViewportWidth, h.ViewportHeight
+	if vw <= 0 || vh <= 0 {
+		vw, vh = 1440, 878
+	}
+	for attempt := 0; attempt < 6; attempt++ {
+		box, err := loc.BoundingBox(2000)
+		if err != nil || box == nil || box.Height <= 0 {
+			return // not laid out; Playwright's own actionability handles it
+		}
+		// Visible band: the viewport with a margin, narrowed to the container when there is one.
+		top, bottom, left, right := 70.0, vh-70, 40.0, vw-40
+		if container != nil {
+			if cb, err := container.BoundingBox(1500); err == nil && cb != nil && cb.Height > 0 {
+				top, bottom = math.Max(top, cb.Y+4), math.Min(bottom, cb.Y+cb.Height-4)
+				left, right = math.Max(left, cb.X+8), math.Min(right, cb.X+cb.Width-8)
+			}
+		}
+		if bottom-top < 10 {
+			return
+		}
+		if box.Y >= top && box.Y+box.Height <= bottom {
+			return
+		}
+		delta := (box.Y + box.Height/2) - (top + (bottom-top)*0.45)
+		x := math.Max(left, math.Min(right, box.X+box.Width/2))
+		y := math.Max(top+6, math.Min(bottom-6, box.Y+box.Height/2))
+		h.MoveTo(page, x, y)
+		h.Pause(60, 160)
+		for math.Abs(delta) > 4 {
+			// Far from the target the wheel is flicked (bigger notches, short gaps); the last
+			// stretch is scrolled notch by notch.
+			lo, hi, pLo, pHi := 90.0, 160.0, 18, 55
+			if math.Abs(delta) > 600 {
+				lo, hi, pLo, pHi = 200, 400, 8, 24
+			}
+			step := math.Min(uniform(lo, hi), math.Abs(delta))
+			if delta < 0 {
+				step = -step
+			}
+			if wheel.Wheel(0, step) != nil {
+				return
+			}
+			delta -= step
+			h.Pause(pLo, pHi)
+		}
+		h.Pause(140, 280) // smooth scrolling settles before the next measurement
+	}
 }
 
 func (h *Input) clearIfNonEmpty(page dom.Page, loc dom.Locator) error {

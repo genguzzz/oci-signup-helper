@@ -19,6 +19,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
+	"github.com/genguzzz/oci-signup-helper/internal/browser/dom/debugeval"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 )
 
@@ -526,9 +527,16 @@ func RunExtendedDebugAction(s *Session, page dom.Page, payload map[string]any) (
 		if script == "" {
 			return nil, dErr("script is required for eval_js")
 		}
-		// TODO(port): the Go page abstraction has no JavaScript evaluation at all (hard rule for
-		// automation code), so the opt-in debug eval_js is not available in the Go build.
-		return nil, errors.New("eval_js is not available in the Go build")
+		frames := selectFrames(page, frameIndex, urlContains)
+		if len(frames) == 0 {
+			return nil, dErr("no matching frame for eval_js")
+		}
+		c := frames[0]
+		result, err := debugeval.Eval(c.fr, script)
+		if err != nil {
+			return nil, dErr("eval_js failed: %s", runeTrunc(err.Error(), 300))
+		}
+		return map[string]any{"ok": true, "action": "eval_js", "frame_index": c.idx, "frame_url": SafeURL(c.fr.URL()), "result": result}, nil
 	case "exec_python":
 		return nil, dErr("exec_python is permanently disabled for security")
 	}

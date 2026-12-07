@@ -84,6 +84,11 @@ type MouseButtons interface {
 	Up() error
 }
 
+// MouseWheeler is page.mouse.wheel: scrolls whatever is under the cursor, like a real wheel.
+type MouseWheeler interface {
+	Wheel(dx, dy float64) error
+}
+
 // MouseClicker is page.mouse.click.
 type MouseClicker interface {
 	Click(x, y float64) error

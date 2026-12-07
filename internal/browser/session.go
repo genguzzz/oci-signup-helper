@@ -500,6 +500,9 @@ func NewSession(c SessionConfig) (*Session, error) {
 		proxyURL: c.ProxyURL, filledFields: []string{},
 	}
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
+	if c.Headless {
+		s.human.ViewportWidth, s.human.ViewportHeight = 1280, 900 // the emulated headless viewport
+	}
 	return s, nil
 }
 
@@ -1518,7 +1521,7 @@ func (s *Session) tickBox(target dom.Target, labelSelectors []string, label stri
 		if chosen == nil {
 			chosen = checkboxLoc.Last()
 		}
-		_ = chosen.ScrollIntoViewIfNeeded(4000)
+		s.human.ScrollIntoView(s.pageOr(target), chosen)
 		must(chosen.Check(true, 5000))
 		checked, _ := chosen.IsChecked(1500)
 		s.emit("info", fmt.Sprintf("Checked %s via native fallback (checked=%s)", label, pyBool(checked)))

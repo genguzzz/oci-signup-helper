@@ -266,15 +266,13 @@ func checkboxFrameBox(frame dom.Frame) ([4]int, bool) {
 	return [4]int{r(box.X), r(box.Y), r(box.Width), r(box.Height)}, true
 }
 
-// ClickCheckbox scrolls the checkbox iframe into view and clicks #checkbox or #anchor.
+// ClickCheckbox clicks #checkbox or #anchor in the checkbox iframe (human click, wheel scroll).
 func ClickCheckbox(page dom.Page) bool {
 	frame := FindCheckboxFrame(page)
 	if frame == nil {
 		return false
 	}
-	if el, err := frame.FrameElement(); err == nil && el != nil {
-		_ = el.ScrollIntoViewIfNeeded(4_000)
-	}
+	// human.Click wheels the checkbox into view when needed.
 	for _, sel := range []string{"#checkbox", "#anchor"} {
 		loc := frame.Locator(sel).First()
 		if n, err := loc.Count(); err == nil && n > 0 {
@@ -413,7 +411,7 @@ func CaptureImages(frame dom.Frame, locators []dom.Locator) [][]byte {
 		}
 		if len(missing) > 0 {
 			// Scroll only when part of the board is outside the window, then re-read those tiles.
-			_ = locators[missing[0]].ScrollIntoViewIfNeeded(3000)
+			human.New(1.0).ScrollIntoView(page, locators[missing[0]])
 			if img2 := viewportImage(page); img2 != nil {
 				for _, i := range missing {
 					crops[i] = cropPNG(img2, locators[i])
