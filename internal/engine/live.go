@@ -426,3 +426,6 @@ func (e *Engine) TelegramPurgeText() string {
 	_, _ = e.PurgeAll(false, false)
 	return "Purged all task data."
 }
+
+// BrowserIdle reports no active or starting browser session (the cache trimmer's is_idle).
+func (e *Engine) BrowserIdle() bool { return len(e.browserBusyTaskIDs()) == 0 }

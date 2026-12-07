@@ -5,8 +5,12 @@ import (
 	"sync"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/cards"
 	"github.com/genguzzz/oci-signup-helper/internal/engine"
+	"github.com/genguzzz/oci-signup-helper/internal/notify"
 	"github.com/genguzzz/oci-signup-helper/internal/privacy"
+	"github.com/genguzzz/oci-signup-helper/internal/proxypool"
+	"github.com/genguzzz/oci-signup-helper/internal/resources"
 	"github.com/genguzzz/oci-signup-helper/internal/scheduler"
 )
 
@@ -26,13 +30,20 @@ var (
 	// BAD_REQUEST_ERRORS. Packages not imported here are added with RegisterBadRequestError.
 	badRequestErrors = []ErrorMatcher{
 		ErrorOf[*privacy.ProhibitedDataError](),
+		ErrorOf[*proxypool.PoolError](),
+		ErrorOf[*notify.NotifyError](),
 		ErrorOf[browserapi.SolverSettingsError](),
 		ErrorOf[*engine.ValidationError](),
+		ErrorOf[*cards.CardVaultError](),
+		ErrorOf[*resources.ResourceError](),
 		ErrorOf[*scheduler.ScheduleError](),
 	}
 	// NOT_FOUND_ERRORS.
 	notFoundErrors = []ErrorMatcher{
 		ErrorOf[*engine.NotFoundError](),
+		ErrorOf[*cards.CardNotFoundError](),
+		ErrorOf[*resources.ResourceNotFoundError](),
+		ErrorOf[*proxypool.PoolNotFound](),
 	}
 )
 

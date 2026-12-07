@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net"
 	"net/http"
@@ -82,7 +81,7 @@ func (q *request) sendPythonError(code int, message, explain string) {
         <p>Error code explanation: %d - %s.</p>
     </body>
 </html>
-`, code, html.EscapeString(message), code, html.EscapeString(explain))
+`, code, htmlEscapeNoQuote(message), code, htmlEscapeNoQuote(explain))
 	h := q.w.Header()
 	h.Set("Connection", "close")
 	h.Set("Content-Type", "text/html;charset=utf-8")
@@ -302,4 +301,9 @@ func (q *request) requireAuth() bool {
 func (q *request) isHTTPS() bool {
 	return strings.ToLower(q.header("X-Forwarded-Proto")) == "https" ||
 		(!q.isDirectLoopback() && strings.HasPrefix(q.s.Cfg.PublicURL, "https://"))
+}
+
+// htmlEscapeNoQuote is html.escape(s, quote=False), as http.server.send_error uses.
+func htmlEscapeNoQuote(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }

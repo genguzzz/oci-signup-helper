@@ -18,7 +18,13 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/version"
 )
 
-var log = slog.Default().With("logger", "backend.engine")
+// log resolves the default logger on each call so cmd's handler (set after init) applies.
+type engineLog struct{}
+
+var log engineLog
+
+func (engineLog) Warn(msg string)  { slog.Default().With("logger", "backend.engine").Warn(msg) }
+func (engineLog) Error(msg string) { slog.Default().With("logger", "backend.engine").Error(msg) }
 
 const (
 	MaxEvents            = 120

@@ -79,7 +79,9 @@ func (f *fakeEngine) ListTasks() ([]map[string]any, error) { return f.l("ListTas
 func (f *fakeEngine) GetTask(id string) (map[string]any, error) {
 	return f.m("GetTask", id)
 }
-func (f *fakeEngine) GetTaskRuns(id string) ([]map[string]any, error) { return nil, f.rec("GetTaskRuns", id) }
+func (f *fakeEngine) GetTaskRuns(id string) ([]map[string]any, error) {
+	return nil, f.rec("GetTaskRuns", id)
+}
 func (f *fakeEngine) GetTaskRun(id, run string) (map[string]any, error) {
 	return f.m("GetTaskRun", id, run)
 }
@@ -124,16 +126,16 @@ func (f *fakeEngine) CheckEmailArrival(id string) (map[string]any, error) {
 func (f *fakeEngine) FocusBrowserSession(id string) (map[string]any, error) {
 	return f.m("FocusBrowserSession", id)
 }
-func (f *fakeEngine) PurgeAll(c, r bool) (map[string]any, error) { return f.m("PurgeAll", c, r) }
-func (f *fakeEngine) ListPresets() ([]map[string]any, error)       { return f.l("ListPresets") }
-func (f *fakeEngine) GetPreset(id string) (map[string]any, error)  { return f.m("GetPreset", id) }
+func (f *fakeEngine) PurgeAll(c, r bool) (map[string]any, error)  { return f.m("PurgeAll", c, r) }
+func (f *fakeEngine) ListPresets() ([]map[string]any, error)      { return f.l("ListPresets") }
+func (f *fakeEngine) GetPreset(id string) (map[string]any, error) { return f.m("GetPreset", id) }
 func (f *fakeEngine) CreatePreset(p map[string]any) (map[string]any, error) {
 	return f.m("CreatePreset", p)
 }
 func (f *fakeEngine) UpdatePreset(id string, p map[string]any) (map[string]any, error) {
 	return f.m("UpdatePreset", id, p)
 }
-func (f *fakeEngine) DeletePreset(id string) error                { return f.rec("DeletePreset", id) }
+func (f *fakeEngine) DeletePreset(id string) error                  { return f.rec("DeletePreset", id) }
 func (f *fakeEngine) ClonePreset(id string) (map[string]any, error) { return f.m("ClonePreset", id) }
 func (f *fakeEngine) CreateTaskFromPreset(id string, o map[string]any) (map[string]any, error) {
 	return f.m("CreateTaskFromPreset", id, o)
@@ -145,7 +147,7 @@ func (f *fakeEngine) AddAddress(p map[string]any) (map[string]any, error) {
 func (f *fakeEngine) UpdateAddress(id string, p map[string]any) (map[string]any, error) {
 	return f.m("UpdateAddress", id, p)
 }
-func (f *fakeEngine) DeleteAddress(id string) error          { return f.rec("DeleteAddress", id) }
+func (f *fakeEngine) DeleteAddress(id string) error         { return f.rec("DeleteAddress", id) }
 func (f *fakeEngine) ListPhones() ([]map[string]any, error) { return f.l("ListPhones") }
 func (f *fakeEngine) AddPhone(p map[string]any) (map[string]any, error) {
 	return f.m("AddPhone", p)
@@ -153,7 +155,7 @@ func (f *fakeEngine) AddPhone(p map[string]any) (map[string]any, error) {
 func (f *fakeEngine) UpdatePhone(id string, p map[string]any) (map[string]any, error) {
 	return f.m("UpdatePhone", id, p)
 }
-func (f *fakeEngine) DeletePhone(id string) error          { return f.rec("DeletePhone", id) }
+func (f *fakeEngine) DeletePhone(id string) error           { return f.rec("DeletePhone", id) }
 func (f *fakeEngine) ListEmails() ([]map[string]any, error) { return f.l("ListEmails") }
 func (f *fakeEngine) AddEmail(p map[string]any) (map[string]any, error) {
 	return f.m("AddEmail", p)
@@ -198,10 +200,10 @@ func (f *fakeEngine) CardsImportText(t string) (map[string]any, error) {
 	}
 	return M{"added": 1, "skipped": 0}, nil
 }
-func (f *fakeEngine) HasProxyPool() bool                      { return f.pool }
-func (f *fakeEngine) PoolSnapshot() (map[string]any, error)   { return f.m("PoolSnapshot") }
-func (f *fakeEngine) PoolHasRunner() bool                     { return f.runner }
-func (f *fakeEngine) PoolTailLog(n int) (string, error)       { return "log-tail", f.rec("PoolTailLog", n) }
+func (f *fakeEngine) HasProxyPool() bool                    { return f.pool }
+func (f *fakeEngine) PoolSnapshot() (map[string]any, error) { return f.m("PoolSnapshot") }
+func (f *fakeEngine) PoolHasRunner() bool                   { return f.runner }
+func (f *fakeEngine) PoolTailLog(n int) (string, error)     { return "log-tail", f.rec("PoolTailLog", n) }
 func (f *fakeEngine) PoolAddSubscription(d map[string]any) (map[string]any, error) {
 	return f.m("PoolAddSubscription", d)
 }
@@ -223,21 +225,25 @@ func (f *fakeEngine) PoolTestNodes(ids []string) (map[string]any, error) {
 	}
 	return M{"started": true}, nil
 }
-func (f *fakeEngine) PoolDeleteFailed() (int, error)            { return 2, f.rec("PoolDeleteFailed") }
-func (f *fakeEngine) PoolDeleteNodes(ids []string) (int, error) { return len(ids), f.rec("PoolDeleteNodes", ids) }
+func (f *fakeEngine) PoolDeleteFailed() (int, error) { return 2, f.rec("PoolDeleteFailed") }
+func (f *fakeEngine) PoolDeleteNodes(ids []string) (int, error) {
+	return len(ids), f.rec("PoolDeleteNodes", ids)
+}
 func (f *fakeEngine) PoolUpdateNode(id string, d map[string]any) (map[string]any, error) {
 	return f.m("PoolUpdateNode", id, d)
 }
-func (f *fakeEngine) PoolApply() (string, error)                  { return "", f.rec("PoolApply") }
-func (f *fakeEngine) HasNotifyHub() bool                          { return f.hub }
-func (f *fakeEngine) NotifyPublicSettings() (map[string]any, error) { return f.m("NotifyPublicSettings") }
+func (f *fakeEngine) PoolApply() (string, error) { return "", f.rec("PoolApply") }
+func (f *fakeEngine) HasNotifyHub() bool         { return f.hub }
+func (f *fakeEngine) NotifyPublicSettings() (map[string]any, error) {
+	return f.m("NotifyPublicSettings")
+}
 func (f *fakeEngine) NotifyUpdate(d map[string]any) (map[string]any, error) {
 	return f.m("NotifyUpdate", d)
 }
 func (f *fakeEngine) NotifySendTest(ch string) (map[string]any, error) {
 	return f.m("NotifySendTest", ch)
 }
-func (f *fakeEngine) Solver() browserapi.SolverSettings { return f.solver }
+func (f *fakeEngine) Solver() browserapi.SolverSettings           { return f.solver }
 func (f *fakeEngine) Subscribe() (<-chan engine.BusEvent, func()) { return f.bus.Subscribe() }
 func (f *fakeEngine) Publish(name string, payload any) {
 	_ = f.rec("Publish", name)
@@ -247,14 +253,14 @@ func (f *fakeEngine) Publish(name string, payload any) {
 // fakeSolverErr is a browserapi.SolverSettingsError.
 type fakeSolverErr struct{ msg string }
 
-func (e *fakeSolverErr) Error() string       { return e.msg }
+func (e *fakeSolverErr) Error() string        { return e.msg }
 func (e *fakeSolverErr) SolverSettingsError() {}
 
 type fakeSolver struct{}
 
 func (fakeSolver) PublicSettings() M { return M{"ready": true, "provider": "openai", "model": "m"} }
-func (fakeSolver) Ready() bool        { return true }
-func (fakeSolver) Secrets() []string  { return nil }
+func (fakeSolver) Ready() bool       { return true }
+func (fakeSolver) Secrets() []string { return nil }
 func (fakeSolver) Update(d map[string]any) (map[string]any, error) {
 	if d["model"] == "bad" {
 		return nil, &fakeSolverErr{"unknown model"}
@@ -292,7 +298,7 @@ func (b *fakeBrowser) RetryStage(string, string) (browserapi.State, error) {
 func (b *fakeBrowser) SkipStage(string, string) (browserapi.State, error) {
 	return browserapi.State{}, nil
 }
-func (b *fakeBrowser) Focus(string) (browserapi.State, error)        { return browserapi.State{}, nil }
+func (b *fakeBrowser) Focus(string) (browserapi.State, error)      { return browserapi.State{}, nil }
 func (b *fakeBrowser) ProvideVerificationLink(string, string) bool { return false }
 func (b *fakeBrowser) InspectLive(id string) (map[string]any, error) {
 	return M{"ok": true, "task_id": id}, nil
@@ -310,15 +316,15 @@ func (b *fakeBrowser) ScreenshotBytes(string) []byte { return b.shot }
 func (b *fakeBrowser) Snapshot(id string) browserapi.State {
 	return browserapi.State{Status: "idle", TaskID: id}
 }
-func (b *fakeBrowser) SessionsSnapshot() []browserapi.State { return nil }
-func (b *fakeBrowser) ActiveTaskIDs() []string              { return nil }
-func (b *fakeBrowser) ActiveCount() int                     { return 0 }
-func (b *fakeBrowser) MaxConcurrent() int                   { return 4 }
-func (b *fakeBrowser) CanStartMore() bool                   { return true }
-func (b *fakeBrowser) HasSession(string) bool               { return false }
+func (b *fakeBrowser) SessionsSnapshot() []browserapi.State  { return nil }
+func (b *fakeBrowser) ActiveTaskIDs() []string               { return nil }
+func (b *fakeBrowser) ActiveCount() int                      { return 0 }
+func (b *fakeBrowser) MaxConcurrent() int                    { return 4 }
+func (b *fakeBrowser) CanStartMore() bool                    { return true }
+func (b *fakeBrowser) HasSession(string) bool                { return false }
 func (b *fakeBrowser) VNCDisplay(string) (string, int, bool) { return "", 0, false }
-func (b *fakeBrowser) Shutdown()                            {}
-func (b *fakeBrowser) HasDisplayPool() bool                 { return b.displayPool }
+func (b *fakeBrowser) Shutdown()                             {}
+func (b *fakeBrowser) HasDisplayPool() bool                  { return b.displayPool }
 func (b *fakeBrowser) VNCSocket(id string) (*browserapi.LiveVNC, error) {
 	if b.socket == "" || id != "t1" {
 		return nil, nil
