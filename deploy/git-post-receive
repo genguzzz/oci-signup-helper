@@ -20,7 +20,9 @@ BIN="${BIN_DIR}/oci-signup-helper"
 CONTAINER=oci-signup-helper
 export PATH="${GO_ROOT}/bin:${PATH}"
 export GOCACHE="${DEPLOY_DIR}/cache/go-build" GOMODCACHE="${DEPLOY_DIR}/cache/gomod" GOFLAGS=-mod=mod
-repo_dir="$(pwd)"
+repo_dir="$(cd "${GIT_DIR:-.}" && pwd)"
+# Hooks inherit GIT_DIR for the bare repository; the work tree commands below need their own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 deploy=0; force=0; version=""
 for ((i = 0; i < ${GIT_PUSH_OPTION_COUNT:-0}; i++)); do
