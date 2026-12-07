@@ -438,7 +438,7 @@ def test_static_zero_evaluate_in_automation_modules() -> None:
     """Assert via AST that none of the 4 browser automation modules call .evaluate or .eval_on_selector*."""
     root = Path(__file__).resolve().parent.parent / "backend"
     forbidden = {"evaluate", "eval_on_selector", "eval_on_selector_all", "evaluate_handle"}
-    for fname in ("browser_engine.py", "browser_manager.py", "captcha_solver.py", "mcp_captcha.py"):
+    for fname in ("browser_engine.py", "browser_manager.py", "captcha_solver.py", "human_input.py", "mcp_captcha.py"):
         tree = ast.parse((root / fname).read_text(encoding="utf-8"), filename=fname)
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in forbidden:

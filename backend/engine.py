@@ -1279,6 +1279,10 @@ class TaskEngine:
             profile_copy = dict(task["profile"])
             opts_copy = dict(task.get("options") or {})
             proxy_url = str(task.get("proxy_url") or "")
+            if proxy_url and not profile_copy.get("timezone_id") and self.proxy_pool is not None:
+                cached_tz = self.proxy_pool.timezone_for_url(proxy_url)
+                if cached_tz:
+                    profile_copy["timezone_id"] = cached_tz
             task_name = str(task["name"])
 
         suffix = f" from {stage_clean}" if stage_clean else ""

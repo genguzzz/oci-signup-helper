@@ -499,6 +499,20 @@ class ProxyPool:
             })
         return out
 
+    def timezone_for_url(self, url: str) -> str:
+        """Return cached probe IANA timezone for a pool node URL, or '' if unknown."""
+        target = (url or "").strip()
+        if not target:
+            return ""
+        with self._lock:
+            for node in self._nodes.values():
+                if self.node_url(node) == target:
+                    test = node.get("test")
+                    if isinstance(test, dict) and test.get("ok") and test.get("timezone"):
+                        return str(test["timezone"]).strip()
+                    break
+        return ""
+
     # ---------------------------------------------------------------- mutation helpers
 
     def _alloc_port(self, used: set[int]) -> int:

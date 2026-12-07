@@ -18,9 +18,12 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import random
 import time
 from dataclasses import dataclass, field
 from typing import Any
+
+from .human_input import HumanInput, human_click
 
 log = logging.getLogger("backend.captcha")
 
@@ -168,11 +171,12 @@ def click_refresh(frame: Any) -> bool:
     """Click the hCaptcha challenge refresh button to request a fresh tile board."""
     if not is_frame_attached(frame):
         return False
+    page = getattr(frame, "page", None)
     for selector in (".refresh.button", "[aria-label*='Refresh']", "[aria-label*='refresh']"):
         try:
             loc = frame.locator(selector).first
             if loc.count() > 0:
-                loc.click(timeout=5_000)
+                human_click(page, loc, timeout=5_000)
                 return True
         except Exception as exc:
             log.debug("challenge refresh via %s failed: %s", selector, exc)
@@ -256,12 +260,7 @@ def click_checkbox(page: Any) -> bool:
         try:
             loc = frame.locator(selector).first
             if loc.count() > 0:
-                if hasattr(loc, "scroll_into_view_if_needed"):
-                    try:
-                        loc.scroll_into_view_if_needed(timeout=4_000)
-                    except Exception:
-                        pass
-                loc.click(timeout=8_000)
+                human_click(page, loc, timeout=8_000)
                 return True
         except Exception as exc:
             log.debug("checkbox click via %s failed: %s", selector, exc)
@@ -312,11 +311,8 @@ def tile_selector(frame: Any, timeout: float = 6.0) -> str:
 
 
 def _capture_locator_png(locator: Any, timeout: int = 5000) -> bytes:
-    """Capture a bounded PNG screenshot of a single locator with animations disabled."""
-    try:
-        return locator.screenshot(timeout=timeout, animations="disabled")
-    except TypeError:
-        return locator.screenshot(timeout=timeout)
+    """Capture a bounded PNG screenshot of a single locator without injecting CSS."""
+    return locator.screenshot(timeout=timeout)
 
 
 def _viewport_image(page: Any) -> Any | None:
@@ -326,7 +322,7 @@ def _viewport_image(page: Any) -> Any | None:
     try:
         from PIL import Image
 
-        raw = page.screenshot(type="png", animations="disabled", scale="css", timeout=8000)
+        raw = page.screenshot(type="png", scale="css", timeout=8000)
         img = Image.open(io.BytesIO(raw))
         img.load()
         return img
@@ -460,13 +456,37 @@ def selected_tiles(frame: Any) -> list[int]:
     return selected
 
 
+def _human_for_frame(frame: Any) -> tuple[Any, HumanInput]:
+    """Return ``(page, HumanInput)`` staying fast on test mocks that lack ``mouse.move``."""
+    page = getattr(frame, "page", None)
+    mouse = getattr(page, "mouse", None)
+    real_mouse = bool(mouse is not None and callable(getattr(mouse, "move", None)))
+    return page, HumanInput(wait_scale=1.0 if real_mouse else 0.0)
+
+
+def _human_tile_order(indices: set[int]) -> list[int]:
+    """Return a natural human scanning order (mostly reading order with mild local variation)."""
+    ordered = sorted(indices)
+    if len(ordered) <= 1:
+        return ordered
+    # Occasionally scan bottom-to-top or swap adjacent pairs instead of always strict 1..9 ascending
+    if random.random() < 0.25:  # noqa: S311
+        ordered.reverse()
+    for i in range(len(ordered) - 1):
+        if random.random() < 0.30:  # noqa: S311
+            ordered[i], ordered[i + 1] = ordered[i + 1], ordered[i]
+    return ordered
+
+
 def clear_selection(frame: Any) -> None:
     if not is_frame_attached(frame):
         return
     selector = tile_selector(frame, timeout=3.0)
-    for idx in selected_tiles(frame):
+    page, human = _human_for_frame(frame)
+    for idx in _human_tile_order(set(selected_tiles(frame))):
         try:
-            frame.locator(selector).nth(idx - 1).click(timeout=4000)
+            human.click_locator(page, frame.locator(selector).nth(idx - 1), timeout=4000)
+            human.pause(180, 420)
         except Exception as exc:
             log.debug("clearing tile %s failed: %s", idx, exc)
 
@@ -482,14 +502,17 @@ def select_tiles(frame: Any, indices: list[int]) -> dict[str, Any]:
         count = 0
     wanted = {int(i) for i in indices if 1 <= int(i) <= count}
     current = set(selected_tiles(frame))
-    for idx in sorted(current - wanted):
+    page, human = _human_for_frame(frame)
+    for idx in _human_tile_order(current - wanted):
         try:
-            frame.locator(selector).nth(idx - 1).click(timeout=4000)
+            human.click_locator(page, frame.locator(selector).nth(idx - 1), timeout=4000)
+            human.pause(200, 520)
         except Exception as exc:
             log.debug("deselect tile %s failed: %s", idx, exc)
-    for idx in sorted(wanted - current):
+    for idx in _human_tile_order(wanted - current):
         try:
-            frame.locator(selector).nth(idx - 1).click(timeout=4000)
+            human.click_locator(page, frame.locator(selector).nth(idx - 1), timeout=4000)
+            human.pause(220, 650)
         except Exception as exc:
             log.debug("select tile %s failed: %s", idx, exc)
     return {"requested": sorted(wanted), "selected": selected_tiles(frame)}
@@ -505,8 +528,10 @@ def submit(frame: Any) -> dict[str, Any]:
         label_before = (frame.locator(".button-submit").first.inner_text(timeout=4000) or "").strip()
     except Exception:
         pass
+    page, human = _human_for_frame(frame)
+    human.pause(280, 720)
     try:
-        frame.locator(".button-submit").first.click(timeout=8_000)
+        human.click_locator(page, frame.locator(".button-submit").first, timeout=8_000)
     except Exception as exc:
         return {"clicked": False, "error": str(exc)[:200]}
 

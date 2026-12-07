@@ -57,13 +57,22 @@ def detect_platform_tag() -> str:
     return ""
 
 
+VALID_FP_PLATFORMS = ("windows", "macos", "linux")
+
+
 def cloakbrowser_launch_options(seed: int | None = None) -> tuple[list[str], list[str], int]:
     """Return (stealth_args, ignore_default_args, seed) for CloakBrowser stealth Chromium."""
     actual_seed = int(seed) if seed is not None else random.randint(SEED_MIN, SEED_MAX)  # noqa: S311
-    fp_platform = "macos" if sys.platform == "darwin" else "windows"
+    env_plat = os.environ.get("SELFHOST_FINGERPRINT_PLATFORM", "").strip().lower()
+    if env_plat in VALID_FP_PLATFORMS:
+        fp_platform = env_plat
+    else:
+        fp_platform = "macos" if sys.platform == "darwin" else "windows"
     stealth_args = [
         f"--fingerprint={actual_seed}",
         f"--fingerprint-platform={fp_platform}",
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--force-webrtc-ip-handling-policy",
     ]
     return stealth_args, list(IGNORE_DEFAULT_ARGS), actual_seed
 

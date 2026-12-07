@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 AUTOMATION_ZERO_EVAL_FILES = (
     "backend/browser_engine.py",
     "backend/captcha_solver.py",
+    "backend/human_input.py",
 )
 
 BANNED_AUTOMATION_CALLS = (

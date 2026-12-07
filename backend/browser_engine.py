@@ -31,11 +31,23 @@ from .stage_state import SESSION_END_STATUSES, settle_stage_states
 from .catalog import CARD_BRANDS, country_defaults, region_search_query
 from .cloakbrowser_kernel import cloakbrowser_launch_options, ensure_cloakbrowser_binary
 from .display_pool import DisplayPool, VirtualDisplay
+from .human_input import HumanInput, jitter_ms
 from .mcp_captcha import BrowserCommandQueue
 from .net_errors import parse_network_error, should_inspect_response
 from .targets import site_agreement_label, site_done_host, site_page_url, site_payment_host, site_welcome_marker
 
 log = logging.getLogger("backend.browser")
+
+def _probe_exit_ip(proxy_url: str, timeout: int = 4) -> dict[str, Any]:
+    from .proxy_pool import probe_proxy
+
+    return probe_proxy(proxy_url, timeout=timeout)
+
+
+_VALID_TZ_RE = re.compile(r"^[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)+$")
+_PROXY_TZ_TTL_SECONDS = 600.0
+_PROXY_TZ_LOCK = threading.Lock()
+_PROXY_TZ_CACHE: dict[str, tuple[float, str]] = {}
 
 TRAP_FIELD_MARKER = "_signup_"
 
@@ -434,6 +446,11 @@ class FormSession:
         self._verify_ts_ms: int = 0
         self._verification_link: str = ""
         self._net_err_dedup: dict[tuple[str, str, str], float] = {}
+        self._human = HumanInput(
+            wait_scale=self._wait_scale,
+            sleep_fn=self._sleep_exact,
+            check_control=self._check_control,
+        )
 
     # -------------------------------------------------------------- properties
 
@@ -1262,14 +1279,13 @@ class FormSession:
             self._pause_event.clear()
             raise _StageInterrupted("Paused by operator")
 
-    def _wait(self, ms: int) -> None:
-        """Responsive wait on the browser thread that serves commands and checks control signals."""
-        scaled_s = (ms / 1000.0) * self._wait_scale
-        if scaled_s <= 0:
+    def _sleep_exact(self, seconds: float) -> None:
+        """Responsive sleep on the browser thread that serves commands and checks control signals."""
+        if seconds <= 0:
             self._check_control()
             self._commands.serve(idle=0.0)
             return
-        end = time.monotonic() + scaled_s
+        end = time.monotonic() + seconds
         while True:
             self._check_control()
             remaining = end - time.monotonic()
@@ -1277,6 +1293,12 @@ class FormSession:
                 break
             slice_s = min(0.15, max(0.01, remaining))
             self._commands.serve(idle=slice_s)
+
+    def _wait(self, ms: int) -> None:
+        """Responsive wait with natural human-like jitter on the browser thread."""
+        eff_ms = jitter_ms(ms, ratio=0.18) if (ms >= 300 and self._wait_scale >= 0.5) else ms
+        scaled_s = (eff_ms / 1000.0) * self._wait_scale
+        self._sleep_exact(scaled_s)
 
     def _errs(self, target: Any) -> list[str]:
         """Collect visible error/alert text using native Locator inspection."""
@@ -1310,16 +1332,15 @@ class FormSession:
         label: str,
         *,
         redact: bool = False,
-        delay: int = 45,
+        delay: int = 65,
+        mode: str = "text",
     ) -> bool:
         self._check_control()
         try:
             loc = target.locator(selector).first
-            loc.scroll_into_view_if_needed(timeout=5000)
-            loc.click(timeout=10_000)
-            loc.fill("")
-            eff_delay = int(delay * self._wait_scale) if self._wait_scale < 1.0 else delay
-            loc.type(value, delay=eff_delay)
+            page = self._page or target
+            self._human.type_text(page, loc, value, base_delay_ms=delay, mode=mode)
+            self._human.pause(150, 380)
             self._emit("info", f"Filled {label}" + (" [redacted]" if redact else ""))
             return True
         except Exception as exc:
@@ -1342,7 +1363,17 @@ class FormSession:
             pass
         return None
 
-    def _typ_if_changed(self, target: Any, selector: str, value: str, label: str, *, redact: bool = False) -> bool:
+    def _typ_if_changed(
+        self,
+        target: Any,
+        selector: str,
+        value: str,
+        label: str,
+        *,
+        redact: bool = False,
+        delay: int = 65,
+        mode: str = "text",
+    ) -> bool:
         """Type only when the field does not already hold value.
 
         Retyping an unchanged value on a stage retry restarts the site's async checks
@@ -1355,7 +1386,7 @@ class FormSession:
                 return True
         except Exception:
             pass
-        return self._typ(target, selector, value, label, redact=redact)
+        return self._typ(target, selector, value, label, redact=redact, delay=delay, mode=mode)
 
     def _tick_box(
         self,
@@ -1390,8 +1421,7 @@ class FormSession:
                 if own_box is not None and _any_checked(own_box):
                     self._emit("info", f"{label} already checked")
                     return True
-                loc.scroll_into_view_if_needed(timeout=4000)
-                loc.click(timeout=5000)
+                self._human.click_locator(self._page or target, loc, timeout=5000)
                 self._wait(300)
                 if checkbox_loc.count() == 0 or _any_checked(checkbox_loc):
                     self._emit("info", f"Checked {label} via label")
@@ -1739,6 +1769,39 @@ class FormSession:
                 self._display_pool.release(self.task_id, expected=disp)
             self._display_handle = None
 
+    def _resolve_timezone(self, country: str, fallback_tz: str) -> str:
+        """Align browser timezone to explicit profile value, proxy exit IP, or country default."""
+        explicit = str(self.profile.get("timezone_id") or "").strip()
+        if explicit and _VALID_TZ_RE.fullmatch(explicit):
+            return explicit
+
+        # Only probe live exit IP when launching a real Playwright browser (keeps tests hermetic)
+        if self._playwright_factory is _load_playwright:
+            cache_key = self.proxy_url or "__direct__"
+            now = time.monotonic()
+            cached_tz: str | None = None
+            with _PROXY_TZ_LOCK:
+                entry = _PROXY_TZ_CACHE.get(cache_key)
+                if entry is not None and now - entry[0] < _PROXY_TZ_TTL_SECONDS:
+                    cached_tz = entry[1]
+            if cached_tz is None:
+                try:
+                    info = _probe_exit_ip(self.proxy_url, timeout=4)
+                    cand = str(info.get("timezone") or "").strip() if info.get("ok") else ""
+                    cached_tz = cand if _VALID_TZ_RE.fullmatch(cand) else ""
+                except Exception:
+                    cached_tz = ""
+                with _PROXY_TZ_LOCK:
+                    _PROXY_TZ_CACHE[cache_key] = (now, cached_tz)
+                    if len(_PROXY_TZ_CACHE) > 64:
+                        oldest = min(_PROXY_TZ_CACHE, key=lambda k: _PROXY_TZ_CACHE[k][0])
+                        _PROXY_TZ_CACHE.pop(oldest, None)
+            if cached_tz:
+                self._emit("info", f"Aligned browser timezone to exit IP: {cached_tz}")
+                return cached_tz
+
+        return fallback_tz
+
     def _drive_browser(self) -> None:
         sync_playwright = self._playwright_factory()
 
@@ -1748,9 +1811,10 @@ class FormSession:
             f"Launching Chromium (proxy={self.proxy_url or 'direct'}, display={self.display or 'headless'}, start_stage={self.start_stage})",
         )
 
-        cdef = country_defaults(str(self.profile.get("country") or "United States"))
+        country = str(self.profile.get("country") or "United States")
+        cdef = country_defaults(country)
         locale = str(self.profile.get("locale") or cdef["locale"])
-        tz = str(self.profile.get("timezone_id") or cdef["timezone"])
+        tz = self._resolve_timezone(country, cdef["timezone"])
 
         with sync_playwright() as pw:
             launch_kwargs: dict[str, Any] = {
@@ -1763,6 +1827,8 @@ class FormSession:
                     "--disable-blink-features=AutomationControlled",
                     "--autoplay-policy=no-user-gesture-required",
                     "--start-maximized",
+                    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+                    "--force-webrtc-ip-handling-policy",
                 ],
             }
 
@@ -1772,7 +1838,8 @@ class FormSession:
                 if cloak_bin is not None:
                     stealth_args, ignore_args, fp_seed = cloakbrowser_launch_options()
                     launch_kwargs["executable_path"] = str(cloak_bin)
-                    launch_kwargs["args"] = [*launch_kwargs["args"], *stealth_args]
+                    extra = [a for a in stealth_args if a not in launch_kwargs["args"]]
+                    launch_kwargs["args"] = [*launch_kwargs["args"], *extra]
                     launch_kwargs["ignore_default_args"] = ignore_args
                     used_cloakbrowser = True
                     self._emit(
@@ -1801,15 +1868,18 @@ class FormSession:
             browser = pw.chromium.launch(**launch_kwargs)
             self._browser = browser
             try:
-                ctx = browser.new_context(
-                    viewport={"width": 1280, "height": 900},
-                    user_agent=(
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
-                    ),
-                    locale=locale,
-                    timezone_id=tz,
-                )
+                # Never hardcode user_agent: let CloakBrowser (or native Chromium) send its own
+                # self-consistent UA, navigator.userAgentData, and Sec-CH-UA* headers.
+                # In headed mode, pass no_viewport=True to avoid CDP Emulation.setDeviceMetricsOverride.
+                context_kwargs: dict[str, Any] = {
+                    "locale": locale,
+                    "timezone_id": tz,
+                }
+                if self.headless:
+                    context_kwargs["viewport"] = {"width": 1280, "height": 900}
+                else:
+                    context_kwargs["no_viewport"] = True
+                ctx = browser.new_context(**context_kwargs)
                 page = ctx.new_page()
                 self._page = page
                 if hasattr(page, "on"):
@@ -1971,7 +2041,7 @@ class FormSession:
             try:
                 loc = page.locator(sel).first
                 if loc.count() > 0 and loc.is_visible():
-                    loc.click(timeout=4000)
+                    self._human.click_locator(page, loc, timeout=4000)
                     self._emit("info", f"Dismissed cookie consent banner ({sel})")
                     self._wait(600)
                     return True
@@ -1985,6 +2055,7 @@ class FormSession:
         self._emit("info", f"Navigating to target page ({_safe_url(page_url)})")
         page.goto(page_url, wait_until="domcontentloaded", timeout=90_000)
         self._wait(6000)
+        self._human.idle_wander(page)
         self._dismiss_cookie_banner(page)
         shot_open = self._capture_milestone("page_opened", caption="Initial signup page loaded", stage="stage1_basic")
         if shot_open:
@@ -1992,18 +2063,22 @@ class FormSession:
 
         country = (self.profile.get("country") or "United States").strip()
         try:
-            page.locator(SEL_COUNTRY_CONTROL).first.click(force=True, timeout=15_000)
+            ctrl = page.locator(SEL_COUNTRY_CONTROL).first
+            try:
+                self._human.click_locator(page, ctrl, timeout=10_000)
+            except Exception:
+                self._human.click_locator(page, ctrl, timeout=15_000, force=True)
             self._wait(1200)
             opt = page.locator(f"{SEL_COUNTRY_OPTION}:text-is('{country}')").first
             if opt.count() == 0:
                 opt = page.locator(f"{SEL_COUNTRY_OPTION}:has-text('{country}')").first
             if opt.count() == 0:
-                page.keyboard.type(country, delay=50 if self._wait_scale >= 1.0 else 0)
+                self._human.type_text(page, None, country, base_delay_ms=70)
                 self._wait(1000)
                 opt = page.locator(f"[class*='-option']:text-is('{country}')").first
                 if opt.count() == 0:
                     opt = page.locator(f"[class*='-option']:has-text('{country}')").first
-            opt.click(timeout=15_000)
+            self._human.click_locator(page, opt, timeout=15_000)
             self._wait(800)
             self._emit("info", f"Selected country/territory: {country}")
         except Exception as exc:
@@ -2014,12 +2089,12 @@ class FormSession:
         last = (self.profile.get("last_name") or "").strip()
         email = (self.profile.get("email") or "").strip().lower()
 
-        if first and self._typ(page, SEL_FIRST_NAME, first, "First Name", delay=70):
+        if first and self._typ(page, SEL_FIRST_NAME, first, "First Name", delay=80):
             filled.append("first_name")
-        if last and self._typ(page, SEL_LAST_NAME, last, "Last Name", delay=70):
+        if last and self._typ(page, SEL_LAST_NAME, last, "Last Name", delay=80):
             filled.append("last_name")
         if email and EMAIL_RE.match(email):
-            if self._typ(page, SEL_EMAIL, email, "Email", delay=70):
+            if self._typ(page, SEL_EMAIL, email, "Email", delay=75):
                 filled.append("email")
         else:
             self._emit("warn", "Email address is missing or invalid")
@@ -2028,9 +2103,9 @@ class FormSession:
         self._verify_traps_empty(page)
         self._wait(2000)
 
-        # Click neutral whitespace to trigger field validation and render hCaptcha
+        # Click neutral whitespace (with natural cursor travel + jitter) to trigger field validation and render hCaptcha
         try:
-            page.mouse.click(1150, 730)
+            self._human.click_point(page, 1140, 720, jitter_px=40.0)
         except Exception:
             pass
         self._wait(3500)
@@ -2147,7 +2222,8 @@ class FormSession:
 
         self._set(detail="Stage 1: Clicking Verify my email (#verifyMyEmail)")
         self._verify_ts_ms = int(time.time() * 1000) - 5000
-        page.locator(SEL_VERIFY_BUTTON).first.click(timeout=15_000)
+        self._human.pause(280, 700)
+        self._human.click_locator(page, page.locator(SEL_VERIFY_BUTTON).first, timeout=15_000)
         self._emit("info", "Clicked #verifyMyEmail; waiting for verification email")
         self._wait(6000)
         self._capture_milestone(
@@ -2478,7 +2554,7 @@ class FormSession:
         for value in (account_name + "x", account_name):
             self._typ(page, "#accountNameInput", value, "Account Name")
             try:
-                page.locator("input[name='matchPassword']").first.click(timeout=5000)
+                self._human.click_locator(page, page.locator("input[name='matchPassword']").first, timeout=5000)
             except Exception:
                 pass
             self._wait(2500)
@@ -2494,13 +2570,15 @@ class FormSession:
             )
 
         self._fill_alternate_name(page)
-        self._typ_if_changed(page, "input[name='password']", pw, "Password", redact=True)
-        self._typ_if_changed(page, "input[name='matchPassword']", pw, "Confirm Password", redact=True)
+        self._typ_if_changed(page, "input[name='password']", pw, "Password", redact=True, delay=80, mode="complex")
+        self._typ_if_changed(
+            page, "input[name='matchPassword']", pw, "Confirm Password", redact=True, delay=80, mode="complex"
+        )
 
         acct_type = str(self.profile.get("account_type") or "Individual").strip().lower()
         radio_sel = "#corporate-customer-radio" if acct_type.startswith("corp") else "#individual-customer-radio"
         try:
-            page.locator(radio_sel).first.click(timeout=8000)
+            self._human.click_locator(page, page.locator(radio_sel).first, timeout=8000)
             self._emit("info", f"Selected account type: {'Corporate' if 'corp' in radio_sel else 'Individual'}")
         except Exception as exc:
             self._emit("warn", f"Account type selection failed: {str(exc)[:120]}")
@@ -2517,14 +2595,16 @@ class FormSession:
         else:
             r_query = region_search_query(home_region)
             try:
-                page.locator("[class*='control']:has(#react-select-3-input)").first.click(timeout=8000)
+                self._human.click_locator(
+                    page, page.locator("[class*='control']:has(#react-select-3-input)").first, timeout=8000
+                )
                 self._wait(500)
-                page.keyboard.type(r_query, delay=60 if self._wait_scale >= 1.0 else 0)
+                self._human.type_text(page, None, r_query, base_delay_ms=75)
                 self._wait(1200)
                 opt = page.locator(f"[class*='-option']:has-text('{r_query}')").first
                 if opt.count() == 0:
                     opt = page.locator("[class*='-option']").first
-                opt.click(timeout=8000)
+                self._human.click_locator(page, opt, timeout=8000)
                 self._emit("info", f"Selected home region: {home_region} (query={r_query})")
             except Exception as exc:
                 self._emit("warn", f"Home region selection failed: {str(exc)[:140]}")
@@ -2555,7 +2635,8 @@ class FormSession:
                 "account name availability, password rules and the region acknowledgement in noVNC, then click Resume.",
             )
 
-        cont.click(timeout=10_000)
+        self._human.pause(220, 560)
+        self._human.click_locator(page, cont, timeout=10_000)
         self._emit(
             "info",
             "Clicked Continue on account page",
@@ -2627,17 +2708,19 @@ class FormSession:
                 pass
         if phone:
             clean_phone = phone.lstrip("+")
-            self._typ(page, "#phoneNumber", clean_phone, "Phone Number", redact=True)
+            self._typ(page, "#phoneNumber", clean_phone, "Phone Number", redact=True, delay=85, mode="phone")
 
         if state_name:
             try:
                 sel4 = page.locator("[class*='control']:has(#react-select-4-input)").first
                 if sel4.count() > 0:
-                    sel4.click(timeout=6000)
+                    self._human.click_locator(page, sel4, timeout=6000)
                     self._wait(500)
-                    page.keyboard.type(state_name, delay=60 if self._wait_scale >= 1.0 else 0)
+                    self._human.type_text(page, None, state_name, base_delay_ms=75)
                     self._wait(1200)
-                    page.locator(f"[class*='-option']:has-text('{state_name}')").first.click(timeout=6000)
+                    self._human.click_locator(
+                        page, page.locator(f"[class*='-option']:has-text('{state_name}')").first, timeout=6000
+                    )
                     self._emit("info", f"Selected state/province: {state_name}")
                 else:
                     for alt in ("#state", "#province", "input[name*='state' i]", "input[name*='province' i]"):
@@ -2664,8 +2747,8 @@ class FormSession:
                 "Verify billing address and phone number in noVNC, then click Resume.",
             )
 
-        cont.scroll_into_view_if_needed(timeout=4000)
-        cont.click(timeout=10_000)
+        self._human.pause(220, 560)
+        self._human.click_locator(page, cont, timeout=10_000)
         self._emit(
             "info",
             "Clicked Continue on address page; waiting for payment step",
@@ -3034,8 +3117,7 @@ class FormSession:
         try:
             label_loc = pframe.locator(label_sel).first
             if label_loc.count() > 0:
-                label_loc.scroll_into_view_if_needed(timeout=4000)
-                label_loc.click(timeout=8000)
+                self._human.click_locator(self._page or pframe, label_loc, timeout=8000)
                 self._wait(250)
                 if radio_loc.count() > 0:
                     try:
@@ -3080,7 +3162,7 @@ class FormSession:
             try:
                 close_btn = page.locator("#ps-success-close-button").first
                 if close_btn.count() > 0 and close_btn.is_visible():
-                    close_btn.click(timeout=10_000)
+                    self._human.click_locator(page, close_btn, timeout=10_000)
                     self._capture_milestone("payment_verified", caption="Payment verified manually", stage="stage3_payment")
                     return
                 trial_btn = page.locator("#startMyTrialBtn").first
@@ -3126,7 +3208,7 @@ class FormSession:
                                 f"Site returned error before opening payment modal: {site_err}",
                                 "Switch proxy IP or wait before retrying stage3_payment.",
                             )
-                    add_btn.click(timeout=15_000)
+                    self._human.click_locator(page, add_btn, timeout=15_000)
                     self._emit("info", "Clicked 'Add payment verification method'")
                     self._wait(1500)
 
@@ -3155,7 +3237,7 @@ class FormSession:
                         try:
                             again = page.locator("button:has-text('Add payment verification method')").first
                             if again.count() > 0 and again.is_visible() and not again.is_disabled(timeout=2000):
-                                again.click(timeout=10_000)
+                                self._human.click_locator(page, again, timeout=10_000)
                                 self._emit("warn", "Payment dialog did not open; clicked 'Add payment verification method' again")
                         except Exception:
                             pass
@@ -3185,11 +3267,8 @@ class FormSession:
 
             if pframe is None and cc_btn is not None:
                 where = "top page" if cc_target is page else f"iframe ({_safe_url(getattr(cc_target, 'url', '') or '')})"
-                try:
-                    cc_btn.scroll_into_view_if_needed(timeout=4000)
-                except Exception:
-                    pass
-                cc_btn.click(timeout=15_000)
+                self._human.pause(200, 520)
+                self._human.click_locator(page, cc_btn, timeout=15_000)
                 self._emit("info", f"Clicked Credit Card ({cc_sel}) in {where}; waiting for CyberSource iframe")
 
                 end = time.monotonic() + (45.0 * max(0.05, self._wait_scale))
@@ -3240,29 +3319,27 @@ class FormSession:
             self._typ(pframe, "#bill_to_surname", last, "Cardholder Last Name", redact=True)
 
         self._select_card_brand(pframe, brand_info)
-        self._wait(300)
+        self._wait(400)
 
-        self._typ(pframe, "#card_number", str(card["number"]), "Card Number", redact=True, delay=35)
+        self._typ(pframe, "#card_number", str(card["number"]), "Card Number", redact=True, delay=95, mode="card")
         try:
+            self._human.pause(180, 420)
             pframe.locator("#card_expiry_month").first.select_option(str(card["exp_month"]), timeout=8000)
+            self._human.pause(180, 420)
             pframe.locator("#card_expiry_year").first.select_option(str(card["exp_year"]), timeout=8000)
             self._emit("info", "Selected card expiry [redacted]")
         except Exception as exc:
             self._emit("warn", f"Failed to select card expiry: {str(exc)[:120]}")
 
-        self._typ(pframe, "#card_cvn", str(card["cvv"]), "Security Code (CVV)", redact=True, delay=40)
-        self._wait(800)
+        self._typ(pframe, "#card_cvn", str(card["cvv"]), "Security Code (CVV)", redact=True, delay=105, mode="card")
+        self._wait(900)
 
         # Submit CyberSource form (1st commit)
         commit = pframe.locator("input[type='submit'][name='commit']").first
-        commit.scroll_into_view_if_needed(timeout=5000)
         with self._lock:
             pre_submit_err_count = len(self.state.network_errors)
 
-        try:
-            commit.click(timeout=15_000, no_wait_after=True)
-        except TypeError:
-            commit.click(timeout=15_000)
+        self._human.click_locator(page, commit, timeout=15_000, no_wait_after=True)
         shot_sub = self._capture_milestone(
             "payment_submitted",
             caption="Submitted CyberSource payment form",
@@ -3287,10 +3364,8 @@ class FormSession:
             try:
                 c2 = pframe2.locator("input[type='submit'][name='commit']").first
                 if c2.count() > 0 and c2.is_visible():
-                    try:
-                        c2.click(timeout=15_000, no_wait_after=True)
-                    except TypeError:
-                        c2.click(timeout=15_000)
+                    self._human.pause(240, 620)
+                    self._human.click_locator(page, c2, timeout=15_000, no_wait_after=True)
                     self._emit("info", "Clicked CyberSource confirmation button (commit #2)")
                     self._wait(4500)
             except Exception:
@@ -3377,7 +3452,8 @@ class FormSession:
                 "Check the payment dialog in noVNC to see if 3DS or manual action is required, then Resume or Retry.",
             )
 
-        close_btn.click(timeout=15_000)
+        self._human.pause(240, 560)
+        self._human.click_locator(page, close_btn, timeout=15_000)
         self._wait(3000)
         shot_ok = self._capture_milestone(
             "payment_verified",
@@ -3439,11 +3515,8 @@ class FormSession:
                 "Confirm payment succeeded and the agreement is checked in noVNC, then click Resume.",
             )
 
-        btn.scroll_into_view_if_needed(timeout=5000)
-        try:
-            btn.click(timeout=15_000, no_wait_after=True)
-        except TypeError:
-            btn.click(timeout=15_000)
+        self._human.pause(260, 680)
+        self._human.click_locator(page, btn, timeout=15_000, no_wait_after=True)
         self._emit("info", "Clicked #startMyTrialBtn; waiting for final site response")
 
         end = time.monotonic() + (45.0 * max(0.05, self._wait_scale))
