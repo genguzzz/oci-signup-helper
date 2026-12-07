@@ -2807,30 +2807,114 @@ class FormSession:
 
         return (None, None)
 
-    def _select_card_brand(self, pframe: Any, brand_info: dict[str, str]) -> None:
-        """Select CyberSource card brand radio via its visible label (hidden input fallback)."""
+    def _wait_for_payment_form_ready(
+        self,
+        page: Any,
+        pframe: Any,
+        brand_info: dict[str, str],
+    ) -> Any:
+        """Wait until the CyberSource iframe finishes rendering card brand & card number inputs.
+
+        CyberSource embedded checkout briefly shows a blank/redirecting iframe where
+        `#bill_to_forename` or an intermediate DOM node exists before `#card_type_00X`
+        and `#card_number` are interactive. Polling until both are visible prevents
+        silently skipping cardholder name or card brand selection.
+        """
         code = brand_info["code"]
         label_sel = f"label[for='card_type_{code}']"
         radio_sel = brand_info["selector"]
+        deadline = time.monotonic() + (20.0 * max(0.05, self._wait_scale))
+        active = pframe
+        while True:
+            self._check_control()
+            fresh, frame_err = self._inspect_payment_frames(page)
+            if frame_err:
+                raise _StageBlocked(
+                    frame_err,
+                    "Switch the task proxy if the payment host is unreachable, then click Retry on stage3_payment.",
+                )
+            if fresh is not None:
+                active = fresh
+            try:
+                num_loc = active.locator("#card_number").first
+                brand_loc = active.locator(label_sel).first
+                radio_loc = active.locator(radio_sel).first
+                num_ready = num_loc.count() > 0 and num_loc.is_visible(timeout=500)
+                brand_ready = (
+                    (brand_loc.count() > 0 and brand_loc.is_visible(timeout=500))
+                    or (radio_loc.count() > 0 and radio_loc.is_visible(timeout=500))
+                )
+                if num_ready and brand_ready:
+                    return active
+            except Exception:
+                pass
+            if time.monotonic() >= deadline:
+                return active
+            self._wait(400)
+
+    def _select_card_brand(self, pframe: Any, brand_info: dict[str, str]) -> None:
+        """Select CyberSource card brand radio via its visible label and verify selection."""
+        code = brand_info["code"]
+        label_sel = f"label[for='card_type_{code}']"
+        radio_sel = brand_info["selector"]
+
+        deadline = time.monotonic() + (12.0 * max(0.05, self._wait_scale))
+        while True:
+            self._check_control()
+            try:
+                if pframe.locator(label_sel).first.count() > 0 or pframe.locator(radio_sel).first.count() > 0:
+                    break
+            except Exception:
+                pass
+            if time.monotonic() >= deadline:
+                raise _StageBlocked(
+                    f"Card brand selector ({label_sel} / {radio_sel}) did not appear in CyberSource payment frame",
+                    "Inspect the payment modal in noVNC and retry stage3_payment.",
+                )
+            self._wait(300)
+
+        radio_loc = pframe.locator(radio_sel).first
+        selected = False
 
         try:
             label_loc = pframe.locator(label_sel).first
             if label_loc.count() > 0:
                 label_loc.scroll_into_view_if_needed(timeout=4000)
                 label_loc.click(timeout=8000)
-                self._emit("info", f"Selected card brand: {brand_info['label']} via {label_sel}")
-                return
+                self._wait(250)
+                if radio_loc.count() > 0:
+                    try:
+                        selected = bool(radio_loc.is_checked(timeout=1500))
+                    except Exception:
+                        selected = True
+                else:
+                    selected = True
+                if selected:
+                    self._emit("info", f"Selected card brand: {brand_info['label']} via {label_sel}")
+                    return
+                self._emit("warn", f"Clicked {label_sel} but {radio_sel} stayed unchecked; trying radio fallback")
         except Exception as exc:
             self._emit("warn", f"Card brand label click ({label_sel}) failed: {str(exc)[:120]}")
 
         try:
-            radio_loc = pframe.locator(radio_sel).first
             if radio_loc.count() > 0:
+                radio_loc.scroll_into_view_if_needed(timeout=4000)
                 radio_loc.check(force=True, timeout=8000)
-                self._emit("info", f"Selected card brand: {brand_info['label']} via fallback radio {radio_sel}")
-                return
+                self._wait(250)
+                try:
+                    selected = bool(radio_loc.is_checked(timeout=1500))
+                except Exception:
+                    selected = True
+                if selected:
+                    self._emit("info", f"Selected card brand: {brand_info['label']} via fallback radio {radio_sel}")
+                    return
         except Exception as exc:
             self._emit("warn", f"Card brand fallback check ({radio_sel}) failed: {str(exc)[:120]}")
+
+        raise _StageBlocked(
+            f"Unable to select card brand {brand_info['label']} ({radio_sel}) in CyberSource payment frame",
+            "Select the card brand manually in noVNC or retry stage3_payment.",
+        )
 
     def _stage3_payment(self, page: Any) -> None:
         self._set(detail="Stage 3: Completing payment verification (CyberSource)")
@@ -2951,7 +3035,8 @@ class FormSession:
                         )
                     self._wait(800)
 
-        self._wait(1000)
+        pframe = self._wait_for_payment_form_ready(page, pframe, brand_info)
+        self._wait(500)
         shot_open = self._capture_milestone(
             "payment_frame_opened",
             caption="CyberSource payment iframe loaded",
@@ -2971,6 +3056,7 @@ class FormSession:
             self._typ(pframe, "#bill_to_surname", last, "Cardholder Last Name", redact=True)
 
         self._select_card_brand(pframe, brand_info)
+        self._wait(300)
 
         self._typ(pframe, "#card_number", str(card["number"]), "Card Number", redact=True, delay=35)
         try:

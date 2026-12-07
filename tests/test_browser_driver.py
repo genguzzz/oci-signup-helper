@@ -193,6 +193,10 @@ class FakeTarget:
             self.tiles_pressed[idx] = not self.tiles_pressed[idx]
         if "label:has-text(" in selector or "label[for=" in selector:
             self.checked[selector] = True
+            if "label[for='" in selector:
+                target_id = selector.split("label[for='", 1)[1].split("'", 1)[0]
+                if target_id:
+                    self.checked[f"#{target_id}"] = True
 
     def check_selector(self, selector: str, idx: int) -> None:
         self.actions.append(("check", selector, idx))

@@ -162,3 +162,78 @@ def test_department_name_skipped_when_absent_or_filled() -> None:
     _session()._fill_department_name(page)
     assert page.typed == []
     assert page.keyboard.pressed == []
+
+
+class DelayedPaymentFrame:
+    """Simulates CyberSource iframe whose card-type radios render after N count() polls."""
+
+    def __init__(self, *, delay_polls: int = 2, label_checks_radio: bool = True, present: bool = True) -> None:
+        self.delay_polls = delay_polls
+        self.label_checks_radio = label_checks_radio
+        self.present = present
+        self.polls = 0
+        self.radio_checked = False
+        self.actions: list[tuple[str, str]] = []
+
+    def locator(self, sel: str) -> Any:
+        frame = self
+
+        class _Loc:
+            @property
+            def first(self) -> Any:
+                return self
+
+            def count(self) -> int:
+                frame.polls += 1
+                if not frame.present or frame.polls <= frame.delay_polls:
+                    return 0
+                return 1 if sel in ("label[for='card_type_002']", "#card_type_002") else 0
+
+            def is_visible(self, timeout: int = 0) -> bool:
+                return self.count() > 0
+
+            def scroll_into_view_if_needed(self, timeout: int = 0) -> None:
+                pass
+
+            def click(self, timeout: int = 0, force: bool = False) -> None:
+                frame.actions.append(("click", sel))
+                if sel == "label[for='card_type_002']" and frame.label_checks_radio:
+                    frame.radio_checked = True
+
+            def check(self, timeout: int = 0, force: bool = False) -> None:
+                frame.actions.append(("check", sel))
+                if sel == "#card_type_002":
+                    frame.radio_checked = True
+
+            def is_checked(self, timeout: int = 0) -> bool:
+                return frame.radio_checked
+
+        return _Loc()
+
+
+MC_BRAND = {"code": "002", "label": "Mastercard", "selector": "#card_type_002"}
+
+
+def test_select_card_brand_waits_for_delayed_iframe_render() -> None:
+    frame = DelayedPaymentFrame(delay_polls=3, label_checks_radio=True)
+    _session()._select_card_brand(frame, MC_BRAND)
+    assert frame.radio_checked is True
+    assert ("click", "label[for='card_type_002']") in frame.actions
+
+
+def test_select_card_brand_falls_back_to_radio_check_if_label_leaves_unchecked() -> None:
+    frame = DelayedPaymentFrame(delay_polls=0, label_checks_radio=False)
+    _session()._select_card_brand(frame, MC_BRAND)
+    assert frame.radio_checked is True
+    assert ("click", "label[for='card_type_002']") in frame.actions
+    assert ("check", "#card_type_002") in frame.actions
+
+
+def test_select_card_brand_blocks_instead_of_silently_skipping_when_absent() -> None:
+    import pytest
+
+    from selfhost_helper.browser_engine import _StageBlocked
+
+    frame = DelayedPaymentFrame(present=False)
+    with pytest.raises(_StageBlocked):
+        _session()._select_card_brand(frame, MC_BRAND)
