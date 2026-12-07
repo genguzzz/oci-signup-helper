@@ -642,12 +642,26 @@ export interface SystemStatus {
   container?: {
     version: number
     current: number
+    working_set?: number
     limit: number | null
     peak: number | null
-    stat: Partial<Record<'anon' | 'file' | 'kernel' | 'shmem' | 'sock' | 'file_mapped' | 'slab', number>>
+    stat: Partial<
+      Record<'anon' | 'file' | 'kernel' | 'shmem' | 'sock' | 'file_mapped' | 'slab' | 'active_file' | 'inactive_file', number>
+    >
   } | null
+  cache_trim?: CacheTrimResult | null
   shm?: { total: number; used: number } | null
   totals?: { processes: number; rss: number; pss: number; uss: number; browsers: number; orphans: number }
   categories?: SystemCategory[]
   processes?: SystemProcess[]
+}
+
+export interface CacheTrimResult {
+  files: number
+  bytes: number
+  seconds: number
+  at: number
+  file_cache_before?: number | null
+  file_cache_after?: number | null
+  freed?: number | null
 }

@@ -21,6 +21,7 @@ import type {
   ProxyTestResult,
   ScreenshotMeta,
   SystemStatus,
+  CacheTrimResult,
   TaskItem,
   TaskPayload,
   TaskRun,
@@ -516,5 +517,8 @@ export const browserApi = {
 export const systemApi = {
   status() {
     return apiFetch<{ system: SystemStatus }>('/api/system')
+  },
+  trimCache() {
+    return apiFetch<{ result: CacheTrimResult }>('/api/system/trim-cache', { method: 'POST', body: {} })
   },
 }

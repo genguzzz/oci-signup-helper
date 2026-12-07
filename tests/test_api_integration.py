@@ -787,3 +787,16 @@ def test_system_status_requires_auth_and_reports_sessions(live_server) -> None:
     if system["supported"]:
         assert any(p["category"] == "panel" for p in system["processes"])
         assert system["totals"]["pss"] > 0
+
+
+def test_trim_cache_endpoint_reports_result(live_server) -> None:
+    client = HttpClient(live_server["base"])
+    st, _ = client.json("POST", "/api/system/trim-cache", {})
+    assert st == 401
+    st, _ = client.json("POST", "/api/login", {"password": "admin-password-5678"})
+    assert st == 200
+    st, res = client.json("POST", "/api/system/trim-cache", {})
+    assert st == 200
+    assert {"files", "bytes", "seconds", "freed"} <= set(res["result"])
+    st, res = client.json("GET", "/api/system")
+    assert res["system"]["cache_trim"]["files"] >= 0

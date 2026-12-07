@@ -12,9 +12,10 @@ import {
   NTag,
   NText,
   NTooltip,
+  useMessage,
   type DataTableColumns,
 } from 'naive-ui'
-import { RefreshOutline } from '@vicons/ionicons5'
+import { RefreshOutline, SparklesOutline } from '@vicons/ionicons5'
 import { systemApi } from '@/api/client'
 import { useAppState } from '@/composables/useAppState'
 import type { ProcessCategory, SystemProcess, SystemSessionRow, SystemStatus } from '@/types/api'
@@ -34,7 +35,7 @@ const CATEGORY_COLORS: Record<ProcessCategory, string> = {
 const DOT_STYLE = { width: '8px', height: '8px', borderRadius: '2px', flex: 'none', display: 'inline-block' }
 const CONTAINER_PARTS: Array<{ key: 'anon' | 'file' | 'kernel' | 'shmem' | 'sock'; label: string; hint: string }> = [
   { key: 'anon', label: '进程内存', hint: '各进程的堆、栈等匿名内存' },
-  { key: 'file', label: '文件缓存', hint: '页缓存，内存紧张时可回收' },
+  { key: 'file', label: '文件缓存', hint: '最近读写过的文件（程序解包、下载、Chromium）的页缓存；内存紧张时内核先回收，空闲时也会自动释放' },
   { key: 'shmem', label: '共享内存', hint: '/dev/shm 与 tmpfs，Chromium 渲染会用到' },
   { key: 'kernel', label: '内核', hint: 'slab、页表、内核栈等' },
   { key: 'sock', label: '网络缓冲', hint: 'socket 收发缓冲' },
@@ -43,6 +44,8 @@ const CONTAINER_PARTS: Array<{ key: 'anon' | 'file' | 'kernel' | 'shmem' | 'sock
 const { state } = useAppState()
 const status = ref<SystemStatus | null>(null)
 const loading = ref(false)
+const trimming = ref(false)
+const message = useMessage()
 const error = ref('')
 const autoRefresh = ref(true)
 const categoryFilter = ref<ProcessCategory | ''>('')
@@ -59,6 +62,23 @@ async function load() {
     error.value = err instanceof Error ? err.message : '采集失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function trimCache() {
+  trimming.value = true
+  try {
+    const { result } = await systemApi.trimCache()
+    message.success(
+      result.freed !== null && result.freed !== undefined
+        ? `已释放 ${formatBytes(result.freed)} 文件缓存`
+        : `已处理 ${result.files} 个文件`,
+    )
+    await load()
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '释放失败')
+  } finally {
+    trimming.value = false
   }
 }
 
@@ -84,11 +104,14 @@ const memoryTile = computed(() => {
   if (!s) return null
   if (s.container) {
     const limit = s.container.limit ?? s.host?.total ?? null
+    const used = s.container.working_set ?? s.container.current
+    const cache = s.container.current - used
+    const limitText = s.container.limit ? `上限 ${formatBytes(s.container.limit)}` : '未设上限，按主机内存计'
     return {
       title: '容器内存',
-      used: s.container.current,
+      used,
       limit,
-      note: s.container.limit ? `上限 ${formatBytes(s.container.limit)}` : '未设上限，按主机内存计',
+      note: cache > 0 ? `${limitText} · 另有 ${formatBytes(cache)} 可回收缓存` : limitText,
       peak: s.container.peak,
     }
   }
@@ -365,6 +388,16 @@ const sessionColumns = computed<DataTableColumns<SystemSessionRow>>(() => [
       <div class="card-head">
         <span>内存明细</span>
         <NText depth="3">按进程类别汇总 PSS，点类别可筛选下方进程</NText>
+        <div class="spacer" />
+        <NTooltip v-if="status.container">
+          <template #trigger>
+            <NButton size="tiny" secondary :loading="trimming" @click="trimCache">
+              <template #icon><NIcon :component="SparklesOutline" /></template>
+              释放文件缓存
+            </NButton>
+          </template>
+          让内核丢掉控制台用完的文件缓存（程序解包、旧版本、Chromium、截图），不影响运行中的进程和磁盘数据。启动时和会话全部结束后也会自动做一次。
+        </NTooltip>
       </div>
       <div class="stack-bar">
         <NTooltip v-for="c in status.categories" :key="c.key">

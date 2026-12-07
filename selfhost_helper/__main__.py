@@ -204,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         bot.start()
 
     engine.start_reaper()
+    engine.cache_trimmer.start_background()
     if cfg.novnc_url and cfg.novnc_display and not (browser and browser.display_pool):
         ensure_healthy_x11vnc(cfg.novnc_display)
     httpd = AssistantHTTPServer(cfg, engine, store.session_secret, browser=browser)
@@ -214,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         logging.info("received signal %s, shutting down", signum)
         stop_event.set()
         engine.stop_reaper()
+        engine.cache_trimmer.cancel()
         httpd.close_streams()
         if browser:
             browser.shutdown()
@@ -243,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
         proxy_pool.shutdown()
         notify_hub.shutdown()
         engine.stop_reaper()
+        engine.cache_trimmer.cancel()
         httpd.server_close()
     return 0
 

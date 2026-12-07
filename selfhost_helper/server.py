@@ -751,6 +751,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
 
             # ---- Notifications ----
+            if path == "/api/system/trim-cache":
+                self._send_json(200, {"result": self.server.engine.trim_cache()})
+                return
             if path == "/api/settings/notify/test":
                 body = self._read_json()
                 res = self._hub().send_test(str(body.get("channel") or ""))

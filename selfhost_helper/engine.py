@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from .cache_trim import CacheTrimmer, default_roots
 from .cards import CardNotFoundError, CardVault, CardVaultError
 from .catalog import (
     catalog_payload,
@@ -180,6 +181,7 @@ class TaskEngine:
         self._notifier = notifier
         self._browser = browser
         self._sysinfo = SystemStatus()
+        self.cache_trimmer = CacheTrimmer(default_roots(cfg.data_dir), is_idle=lambda: not self._browser_busy_task_ids())
         self.proxy_pool: ProxyPool | None = None
         self.notify_hub: NotifyHub | None = None
         self.bus = EventBus()
@@ -345,7 +347,16 @@ class TaskEngine:
         singbox = runner.status() if runner is not None else None
         snap = self._sysinfo.snapshot(self._browser_sessions_snapshot(), self._browser_max_concurrent(), singbox)
         snap["version"] = __version__
+        snap["cache_trim"] = dict(self.cache_trimmer.last) or None
         return snap
+
+    def trim_cache(self) -> dict[str, Any]:
+        """Drop page cache of files the panel is done with; report the container's file cache before and after."""
+        before = self._sysinfo.file_cache_bytes()
+        res = self.cache_trimmer.trim_now("manual")
+        after = self._sysinfo.file_cache_bytes()
+        freed = before - after if before is not None and after is not None else None
+        return {**res, "file_cache_before": before, "file_cache_after": after, "freed": max(0, freed) if freed is not None else None}
 
     # ------------------------------------------------------------ scheduler & queue
 
@@ -1635,6 +1646,7 @@ class TaskEngine:
             self._emit_task_event(*notify_event)
         if is_terminal:
             self._maybe_dispatch_queue()
+            self.cache_trimmer.schedule_when_idle()
 
     def purge_all(self, *, include_cards: bool = False, include_resources: bool = False) -> dict[str, Any]:
         if self._browser:

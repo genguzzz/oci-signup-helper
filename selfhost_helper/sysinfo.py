@@ -36,7 +36,15 @@ DISPLAY_ARG_RE = re.compile(r"(?:^|\s)(?:-display\s+)?:(\d+)(?:\.\d+)?(?:\s|$)")
 BROWSER_TYPE_RE = re.compile(r"--type=([\w-]+)")
 SMAPS_KEYS = {"Rss": "rss", "Pss": "pss", "Private_Clean": "priv_clean", "Private_Dirty": "priv_dirty", "Swap": "swap"}
 MEMINFO_KEYS = ("MemTotal", "MemAvailable", "MemFree", "Buffers", "Cached", "Shmem", "SwapTotal", "SwapFree")
-CGROUP_STAT_KEYS = ("anon", "file", "kernel", "shmem", "sock", "file_mapped", "slab")
+CGROUP_STAT_KEYS = ("anon", "file", "kernel", "shmem", "sock", "file_mapped", "slab", "active_file", "inactive_file")
+V1_STAT_KEYS = {
+    "rss": "anon",
+    "cache": "file",
+    "shmem": "shmem",
+    "mapped_file": "file_mapped",
+    "total_active_file": "active_file",
+    "total_inactive_file": "inactive_file",
+}
 MAX_PROCESS_ROWS = 200
 KIB = 1024
 
@@ -241,9 +249,11 @@ class SystemStatus:
                 key, _, val = line.partition(" ")
                 if key in CGROUP_STAT_KEYS and val.strip().isdigit():
                     stat[key] = int(val)
+            used = int(current) if current.isdigit() else 0
             return {
                 "version": 2,
-                "current": int(current) if current.isdigit() else 0,
+                "current": used,
+                "working_set": max(0, used - stat.get("inactive_file", 0)),
                 "limit": int(limit) if limit.isdigit() else None,
                 "peak": int(peak) if peak.isdigit() else None,
                 "stat": stat,
@@ -257,9 +267,16 @@ class SystemStatus:
         stat = {}
         for line in _read(v1 / "memory.stat").splitlines():
             key, _, val = line.partition(" ")
-            if key in ("rss", "cache", "shmem", "mapped_file") and val.strip().isdigit():
-                stat[{"rss": "anon", "cache": "file", "mapped_file": "file_mapped"}.get(key, key)] = int(val)
-        return {"version": 1, "current": int(usage), "limit": limit, "peak": None, "stat": stat}
+            if key in V1_STAT_KEYS and val.strip().isdigit():
+                stat[V1_STAT_KEYS[key]] = int(val)
+        used = int(usage)
+        working_set = max(0, used - stat.get("inactive_file", 0))
+        return {"version": 1, "current": used, "working_set": working_set, "limit": limit, "peak": None, "stat": stat}
+
+    def file_cache_bytes(self) -> int | None:
+        """Page cache charged to the container's cgroup, or None outside a cgroup."""
+        mem = self._container_memory()
+        return mem["stat"].get("file") if mem else None
 
     @staticmethod
     def _shm_usage() -> dict[str, int] | None:

@@ -276,3 +276,18 @@ def test_process_cmd_omits_proxy_credentials(tmp_path: Path) -> None:
     for row in snap["processes"]:
         assert "pass" not in row["cmd"]
         assert "proxy-server" not in row["cmd"]
+
+
+def test_working_set_excludes_inactive_file_cache(tmp_path: Path) -> None:
+    proc = tmp_path / "proc"
+    cg = tmp_path / "cg"
+    _write_host(proc)
+    make_proc(proc, os.getpid(), 1, "python", ["python"])
+    _write_cgroup(cg, limit="max")
+    (cg / "memory.stat").write_text("anon 100\nfile 3000\nactive_file 96\ninactive_file 2904\n")
+    status = SystemStatus(proc, cg)
+    container = status.snapshot([], 4, None)["container"]
+    assert container["current"] == 4096
+    assert container["working_set"] == 4096 - 2904
+    assert status.file_cache_bytes() == 3000
+    assert SystemStatus(proc, tmp_path / "none").file_cache_bytes() is None
