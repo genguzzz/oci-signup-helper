@@ -1,4 +1,0 @@
-cryptography>=44.0.0
-patchright>=1.52.0
-pillow>=11.0.0
-pyyaml>=6.0.1

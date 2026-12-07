@@ -44,10 +44,8 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 # Files where synthetic secret patterns are intentionally tested or detected
 SECRET_SCAN_IGNORE = {
-    "tests/test_security.py",
     "scripts/security_gate.py",
     "scripts/pr_review_bot.py",
-    "backend/privacy.py",
 }
 
 

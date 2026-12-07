@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ["python", "javascript-typescript"]
+        language: ["go", "javascript-typescript"]
 
     steps:
       - uses: actions/checkout@v4
