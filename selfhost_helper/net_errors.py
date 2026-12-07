@@ -353,6 +353,14 @@ def parse_network_error(
     if status < 400 and code == "100" and decision not in ("REJECT", "DECLINE", "ERROR"):
         return None
 
+    # Ignore benign OCI /states lookup 400/404 for countries/city-states without a state list
+    # (e.g. Singapore SG: GET /20200828/states?countryId=SG -> 400 "CountryId is not supported.")
+    endpoint_path = (urlparse(endpoint).path or "").rstrip("/").lower()
+    if status in (400, 404) and endpoint_path.endswith("/states"):
+        combined = f"{message} {raw_body}".lower()
+        if "countryid is not supported" in combined or "country is not supported" in combined:
+            return None
+
     final_code = (code or decision or f"HTTP_{status}").upper()
     meta = _lookup_catalog(final_code, status)
 

@@ -60,3 +60,25 @@ def test_ignore_static_assets_and_cybersource_accept_100() -> None:
         stage="stage3_payment",
     )
     assert ok is None
+
+
+def test_ignore_benign_states_country_not_supported() -> None:
+    benign = parse_network_error(
+        "https://signup-api.oraclecloud.com/20200828/states?countryId=SG",
+        400,
+        "application/json",
+        '{"message": "CountryId is not supported.", "code": 400}',
+        stage="stage2_account",
+    )
+    assert benign is None
+
+    # Real server/WAF errors on /states must still be captured
+    real_err = parse_network_error(
+        "https://signup-api.oraclecloud.com/20200828/states?countryId=SG",
+        403,
+        "application/json",
+        '{"message": "Access denied"}',
+        stage="stage2_account",
+    )
+    assert real_err is not None
+    assert real_err["http_status"] == 403
