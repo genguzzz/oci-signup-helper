@@ -657,7 +657,7 @@ function outcomeToggle(o: Outcome) {
             </NButton>
           </template>
           <div class="filter-grid">
-            <label v-for="dim in filterPanelDims" :key="dim" class="filter-grid__item">
+            <div v-for="dim in filterPanelDims" :key="dim" class="filter-grid__item">
               <span>{{ DIM_LABELS[dim] }}</span>
               <NSelect
                 size="small"
@@ -671,7 +671,7 @@ function outcomeToggle(o: Outcome) {
                 :value="dimSelectValue(dim)"
                 @update:value="(v: string[]) => onDimSelect(dim, v)"
               />
-            </label>
+            </div>
           </div>
         </NPopover>
       </div>

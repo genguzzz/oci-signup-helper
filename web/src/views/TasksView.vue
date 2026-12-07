@@ -534,7 +534,7 @@ function handleRowMenu(key: string, task: TaskItem) {
             </NButton>
           </template>
           <div class="dim-grid">
-            <label v-for="dim in moreDims" :key="dim" class="dim-grid__item">
+            <div v-for="dim in moreDims" :key="dim" class="dim-grid__item">
               <span>{{ DIM_LABELS[dim] }}</span>
               <NSelect
                 size="small"
@@ -548,7 +548,7 @@ function handleRowMenu(key: string, task: TaskItem) {
                 :value="dimSelectValue(dim)"
                 @update:value="(v: string[]) => onDimSelect(dim, v)"
               />
-            </label>
+            </div>
           </div>
         </NPopover>
       </div>

@@ -38,6 +38,11 @@ def main() -> int:
     parser.add_argument("--version", required=True, help="Release version tag (e.g. v1.1.0)")
     parser.add_argument("--arch", default="", help="Target arch label (amd64 or arm64; auto-detected if empty)")
     parser.add_argument("--out-dir", default="dist-release", help="Output directory for tarball and checksum")
+    parser.add_argument(
+        "--dev",
+        action="store_true",
+        help="Dev build for scripts/deploy_dev.sh: stop after dist/oci-signup-helper passes its version check",
+    )
     args = parser.parse_args()
 
     version = args.version.strip()
@@ -104,6 +109,9 @@ def main() -> int:
     ver_out = subprocess.check_output([str(bin_path), "--version"], text=True).strip()
     if ver_out != version:
         raise SystemExit(f"ERROR: binary --version returned {ver_out!r}, expected {version!r}")
+    if args.dev:
+        print(f"dev binary {bin_path} ({version})")
+        return 0
 
     pkg_name = f"oci-signup-helper_{version}_linux_{arch}"
     stage_dir = out_dir / pkg_name
