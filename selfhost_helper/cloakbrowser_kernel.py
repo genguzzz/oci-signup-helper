@@ -120,7 +120,7 @@ def _http_get_bytes(url: str, timeout: float = 30.0) -> bytes:
     if not url.startswith("https://"):
         raise ValueError(f"Refusing non-HTTPS download URL: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "oci-signup-helper/cloakbrowser"})  # noqa: S310
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310  # nosec B310
         return resp.read()
 
 
@@ -129,7 +129,7 @@ def _http_download_file(url: str, dest: Path, timeout: float = 300.0) -> str:
         raise ValueError(f"Refusing non-HTTPS download URL: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "oci-signup-helper/cloakbrowser"})  # noqa: S310
     h = hashlib.sha256()
-    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as out:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as out:  # noqa: S310  # nosec B310
         while True:
             chunk = resp.read(256 * 1024)
             if not chunk:

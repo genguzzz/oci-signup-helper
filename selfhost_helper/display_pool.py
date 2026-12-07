@@ -39,8 +39,8 @@ SOCKET_WAIT_SECONDS = 8.0
 TERM_GRACE_SECONDS = 3.0
 X11VNC_NOFILE = 4096
 # Fixed by the X server, not chosen by us.
-X11_SOCKET_DIR = "/tmp/.X11-unix"  # noqa: S108
-X11_LOCK_DIR = "/tmp"  # noqa: S108
+X11_SOCKET_DIR = "/tmp/.X11-unix"  # noqa: S108  # nosec B108
+X11_LOCK_DIR = "/tmp"  # noqa: S108  # nosec B108
 
 
 class DisplayError(RuntimeError):

@@ -99,7 +99,7 @@ def ensure_healthy_x11vnc(display: str, port: int = 5900) -> bool:
 
     # Only act if X display socket exists (avoid interfering on headless hosts without Xvfb)
     disp_num = disp.lstrip(":").split(".")[0]
-    x11_sock = Path("/tmp/.X11-unix") / f"X{disp_num}"  # noqa: S108
+    x11_sock = Path("/tmp/.X11-unix") / f"X{disp_num}"  # noqa: S108  # nosec B108
     if disp_num.isdigit() and not x11_sock.exists():
         return True
 
