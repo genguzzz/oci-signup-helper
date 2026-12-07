@@ -1,4 +1,4 @@
-"""Per-session virtual displays (Xvfb + x11vnc) with guaranteed teardown.
+"""Per-session virtual displays (TigerVNC Xvnc, or Xvfb + x11vnc) with guaranteed teardown.
 
 Each browser session gets its own X display and its own VNC endpoint, owned by
 that session and released with it. Nothing listens on TCP or on the Linux
@@ -12,6 +12,12 @@ or host processes when the container runs with ``network_mode: host``:
 
 Display numbers start high and skip any number whose socket is already visible
 in ``/proc/net/unix`` (which shows the host's sockets under host networking).
+
+When the image ships TigerVNC's ``Xvnc`` it is preferred: one process is both the X
+server and the VNC server, it learns about changes from its own drawing code instead
+of polling, and it supports the Fence / ContinuousUpdates extensions, so noVNC gets
+frames pushed instead of paying one round trip per frame (libvncserver, and so
+x11vnc, has neither). ``SELFHOST_VNC_BACKEND=x11vnc`` forces the old pair.
 
 Releasing a display also ends the browser on it: Chromium exits when its X
 server goes away, which is how a stuck session is force-stopped.
@@ -38,6 +44,15 @@ DISPLAY_SPAN = 64
 SOCKET_WAIT_SECONDS = 8.0
 TERM_GRACE_SECONDS = 3.0
 X11VNC_NOFILE = 4096
+VNC_BACKEND_ENV = "SELFHOST_VNC_BACKEND"
+XVNC_FRAME_RATE = 30
+X11VNC_FLAGS = (
+    "-forever", "-shared", "-nopw", "-quiet", "-noxdamage",
+    # 键盘符号按 XKB 映射（密码里的 @ | ~ 等）；空闲后不降低轮询频率；更短的合并等待
+    "-xkb", "-nonap", "-defer", "10", "-wait", "10",
+    # 裸 X 服务器上没有窗口管理器和 X 层滚动，这些检测只是白耗 CPU
+    "-nowf", "-noscr", "-noxrecord",
+)
 # Fixed by the X server, not chosen by us.
 X11_SOCKET_DIR = "/tmp/.X11-unix"  # noqa: S108  # nosec B108
 X11_LOCK_DIR = "/tmp"  # noqa: S108  # nosec B108
@@ -54,6 +69,7 @@ class VirtualDisplay:
     vnc_socket: Path
     xvfb: subprocess.Popen[bytes]
     x11vnc: subprocess.Popen[bytes] | None = None
+    backend: str = "x11vnc"
     created_at: float = field(default_factory=time.monotonic)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     last_input_at: float = 0.0
@@ -117,20 +133,40 @@ def _wait_for_socket(path: Path, proc: subprocess.Popen[bytes], timeout: float) 
     return False
 
 
-class DisplayPool:
-    """Allocates one Xvfb + x11vnc pair per browser session."""
+def pick_backend(preference: str | None = None) -> str:
+    """``xvnc`` when TigerVNC is installed (unless forced off), else ``x11vnc``."""
+    pref = (preference if preference is not None else os.environ.get(VNC_BACKEND_ENV, "")).strip().lower()
+    has_xvnc = bool(shutil.which("Xvnc"))
+    has_pair = bool(shutil.which("Xvfb") and shutil.which("x11vnc"))
+    if pref == "x11vnc" and has_pair:
+        return "x11vnc"
+    if has_xvnc:
+        return "xvnc"
+    return "x11vnc"
 
-    def __init__(self, runtime_dir: Path, *, screen: str = "1280x900x24", temp_dir: Path | None = None) -> None:
+
+class DisplayPool:
+    """Allocates one virtual display with its own VNC endpoint per browser session."""
+
+    def __init__(
+        self,
+        runtime_dir: Path,
+        *,
+        screen: str = "1280x900x24",
+        temp_dir: Path | None = None,
+        backend: str | None = None,
+    ) -> None:
         self.runtime_dir = runtime_dir
         self.screen = screen
         self.temp_dir = temp_dir
+        self.backend = backend or pick_backend()
         self._lock = threading.Lock()
         self._displays: dict[str, VirtualDisplay] = {}
         self._reserved: set[int] = set()
 
     @staticmethod
     def available() -> bool:
-        return bool(shutil.which("Xvfb") and shutil.which("x11vnc"))
+        return bool(shutil.which("Xvnc") or (shutil.which("Xvfb") and shutil.which("x11vnc")))
 
     # ------------------------------------------------------------ allocate
 
@@ -163,7 +199,7 @@ class DisplayPool:
             self._displays[owner] = disp
         if stale is not None:  # an overlapping acquire for the same owner won the earlier slot
             self._teardown(stale)
-        log.info("display :%d started for %s", number, owner[:6])
+        log.info("display :%d started for %s (%s)", number, owner[:6], self.backend)
         return disp
 
     def _prepare_runtime_dir(self) -> None:
@@ -175,6 +211,8 @@ class DisplayPool:
         os.chmod(self.runtime_dir, 0o700)
 
     def _start(self, owner: str, number: int) -> VirtualDisplay:
+        if self.backend == "xvnc":
+            return self._start_xvnc(owner, number)
         x_socket = Path(f"{X11_SOCKET_DIR}/X{number}")
         xvfb = subprocess.Popen(  # noqa: S603
             ["Xvfb", f":{number}", "-screen", "0", self.screen, "-nolisten", "tcp", "-nolisten", "local", "-ac"],
@@ -195,6 +233,35 @@ class DisplayPool:
             raise
         return disp
 
+    def xvnc_command(self, number: int, vnc_socket: Path) -> list[str]:
+        width_height, _, depth = self.screen.rpartition("x")
+        return [
+            "Xvnc", f":{number}",
+            "-geometry", width_height, "-depth", depth or "24",
+            "-rfbunixpath", str(vnc_socket), "-rfbunixmode", "0600", "-rfbport", "-1",
+            "-SecurityTypes", "None", "-AlwaysShared",
+            "-nolisten", "tcp", "-nolisten", "local", "-ac",
+            "-FrameRate", str(XVNC_FRAME_RATE), "-CompareFB", "2", "-AcceptSetDesktopSize=0",
+        ]
+
+    def _start_xvnc(self, owner: str, number: int) -> VirtualDisplay:
+        x_socket = Path(f"{X11_SOCKET_DIR}/X{number}")
+        vnc_socket = self.runtime_dir / f"vnc-{number}.sock"
+        vnc_socket.unlink(missing_ok=True)
+        proc = subprocess.Popen(  # noqa: S603
+            self.xvnc_command(number, vnc_socket),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        if not _wait_for_socket(x_socket, proc, SOCKET_WAIT_SECONDS) or not _wait_for_socket(
+            vnc_socket, proc, SOCKET_WAIT_SECONDS
+        ):
+            _terminate(proc)
+            raise DisplayError(f"Xvnc :{number} did not come up")
+        return VirtualDisplay(owner=owner, number=number, vnc_socket=vnc_socket, xvfb=proc, backend="xvnc")
+
     def _start_x11vnc(self, disp: VirtualDisplay) -> None:
         disp.vnc_socket.unlink(missing_ok=True)
         proc = subprocess.Popen(  # noqa: S603
@@ -202,7 +269,7 @@ class DisplayPool:
                 "x11vnc", "-display", disp.name,
                 "-rfbport", "0", "-noipv6", "-rfbportv6", "-1",
                 "-unixsock", str(disp.vnc_socket),
-                "-forever", "-shared", "-nopw", "-quiet", "-noxdamage",
+                *X11VNC_FLAGS,
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -261,6 +328,9 @@ class DisplayPool:
         disp = self.get(owner)
         if disp is None or disp.xvfb.poll() is not None:
             return None
+        if disp.backend == "xvnc":
+            # Xvnc serves VNC itself: alive X server means a live endpoint.
+            return disp if disp.vnc_socket.exists() else None
         with disp.lock:
             if disp.x11vnc is None or disp.x11vnc.poll() is not None or not disp.vnc_socket.exists():
                 _terminate(disp.x11vnc)

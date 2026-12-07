@@ -26,7 +26,7 @@ CATEGORY_LABELS: dict[str, str] = {
     "panel": "控制台进程",
     "browser": "浏览器",
     "driver": "浏览器驱动",
-    "xvfb": "虚拟显示 Xvfb",
+    "xvfb": "虚拟显示 Xvfb / Xvnc",
     "vnc": "远程桌面 x11vnc",
     "singbox": "sing-box",
     "other": "其他",
@@ -106,6 +106,8 @@ def classify(comm: str, cmdline: str, *, is_self: bool, self_comm: str = "") -> 
     first = cmdline.split(" ", 1)[0].lower()
     if low_comm == "xvfb" or first.endswith("/xvfb") or first == "xvfb":
         return "xvfb", ""
+    if low_comm == "xvnc" or first.endswith("/xvnc") or first == "xvnc":
+        return "xvfb", "xvnc"
     if low_comm == "x11vnc" or first.endswith("x11vnc"):
         return "vnc", ""
     if low_comm == "sing-box" or first.endswith("sing-box"):

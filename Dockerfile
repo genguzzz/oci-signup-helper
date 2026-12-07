@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # oci-signup-helper runtime image (modeled on genguzzz/sbpanel).
-# It holds NO application code: only the Chromium + Xvfb + x11vnc + noVNC runtime base.
+# It holds NO application code: only the Chromium + Xvnc (TigerVNC, falls back to Xvfb + x11vnc) + noVNC runtime base.
 # On container start, the entrypoint downloads the release binary specified by SELFHOST_VERSION
 # (default: latest), verifies it against checksums.txt, caches it in /data/bin, and runs it.
 # Restarting the container picks up newer releases without rebuilding the Docker image.
@@ -42,6 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       tini \
       xvfb \
       x11vnc \
+      tigervnc-standalone-server \
       novnc \
       websockify \
       fluxbox \

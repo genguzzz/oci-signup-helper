@@ -157,17 +157,20 @@ def main(argv: list[str] | None = None) -> int:
 
         session_mode = cfg.display_mode == "session" and not cfg.browser_headless
         if session_mode and not DisplayPool.available():
-            logging.warning("SELFHOST_DISPLAY_MODE=session but Xvfb/x11vnc are missing; using the shared display")
+            logging.warning("SELFHOST_DISPLAY_MODE=session but neither Xvnc nor Xvfb+x11vnc is installed; using the shared display")
             session_mode = False
         display_pool = DisplayPool(cfg.runtime_dir) if session_mode else None
-        viewer_page = "/novnc/v/vnc.html" if session_mode else "/novnc/vnc.html"
-        viewer = f"{viewer_page}?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"
+        # Per-session displays use our own viewer (noVNC's RFB core + touch toolbar hooks);
+        # the legacy shared display keeps noVNC's stock vnc.html.
+        legacy_viewer = (
+            "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"
+        )
         browser = BrowserManager(
             proxy_url=cfg.browser_proxy_url,
             novnc_url=(
-                f"{viewer}&path=novnc/websockify/{NOVNC_TASK_PLACEHOLDER}"
+                f"/vnc-viewer.html?path=novnc/websockify/{NOVNC_TASK_PLACEHOLDER}"
                 if session_mode
-                else f"{viewer}&path=novnc/websockify" if cfg.novnc_url else ""
+                else f"{legacy_viewer}&path=novnc/websockify" if cfg.novnc_url else ""
             ),
             display_pool=display_pool,
             operator_idle_seconds=cfg.operator_idle_minutes * 60,
@@ -176,7 +179,6 @@ def main(argv: list[str] | None = None) -> int:
             browser_kernel=cfg.browser_kernel,
             data_dir=cfg.data_dir,
             screenshots_dir=screenshots_dir,
-            on_event=lambda level, message: logging.getLogger("selfhost_helper.browser").info("%s", message),
             on_state=engine.on_browser_state,
             bridge=bridge,
             solver=solver,

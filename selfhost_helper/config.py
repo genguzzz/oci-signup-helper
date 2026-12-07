@@ -317,7 +317,8 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
     novnc_display = env.get("SELFHOST_NOVNC_DISPLAY", ":99").strip()
     browser_enabled = _parse_bool(env.get("SELFHOST_BROWSER_ENABLED", ""), default=True)
     novnc_web_root = Path(env.get("SELFHOST_NOVNC_WEB_ROOT", "/usr/share/novnc").strip() or "/usr/share/novnc")
-    session_capable = bool(shutil.which("Xvfb") and shutil.which("x11vnc") and (novnc_web_root / "vnc.html").is_file())
+    has_vnc_display = bool(shutil.which("Xvnc") or (shutil.which("Xvfb") and shutil.which("x11vnc")))
+    session_capable = has_vnc_display and (novnc_web_root / "vnc.html").is_file()
     display_mode = env.get("SELFHOST_DISPLAY_MODE", "").strip().lower() or ("session" if session_capable else "shared")
     if display_mode not in ("session", "shared"):
         raise ValueError("SELFHOST_DISPLAY_MODE must be 'session' or 'shared'")
