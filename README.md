@@ -47,7 +47,7 @@ Edit `.env` and fill in:
 docker compose up -d
 ```
 
-The panel listens on `http://127.0.0.1:8098` (publish it behind nginx/Caddy with HTTPS using `deploy/nginx-panel.conf` as a reference). Xvfb + x11vnc + noVNC + Patchright Chromium are bundled inside the image; each browser session gets its own private display that the panel streams over its authenticated `/novnc/` endpoint.
+The panel listens on `http://127.0.0.1:8098` (publish it behind nginx/Caddy with HTTPS using `deploy/nginx-panel.conf` as a reference). TigerVNC (Xvnc) + noVNC + Patchright Chromium are bundled inside the image; each browser session gets its own private display that the panel streams over its authenticated `/novnc/` endpoint. The live view scales to the window, reconnects on its own and, on touch devices, adds a text / key strip for typing into the remote page.
 
 ---
 
@@ -64,7 +64,7 @@ mkdir -p /opt/selfhost-helper/data && chmod 700 /opt/selfhost-helper/data
 docker compose -f docker-compose.host.yml up -d
 ```
 
-In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`mailhub`), `127.0.0.1:8317` (local OpenAI proxy), and `127.0.0.1:10808` (local SOCKS5 proxy), while running its own isolated Patchright Chromium + Xvfb + noVNC stack inside the container.
+In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`mailhub`), `127.0.0.1:8317` (local OpenAI proxy), and `127.0.0.1:10808` (local SOCKS5 proxy), while running its own isolated Patchright Chromium + Xvnc + noVNC stack inside the container.
 
 ---
 
@@ -89,7 +89,7 @@ In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`m
 | `SELFHOST_PROXY_PRESETS` | *(generic defaults)* | Optional custom presets: `Label=url;Label2=url2` or JSON array |
 | `SELFHOST_SINGBOX_BIN` | *(PATH, then `<data>/bin/sing-box`)* | sing-box binary for the proxy pool (bundled in the Docker image) |
 | `SELFHOST_SINGBOX_PORT_BASE` | `21000` | First loopback port for proxy-pool inbounds; each node keeps its port across restarts |
-| `SELFHOST_DISPLAY_MODE` | `session` when Xvfb, x11vnc and noVNC are installed | `session`: each browser session gets a private Xvfb + x11vnc on unix sockets, bridged by the panel at `/novnc/websockify/<task>` (no VNC ports, no shared display). `shared`: legacy single display below |
+| `SELFHOST_DISPLAY_MODE` | `session` when Xvnc (or Xvfb + x11vnc) and noVNC are installed | `session`: each browser session gets a private Xvnc display (Xvfb + x11vnc when Xvnc is missing) on unix sockets, bridged by the panel at `/novnc/websockify/<task>` (no VNC ports, no shared display). `shared`: legacy single display below |
 | `SELFHOST_OPERATOR_IDLE_MINUTES` | `30` | Release a session waiting for the operator after this long without control actions or keyboard/mouse input in the live view (`0` disables) |
 | `SELFHOST_NOVNC_WEB_ROOT` | `/usr/share/novnc` | noVNC static files served by the panel in `session` mode |
 | `SELFHOST_NOVNC_EMBEDDED` | `true` *(Docker)* | `shared` mode only: run Xvfb + x11vnc + websockify inside the container |

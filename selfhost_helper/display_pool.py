@@ -17,7 +17,7 @@ When the image ships TigerVNC's ``Xvnc`` it is preferred: one process is both th
 server and the VNC server, it learns about changes from its own drawing code instead
 of polling, and it supports the Fence / ContinuousUpdates extensions, so noVNC gets
 frames pushed instead of paying one round trip per frame (libvncserver, and so
-x11vnc, has neither). ``SELFHOST_VNC_BACKEND=x11vnc`` forces the old pair.
+x11vnc, has neither). Without Xvnc the pool falls back to Xvfb + x11vnc.
 
 Releasing a display also ends the browser on it: Chromium exits when its X
 server goes away, which is how a stuck session is force-stopped.
@@ -44,7 +44,6 @@ DISPLAY_SPAN = 64
 SOCKET_WAIT_SECONDS = 8.0
 TERM_GRACE_SECONDS = 3.0
 X11VNC_NOFILE = 4096
-VNC_BACKEND_ENV = "SELFHOST_VNC_BACKEND"
 XVNC_FRAME_RATE = 30
 X11VNC_FLAGS = (
     "-forever", "-shared", "-nopw", "-quiet", "-noxdamage",
@@ -69,7 +68,6 @@ class VirtualDisplay:
     vnc_socket: Path
     xvfb: subprocess.Popen[bytes]
     x11vnc: subprocess.Popen[bytes] | None = None
-    backend: str = "x11vnc"
     created_at: float = field(default_factory=time.monotonic)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     last_input_at: float = 0.0
@@ -133,18 +131,6 @@ def _wait_for_socket(path: Path, proc: subprocess.Popen[bytes], timeout: float) 
     return False
 
 
-def pick_backend(preference: str | None = None) -> str:
-    """``xvnc`` when TigerVNC is installed (unless forced off), else ``x11vnc``."""
-    pref = (preference if preference is not None else os.environ.get(VNC_BACKEND_ENV, "")).strip().lower()
-    has_xvnc = bool(shutil.which("Xvnc"))
-    has_pair = bool(shutil.which("Xvfb") and shutil.which("x11vnc"))
-    if pref == "x11vnc" and has_pair:
-        return "x11vnc"
-    if has_xvnc:
-        return "xvnc"
-    return "x11vnc"
-
-
 class DisplayPool:
     """Allocates one virtual display with its own VNC endpoint per browser session."""
 
@@ -159,7 +145,7 @@ class DisplayPool:
         self.runtime_dir = runtime_dir
         self.screen = screen
         self.temp_dir = temp_dir
-        self.backend = backend or pick_backend()
+        self.backend = backend or ("xvnc" if shutil.which("Xvnc") else "x11vnc")
         self._lock = threading.Lock()
         self._displays: dict[str, VirtualDisplay] = {}
         self._reserved: set[int] = set()
@@ -260,7 +246,7 @@ class DisplayPool:
         ):
             _terminate(proc)
             raise DisplayError(f"Xvnc :{number} did not come up")
-        return VirtualDisplay(owner=owner, number=number, vnc_socket=vnc_socket, xvfb=proc, backend="xvnc")
+        return VirtualDisplay(owner=owner, number=number, vnc_socket=vnc_socket, xvfb=proc)
 
     def _start_x11vnc(self, disp: VirtualDisplay) -> None:
         disp.vnc_socket.unlink(missing_ok=True)
@@ -328,7 +314,7 @@ class DisplayPool:
         disp = self.get(owner)
         if disp is None or disp.xvfb.poll() is not None:
             return None
-        if disp.backend == "xvnc":
+        if self.backend == "xvnc":
             # Xvnc serves VNC itself: alive X server means a live endpoint.
             return disp if disp.vnc_socket.exists() else None
         with disp.lock:

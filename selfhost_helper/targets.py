@@ -31,6 +31,11 @@ def site_done_host() -> str:
     return _env("SITE_DONE_HOST", "cloud.oracle.com").lower()
 
 
+def site_payment_host() -> str:
+    """Host of the payment dialog iframe."""
+    return _env("SITE_PAYMENT_HOST", "shop.oracle.com").lower()
+
+
 def site_agreement_label() -> str:
     return _env("SITE_AGREEMENT_LABEL", "Oracle Cloud Services Agreement")
 

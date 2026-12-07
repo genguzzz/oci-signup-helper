@@ -32,7 +32,7 @@ from .cloakbrowser_kernel import cloakbrowser_launch_options, ensure_cloakbrowse
 from .display_pool import DisplayPool, VirtualDisplay
 from .mcp_captcha import BrowserCommandQueue
 from .net_errors import parse_network_error, should_inspect_response
-from .targets import site_agreement_label, site_done_host, site_page_url, site_welcome_marker
+from .targets import site_agreement_label, site_done_host, site_page_url, site_payment_host, site_welcome_marker
 
 log = logging.getLogger("selfhost_helper.browser")
 
@@ -68,17 +68,16 @@ STAGES: tuple[str, ...] = (
 
 ACTIVE_STATUSES = ("starting", "running", "awaiting_human", "paused")
 CHECKBOX_WAIT_SECONDS = 20.0
-# The payment dialog loads a shop.oracle.com iframe and then CyberSource; over a slow exit
-# that alone took longer than 30 s in a live run, so wait longer and re-open once.
+# The payment dialog loads the payment-host iframe and then the card processor; over a slow
+# exit that alone took longer than 30 s in a live run, so wait longer and re-open once.
 PAYMENT_MODAL_WAIT_SECONDS = 90.0
 PAYMENT_MODAL_REOPEN_SECONDS = 25.0
 PAYMENT_MODAL_PROGRESS_SECONDS = 15.0
-PAYMENT_FRAME_MARKERS = ("paymentservice", "shop.oracle.com")
 PAYMENT_ATTEMPT_LIMIT_MARKERS = ("maximum number of attempts", "uco_maximum_tries")
-PAYMENT_ATTEMPT_LIMIT_REASON = "Oracle payment attempt limit reached (\"You have reached the maximum number of attempts\")"
+PAYMENT_ATTEMPT_LIMIT_REASON = 'Payment attempt limit reached ("You have reached the maximum number of attempts")'
 PAYMENT_ATTEMPT_LIMIT_HINT = (
-    "Oracle has locked payment verification for this signup after too many tries. Retrying makes it worse: "
-    "stop this task, then contact oraclehelp_ww@oracle.com or start again later with a different email, card and exit IP."
+    "The site has locked payment verification for this signup after too many tries. Retrying makes it worse: "
+    "stop this task, then contact the site's support or start again later with a different email, card and exit IP."
 )
 STOP_JOIN_SECONDS = 8.0
 FORCED_STOP_JOIN_SECONDS = 10.0
@@ -2901,7 +2900,7 @@ class FormSession:
                 url = (fr.url or "").lower()
             except Exception:
                 continue
-            if any(m in url for m in PAYMENT_FRAME_MARKERS):
+            if "paymentservice" in url or site_payment_host() in url:
                 return True
         return False
 

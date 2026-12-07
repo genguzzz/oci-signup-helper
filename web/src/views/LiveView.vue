@@ -45,7 +45,7 @@ import NetworkErrorAlert from '@/components/NetworkErrorAlert.vue'
 import LogTerminal from '@/components/LogTerminal.vue'
 import ScreenshotLightbox from '@/components/ScreenshotLightbox.vue'
 import OpenLinkModal from '@/components/OpenLinkModal.vue'
-import VncControls, { type VncLayout } from '@/components/VncControls.vue'
+import VncControls, { type VncSize } from '@/components/VncControls.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -200,13 +200,13 @@ const lightboxList = computed<ScreenshotMeta[]>(() => {
 
 const vncMounted = ref(false)
 const vncFrameEl = ref<HTMLIFrameElement | null>(null)
-const vncLayout = ref<VncLayout | null>(null)
+const vncSize = ref<VncSize | null>(null)
 const compactViewport = window.matchMedia('(pointer: coarse), (max-width: 640px)').matches
-// 手机上「适应」模式按远程画面比例定高，避免上下大片黑边；1:1 拖动仍用固定高度便于平移
+// 窄屏按远程画面比例定高，避免缩放后上下大片黑边
 const vncFitRatio = computed<string>(() => {
-  const l = vncLayout.value
-  if (!compactViewport || !usesSessionViewer.value || vncFullscreen.value || !l || l.mode !== 'fit' || !l.width || !l.height) return ''
-  return `${l.width} / ${l.height}`
+  const size = vncSize.value
+  if (!compactViewport || vncFullscreen.value || !size) return ''
+  return `${size.width} / ${size.height}`
 })
 const usesSessionViewer = computed(() => vncSrc.value.includes('/vnc-viewer.html'))
 
@@ -657,7 +657,7 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
           v-if="heroTab === 'vnc' && vncMounted && isFocusedActive && usesSessionViewer && state.features.novnc !== false"
           :key="`ctl-${vncKey}`"
           :frame="vncFrameEl"
-          @layout="vncLayout = $event"
+          @size="vncSize = $event"
         />
 
         <!-- VNC Viewport (kept mounted with v-show so switching to Screenshots never disconnects VNC) -->

@@ -1,4 +1,4 @@
-"""VNC backend choice (TigerVNC Xvnc vs Xvfb + x11vnc) and the commands each one starts."""
+"""VNC backend choice (TigerVNC Xvnc, else Xvfb + x11vnc) and the commands each one starts."""
 
 from __future__ import annotations
 
@@ -7,35 +7,18 @@ from pathlib import Path
 import pytest
 
 from selfhost_helper import display_pool
-from selfhost_helper.display_pool import DisplayPool, VirtualDisplay, pick_backend
+from selfhost_helper.display_pool import DisplayPool, VirtualDisplay
 
 
 def _which(installed: set[str]):
     return lambda name: f"/usr/bin/{name}" if name in installed else None
 
 
-@pytest.mark.parametrize(
-    ("installed", "preference", "expected"),
-    [
-        ({"Xvnc", "Xvfb", "x11vnc"}, "", "xvnc"),
-        ({"Xvnc", "Xvfb", "x11vnc"}, "auto", "xvnc"),
-        ({"Xvnc", "Xvfb", "x11vnc"}, "x11vnc", "x11vnc"),
-        ({"Xvfb", "x11vnc"}, "", "x11vnc"),
-        ({"Xvfb", "x11vnc"}, "xvnc", "x11vnc"),
-        ({"Xvnc"}, "x11vnc", "xvnc"),
-    ],
-)
-def test_pick_backend_prefers_xvnc_unless_forced(
-    monkeypatch: pytest.MonkeyPatch, installed: set[str], preference: str, expected: str
-) -> None:
-    monkeypatch.setattr(display_pool.shutil, "which", _which(installed))
-    assert pick_backend(preference) == expected
-
-
-def test_pick_backend_reads_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pool_prefers_xvnc_when_installed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(display_pool.shutil, "which", _which({"Xvnc", "Xvfb", "x11vnc"}))
-    monkeypatch.setenv("SELFHOST_VNC_BACKEND", "X11VNC")
-    assert pick_backend() == "x11vnc"
+    assert DisplayPool(tmp_path).backend == "xvnc"
+    monkeypatch.setattr(display_pool.shutil, "which", _which({"Xvfb", "x11vnc"}))
+    assert DisplayPool(tmp_path).backend == "x11vnc"
 
 
 def test_available_with_either_backend(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,7 +63,7 @@ class _Proc:
 def test_ensure_vnc_on_xvnc_needs_only_the_socket(tmp_path: Path) -> None:
     pool = DisplayPool(tmp_path, backend="xvnc")
     sock = tmp_path / "vnc-30.sock"
-    disp = VirtualDisplay(owner="t1", number=30, vnc_socket=sock, xvfb=_Proc(), backend="xvnc")  # type: ignore[arg-type]
+    disp = VirtualDisplay(owner="t1", number=30, vnc_socket=sock, xvfb=_Proc())  # type: ignore[arg-type]
     pool._displays["t1"] = disp
     assert pool.ensure_vnc("t1") is None
     sock.touch()
