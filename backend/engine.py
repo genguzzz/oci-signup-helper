@@ -43,7 +43,7 @@ from ._version import __version__
 from .store import EncryptedStateStore
 from .sysinfo import SystemStatus
 
-log = logging.getLogger("selfhost_helper.engine")
+log = logging.getLogger("backend.engine")
 
 MAX_EVENTS = 120
 MAX_RUNS_PER_TASK = 15

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from selfhost_helper import novnc_assets
+from backend import novnc_assets
 
 
 def _tree(root: Path) -> None:

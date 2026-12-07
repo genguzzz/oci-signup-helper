@@ -20,9 +20,9 @@ from typing import Any
 
 import pytest
 
-from selfhost_helper import captcha_solver as cs
-from selfhost_helper.browser_engine import STAGES, FormSession
-from selfhost_helper.browser_manager import BrowserManager
+from backend import captcha_solver as cs
+from backend.browser_engine import STAGES, FormSession
+from backend.browser_manager import BrowserManager
 
 PNG_1X1 = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -436,7 +436,7 @@ SAMPLE_CARD = {
 
 def test_static_zero_evaluate_in_automation_modules() -> None:
     """Assert via AST that none of the 4 browser automation modules call .evaluate or .eval_on_selector*."""
-    root = Path(__file__).resolve().parent.parent / "selfhost_helper"
+    root = Path(__file__).resolve().parent.parent / "backend"
     forbidden = {"evaluate", "eval_on_selector", "eval_on_selector_all", "evaluate_handle"}
     for fname in ("browser_engine.py", "browser_manager.py", "captcha_solver.py", "mcp_captcha.py"):
         tree = ast.parse((root / fname).read_text(encoding="utf-8"), filename=fname)
@@ -716,7 +716,7 @@ def test_multi_session_concurrent_proxies_focus_and_capacity(tmp_path: Path) -> 
 
 def test_concurrent_captcha_solver_lock_serializes_access(tmp_path: Path) -> None:
     import threading
-    from selfhost_helper.mcp_captcha import BrowserCommandQueue
+    from backend.mcp_captcha import BrowserCommandQueue
 
     active_solves = 0
     max_overlap = 0

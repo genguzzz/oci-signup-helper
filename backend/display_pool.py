@@ -37,7 +37,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-log = logging.getLogger("selfhost_helper.display_pool")
+log = logging.getLogger("backend.display_pool")
 
 DISPLAY_BASE = 200
 DISPLAY_SPAN = 64

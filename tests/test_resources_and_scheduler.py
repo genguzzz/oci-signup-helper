@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from selfhost_helper.cards import CardVault
-from selfhost_helper.config import load_config
-from selfhost_helper.resources import ResourceError, ResourceNotFoundError, ResourceVault
-from selfhost_helper.scheduler import (
+from backend.cards import CardVault
+from backend.config import load_config
+from backend.resources import ResourceError, ResourceNotFoundError, ResourceVault
+from backend.scheduler import (
     ScheduleError,
     compute_next_run,
     is_due,
@@ -18,7 +18,7 @@ from selfhost_helper.scheduler import (
     next_cron_time,
     normalize_schedule,
 )
-from selfhost_helper.store import EncryptedStateStore
+from backend.store import EncryptedStateStore
 
 
 def _make_store(tmp_path: Path) -> EncryptedStateStore:

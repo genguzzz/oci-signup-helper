@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 from .store import EncryptedStateStore
 from .sub_parser import ParseError, clean_name, node_key, parse_subscription, parse_userinfo_header
 
-log = logging.getLogger("selfhost_helper.proxy_pool")
+log = logging.getLogger("backend.proxy_pool")
 
 STORE_NAME = "proxy_pool"
 MANUAL_SOURCE = "manual"

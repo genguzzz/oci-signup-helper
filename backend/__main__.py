@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
                 proxy_url=cfg.captcha_api_proxy,
             )
             solver = CaptchaSolver(bridge, vision, max_rounds=cfg.captcha_max_rounds)
-            logging.getLogger("selfhost_helper.captcha").info(
+            logging.getLogger("backend.captcha").info(
                 "hCaptcha solver enabled via %s Vision API (%s, model=%s, max_rounds=%s)",
                 vision.provider,
                 cfg.captcha_api_base,
@@ -152,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
                 cfg.captcha_max_rounds,
             )
         else:
-            logging.getLogger("selfhost_helper.captcha").info(
+            logging.getLogger("backend.captcha").info(
                 "hCaptcha solver disabled; the challenge waits for the human"
             )
 

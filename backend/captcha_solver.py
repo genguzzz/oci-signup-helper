@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-log = logging.getLogger("selfhost_helper.captcha")
+log = logging.getLogger("backend.captcha")
 
 CHECKBOX_FRAME_MARK = "frame=checkbox"
 CHALLENGE_FRAME_MARK = "frame=challenge"

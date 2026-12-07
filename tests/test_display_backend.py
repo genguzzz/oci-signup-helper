@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from selfhost_helper import display_pool
-from selfhost_helper.display_pool import DisplayPool, VirtualDisplay
+from backend import display_pool
+from backend.display_pool import DisplayPool, VirtualDisplay
 
 
 def _which(installed: set[str]):

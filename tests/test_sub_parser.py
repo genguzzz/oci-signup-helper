@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from selfhost_helper.sub_parser import (
+from backend.sub_parser import (
     ParseError,
     node_key,
     parse_link,

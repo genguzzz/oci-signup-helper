@@ -96,7 +96,7 @@ In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`m
 | `SELFHOST_NOVNC_URL` | `http://127.0.0.1:6080/vnc.html` | `shared` mode only: noVNC backend proxied over `/novnc/` |
 
 > Images built from v1.2.3 default to `session` mode and no longer start the shared :99 display. If you pin `SELFHOST_VERSION` to an older release on a newer image, also set `SELFHOST_DISPLAY_MODE=shared`.
-| `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`selfhost_helper/targets.py`) |
+| `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`backend/targets.py`) |
 
 ---
 
@@ -135,8 +135,8 @@ git config core.hooksPath .githooks
 
 # Backend compile, lint, security invariants & full test suite
 pip install -r requirements-dev.txt
-python3 -m compileall -q selfhost_helper tools tests scripts
-ruff check selfhost_helper tools tests scripts
+python3 -m compileall -q backend tools tests scripts
+ruff check backend tools tests scripts
 python3 scripts/security_gate.py
 pytest -v
 

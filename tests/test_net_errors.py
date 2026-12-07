@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from selfhost_helper.net_errors import parse_network_error, should_inspect_response
+from backend.net_errors import parse_network_error, should_inspect_response
 
 
 def test_parse_cybersource_481_from_http_200_html() -> None:

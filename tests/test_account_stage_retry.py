@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from selfhost_helper.browser_engine import FormSession
+from backend.browser_engine import FormSession
 
 
 class Box:
@@ -232,7 +232,7 @@ def test_select_card_brand_falls_back_to_radio_check_if_label_leaves_unchecked()
 def test_select_card_brand_blocks_instead_of_silently_skipping_when_absent() -> None:
     import pytest
 
-    from selfhost_helper.browser_engine import _StageBlocked
+    from backend.browser_engine import _StageBlocked
 
     frame = DelayedPaymentFrame(present=False)
     with pytest.raises(_StageBlocked):

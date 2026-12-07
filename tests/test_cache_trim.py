@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from selfhost_helper import cache_trim
-from selfhost_helper.cache_trim import CacheTrimmer, drop_file_cache
+from backend import cache_trim
+from backend.cache_trim import CacheTrimmer, drop_file_cache
 
 
 def _tree(root: Path) -> None:

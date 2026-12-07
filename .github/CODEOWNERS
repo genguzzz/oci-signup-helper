@@ -2,13 +2,13 @@
 * @genguzzz
 
 # Security-critical modules require explicit owner review
-/selfhost_helper/server.py @genguzzz
-/selfhost_helper/store.py @genguzzz
-/selfhost_helper/cards.py @genguzzz
-/selfhost_helper/resources.py @genguzzz
-/selfhost_helper/live_debugger.py @genguzzz
-/selfhost_helper/config.py @genguzzz
-/selfhost_helper/privacy.py @genguzzz
+/backend/server.py @genguzzz
+/backend/store.py @genguzzz
+/backend/cards.py @genguzzz
+/backend/resources.py @genguzzz
+/backend/live_debugger.py @genguzzz
+/backend/config.py @genguzzz
+/backend/privacy.py @genguzzz
 /Dockerfile @genguzzz
 /deploy/ @genguzzz
 /.github/ @genguzzz

@@ -7,14 +7,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from selfhost_helper import captcha_solver as cs
-from selfhost_helper.browser_engine import (
+from backend import captcha_solver as cs
+from backend.browser_engine import (
     PAYMENT_ATTEMPT_LIMIT_HINT,
     PAYMENT_ATTEMPT_LIMIT_REASON,
     FormSession,
 )
-from selfhost_helper.captcha_agent import CaptchaSolver
-from selfhost_helper.mcp_captcha import CaptchaBridge
+from backend.captcha_agent import CaptchaSolver
+from backend.mcp_captcha import CaptchaBridge
 from tests.test_browser_driver import FakeLocator, FakePage, FakeTarget
 
 _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "captcha"
@@ -149,7 +149,7 @@ def _patch_solver_board(
     monkeypatch.setattr(cs, "read_challenge", fake_read)
     monkeypatch.setattr(cs, "select_tiles", lambda frame, indices: {"requested": indices, "selected": list(indices)})
     monkeypatch.setattr(cs, "submit", fake_submit)
-    monkeypatch.setattr("selfhost_helper.captcha_agent.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("backend.captcha_agent.time.sleep", lambda _seconds: None)
     return bridge, vision, counts
 
 

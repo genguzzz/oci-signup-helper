@@ -22,7 +22,7 @@ from . import captcha_solver as cs
 from .config import LOCAL_HOSTS, is_local_or_private_host
 from .mcp_captcha import CaptchaBridge
 
-log = logging.getLogger("selfhost_helper.captcha_solver")
+log = logging.getLogger("backend.captcha_solver")
 
 SYSTEM_PROMPT = (
     "You are an expert visual classifier solving an hCaptcha image tile challenge. "

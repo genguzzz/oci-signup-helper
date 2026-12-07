@@ -25,7 +25,7 @@ from .privacy import redact_text
 from .store import EncryptedStateStore
 from .telegram_bot import _http_proxy_connect, _socks5_connect
 
-log = logging.getLogger("selfhost_helper.notify")
+log = logging.getLogger("backend.notify")
 
 STORE_NAME = "notify"
 TELEGRAM_API = "https://api.telegram.org"

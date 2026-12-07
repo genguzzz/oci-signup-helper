@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from selfhost_helper import vnc_bridge
-from selfhost_helper.browser_manager import BrowserManager
+from backend import vnc_bridge
+from backend.browser_manager import BrowserManager
 
 from test_browser_driver import SAMPLE_CARD, SAMPLE_PROFILE, FakeMail, FakePage
 
@@ -269,12 +269,12 @@ def test_accept_key_matches_rfc6455_example() -> None:
 
 
 def test_novnc_static_files_revalidate_with_weak_etags_and_stay_inside_web_root(tmp_path: Path) -> None:
-    from selfhost_helper.config import load_config
-    from selfhost_helper.engine import TaskEngine
-    from selfhost_helper.cards import CardVault
-    from selfhost_helper.resources import ResourceVault
-    from selfhost_helper.server import AssistantHTTPServer
-    from selfhost_helper.store import EncryptedStateStore
+    from backend.config import load_config
+    from backend.engine import TaskEngine
+    from backend.cards import CardVault
+    from backend.resources import ResourceVault
+    from backend.server import AssistantHTTPServer
+    from backend.store import EncryptedStateStore
     from test_api_integration import HttpClient
 
     web = tmp_path / "novnc"
@@ -318,7 +318,7 @@ def test_novnc_static_files_revalidate_with_weak_etags_and_stay_inside_web_root(
         assert client.request("GET", "/novnc/v/%2e%2e/%2e%2e/secret.txt")[0] == 404
         # Unversioned files revalidate; the current content version is cached for good.
         assert client.request("GET", "/novnc/v/app/ui.js")[1]["cache-control"] == "no-cache"
-        from selfhost_helper import novnc_assets
+        from backend import novnc_assets
 
         version = novnc_assets.asset_version(web)
         status, headers, body = client.request("GET", f"/novnc/v/{version}/app/ui.js")

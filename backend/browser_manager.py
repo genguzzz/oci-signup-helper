@@ -15,7 +15,7 @@ from typing import Any, Callable
 from .browser_engine import ACTIVE_STATUSES, FormSession, _make_initial_stage_states
 from .display_pool import DisplayPool, VirtualDisplay
 
-log = logging.getLogger("selfhost_helper.browser_manager")
+log = logging.getLogger("backend.browser_manager")
 
 MAX_TRACKED_SESSIONS = 20
 MAX_SESSIONS_SNAPSHOT = 10

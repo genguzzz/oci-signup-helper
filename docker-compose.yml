@@ -71,7 +71,7 @@ services:
       SELFHOST_BROWSER_PROXY_URL: "${SELFHOST_BROWSER_PROXY_URL:-}"
       SELFHOST_PROXY_PRESETS: "${SELFHOST_PROXY_PRESETS:-}"
 
-      # Optional site overrides (defaults live in selfhost_helper/targets.py)
+      # Optional site overrides (defaults live in backend/targets.py)
       SITE_PAGE_URL: "${SITE_PAGE_URL:-}"
       SITE_LINK_HOST: "${SITE_LINK_HOST:-}"
       SITE_MAIL_FROM: "${SITE_MAIL_FROM:-}"

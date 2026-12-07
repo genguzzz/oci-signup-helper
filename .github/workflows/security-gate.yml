@@ -52,7 +52,7 @@ jobs:
         run: pip install "bandit[toml]>=1.7.9"
 
       - name: Scan Python sources for Medium/High security issues
-        run: bandit -c pyproject.toml -r selfhost_helper tools -ll -ii
+        run: bandit -c pyproject.toml -r backend tools -ll -ii
 
   secret-scan:
     name: Secret Scan (Gitleaks)

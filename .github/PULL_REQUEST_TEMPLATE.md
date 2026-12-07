@@ -12,7 +12,7 @@
 
 ## Verification Checklist
 
-- [ ] Python compile, lint & tests pass (`python3 -m compileall -q selfhost_helper tools tests scripts && ruff check && python3 -m pytest -v`)
+- [ ] Python compile, lint & tests pass (`python3 -m compileall -q backend tools tests scripts && ruff check && python3 -m pytest -v`)
 - [ ] Security invariants gate passes (`python3 scripts/security_gate.py`)
 - [ ] Frontend compiles & passes tests (`cd web && npm run build && npm test`)
 - [ ] Added or updated unit / security regression tests for changed behavior

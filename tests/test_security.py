@@ -11,14 +11,14 @@ from typing import Any
 
 import pytest
 
-from selfhost_helper.cards import CardVault
-from selfhost_helper.config import load_config, validate_loopback_proxy_url
-from selfhost_helper.engine import TaskEngine, ValidationError
-from selfhost_helper.live_debugger import run_extended_debug_action
-from selfhost_helper.privacy import redact_text
-from selfhost_helper.resources import ResourceVault
-from selfhost_helper.server import AssistantHTTPServer
-from selfhost_helper.store import EncryptedStateStore
+from backend.cards import CardVault
+from backend.config import load_config, validate_loopback_proxy_url
+from backend.engine import TaskEngine, ValidationError
+from backend.live_debugger import run_extended_debug_action
+from backend.privacy import redact_text
+from backend.resources import ResourceVault
+from backend.server import AssistantHTTPServer
+from backend.store import EncryptedStateStore
 
 
 def _start_test_server(tmp_path: Path):
@@ -269,8 +269,8 @@ def test_proxy_url_rejects_control_chars_and_privacy_redacts_api_keys() -> None:
             validate_loopback_proxy_url(bad, allow_empty=False)
 
     # Also verify browser_engine goto SSRF validation (including non-canonical IPs, single-label, *.localhost)
-    from selfhost_helper.browser_engine import _validate_debug_goto_url
-    from selfhost_helper.config import is_local_or_private_host
+    from backend.browser_engine import _validate_debug_goto_url
+    from backend.config import is_local_or_private_host
 
     assert is_local_or_private_host("169.254.169.254") is False
     assert is_local_or_private_host("fe80::1") is False
@@ -299,7 +299,7 @@ def test_proxy_url_rejects_control_chars_and_privacy_redacts_api_keys() -> None:
 
     # Verify RedactingFilter redacts exception tracebacks too
     import logging
-    from selfhost_helper.privacy import RedactingFilter
+    from backend.privacy import RedactingFilter
 
     flt = RedactingFilter(extra_secrets=("my-super-vault-secret",))
     try:

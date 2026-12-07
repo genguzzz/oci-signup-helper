@@ -12,7 +12,7 @@ import queue
 import threading
 from typing import Any, Callable
 
-log = logging.getLogger("selfhost_helper.captcha_bridge")
+log = logging.getLogger("backend.captcha_bridge")
 
 
 class _Slot:

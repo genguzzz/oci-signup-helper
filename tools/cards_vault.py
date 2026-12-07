@@ -30,8 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from selfhost_helper.cards import CardVault  # noqa: E402
-from selfhost_helper.store import EncryptedStateStore  # noqa: E402
+from backend.cards import CardVault  # noqa: E402
+from backend.store import EncryptedStateStore  # noqa: E402
 
 
 def _default_data_dir() -> Path:

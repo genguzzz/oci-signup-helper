@@ -20,8 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 AUTOMATION_ZERO_EVAL_FILES = (
-    "selfhost_helper/browser_engine.py",
-    "selfhost_helper/captcha_solver.py",
+    "backend/browser_engine.py",
+    "backend/captcha_solver.py",
 )
 
 BANNED_AUTOMATION_CALLS = (
@@ -46,7 +46,7 @@ SECRET_SCAN_IGNORE = {
     "tests/test_security.py",
     "scripts/security_gate.py",
     "scripts/pr_review_bot.py",
-    "selfhost_helper/privacy.py",
+    "backend/privacy.py",
 }
 
 

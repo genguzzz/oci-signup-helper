@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from selfhost_helper.sysinfo import SystemStatus, classify
+from backend.sysinfo import SystemStatus, classify
 
 
 def make_proc(
@@ -205,7 +205,7 @@ def test_cpu_percent_needs_two_samples(tmp_path: Path, monkeypatch: pytest.Monke
     baseline = 10
     make_proc(proc, pid, 1, "python", ["python"], utime=baseline)
     clock = {"now": 1_700_000_000.0}
-    monkeypatch.setattr("selfhost_helper.sysinfo.time.time", lambda: clock["now"])
+    monkeypatch.setattr("backend.sysinfo.time.time", lambda: clock["now"])
     status = SystemStatus(proc, tmp_path / "cg")
 
     first = status.snapshot([], 1, None)

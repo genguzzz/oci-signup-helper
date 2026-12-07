@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from selfhost_helper import cloakbrowser_kernel as cb
+from backend import cloakbrowser_kernel as cb
 
 
 def test_cloakbrowser_launch_options_and_sha_parsing() -> None:

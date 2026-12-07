@@ -35,13 +35,13 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from selfhost_helper.browser_engine import STAGES
-from selfhost_helper.cards import CardVault
-from selfhost_helper.config import load_config
-from selfhost_helper.engine import TaskEngine
-from selfhost_helper.resources import ResourceVault
-from selfhost_helper.server import AssistantHTTPServer
-from selfhost_helper.store import EncryptedStateStore
+from backend.browser_engine import STAGES
+from backend.cards import CardVault
+from backend.config import load_config
+from backend.engine import TaskEngine
+from backend.resources import ResourceVault
+from backend.server import AssistantHTTPServer
+from backend.store import EncryptedStateStore
 
 
 def _utc_iso() -> str:

@@ -22,13 +22,13 @@ CONVENTIONAL_TITLE_RE = re.compile(
 )
 
 SECURITY_CRITICAL_PATHS = (
-    "selfhost_helper/server.py",
-    "selfhost_helper/store.py",
-    "selfhost_helper/cards.py",
-    "selfhost_helper/resources.py",
-    "selfhost_helper/live_debugger.py",
-    "selfhost_helper/config.py",
-    "selfhost_helper/privacy.py",
+    "backend/server.py",
+    "backend/store.py",
+    "backend/cards.py",
+    "backend/resources.py",
+    "backend/live_debugger.py",
+    "backend/config.py",
+    "backend/privacy.py",
     "Dockerfile",
     "deploy/docker-entrypoint.sh",
     ".github/workflows/",
@@ -48,7 +48,7 @@ BLOCKING_SCAN_IGNORE = {
     "tests/test_security.py",
     "scripts/security_gate.py",
     "scripts/pr_review_bot.py",
-    "selfhost_helper/privacy.py",
+    "backend/privacy.py",
 }
 
 
@@ -59,10 +59,10 @@ def _git(*args: str) -> str:
 def _classify(files: list[str]) -> list[str]:
     areas: list[str] = []
     checks = [
-        ("Auth / HTTP / Proxy", lambda f: f in ("selfhost_helper/server.py", "selfhost_helper/config.py")),
-        ("Vault / Crypto / Privacy", lambda f: f in ("selfhost_helper/store.py", "selfhost_helper/cards.py", "selfhost_helper/resources.py", "selfhost_helper/privacy.py")),
-        ("Browser Automation / Captcha", lambda f: f in ("selfhost_helper/browser_engine.py", "selfhost_helper/browser_manager.py", "selfhost_helper/captcha_solver.py", "selfhost_helper/captcha_agent.py", "selfhost_helper/live_debugger.py")),
-        ("Engine / Scheduler / Mail", lambda f: f in ("selfhost_helper/engine.py", "selfhost_helper/scheduler.py", "selfhost_helper/mail_locator.py")),
+        ("Auth / HTTP / Proxy", lambda f: f in ("backend/server.py", "backend/config.py")),
+        ("Vault / Crypto / Privacy", lambda f: f in ("backend/store.py", "backend/cards.py", "backend/resources.py", "backend/privacy.py")),
+        ("Browser Automation / Captcha", lambda f: f in ("backend/browser_engine.py", "backend/browser_manager.py", "backend/captcha_solver.py", "backend/captcha_agent.py", "backend/live_debugger.py")),
+        ("Engine / Scheduler / Mail", lambda f: f in ("backend/engine.py", "backend/scheduler.py", "backend/mail_locator.py")),
         ("Frontend SPA (Vue/TS)", lambda f: f.startswith("web/")),
         ("Docker / Deploy", lambda f: f == "Dockerfile" or f.startswith("deploy/") or f.startswith("docker-compose")),
         ("CI / Security Gates", lambda f: f.startswith(".github/") or f.startswith(".githooks/") or f.startswith("scripts/")),
@@ -106,7 +106,7 @@ def _scan_added_lines(base: str, head: str) -> list[str]:
         if cur_file in BLOCKING_SCAN_IGNORE or cur_file.startswith("tests/"):
             continue
         added_text = line[1:]
-        if cur_file in ("selfhost_helper/browser_engine.py", "selfhost_helper/captcha_solver.py"):
+        if cur_file in ("backend/browser_engine.py", "backend/captcha_solver.py"):
             for banned in (".evaluate(", ".evaluate_handle(", ".add_init_script(", ".add_script_tag("):
                 if banned in added_text and not added_text.strip().startswith("#"):
                     findings.append(f"`{cur_file}` introduces prohibited automation JS call `{banned}`")
@@ -142,7 +142,7 @@ def main() -> int:
             + ", ".join(f"`{f}`" for f in touched_critical[:8])
         )
 
-    touched_src = [f for f in files if f.startswith("selfhost_helper/") or f.startswith("web/src/")]
+    touched_src = [f for f in files if f.startswith("backend/") or f.startswith("web/src/")]
     touched_tests = [f for f in files if f.startswith("tests/") or f.endswith(".test.ts")]
     if touched_src and not touched_tests:
         warnings.append("Source files changed without corresponding unit/security test updates (`tests/` or `*.test.ts`).")

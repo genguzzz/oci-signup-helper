@@ -49,8 +49,8 @@ def main() -> int:
     if not (web_dist / "index.html").is_file():
         raise SystemExit("ERROR: web/dist/index.html missing. Run `cd web && npm ci && npm run build` first.")
 
-    # Stamp version into selfhost_helper/_version.py during build
-    ver_file = ROOT / "selfhost_helper" / "_version.py"
+    # Stamp version into backend/_version.py during build
+    ver_file = ROOT / "backend" / "_version.py"
     orig_ver = ver_file.read_text(encoding="utf-8")
     ver_file.write_text(
         f'"""Runtime version metadata (stamped during binary release builds)."""\n\n'
@@ -79,13 +79,13 @@ def main() -> int:
         "--collect-all",
         "PIL",
         "--hidden-import",
-        "selfhost_helper.captcha_agent",
+        "backend.captcha_agent",
         "--hidden-import",
-        "selfhost_helper.mcp_captcha",
+        "backend.mcp_captcha",
         "--hidden-import",
-        "selfhost_helper.live_debugger",
+        "backend.live_debugger",
         "--hidden-import",
-        "selfhost_helper.net_errors",
+        "backend.net_errors",
         "--hidden-import",
         "tools.live_debug",
         str(ROOT / "scripts" / "entry_bin.py"),

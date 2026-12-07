@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from selfhost_helper import captcha_solver as cs
-from selfhost_helper.captcha_agent import (
+from backend import captcha_solver as cs
+from backend.captcha_agent import (
     CaptchaSolver,
     VisionApiError,
     VisionClient,
@@ -18,8 +18,8 @@ from selfhost_helper.captcha_agent import (
     parse_tile_selection,
     resolve_provider,
 )
-from selfhost_helper.config import load_config
-from selfhost_helper.mcp_captcha import CaptchaBridge
+from backend.config import load_config
+from backend.mcp_captcha import CaptchaBridge
 
 
 def test_provider_resolution_and_endpoint_urls() -> None:

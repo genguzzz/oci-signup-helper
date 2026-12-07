@@ -34,7 +34,7 @@ from .mcp_captcha import BrowserCommandQueue
 from .net_errors import parse_network_error, should_inspect_response
 from .targets import site_agreement_label, site_done_host, site_page_url, site_payment_host, site_welcome_marker
 
-log = logging.getLogger("selfhost_helper.browser")
+log = logging.getLogger("backend.browser")
 
 TRAP_FIELD_MARKER = "_signup_"
 

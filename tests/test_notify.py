@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from selfhost_helper.notify import Message, NotifyError, NotifyHub, task_message
-from selfhost_helper.store import EncryptedStateStore
+from backend.notify import Message, NotifyError, NotifyHub, task_message
+from backend.store import EncryptedStateStore
 
 TOKEN = "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 DEFAULT_EVENTS = ["task_started", "task_awaiting_human", "task_completed", "task_failed"]

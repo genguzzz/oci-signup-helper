@@ -29,8 +29,8 @@ jobs:
       - name: Run Python compile, lint, security invariants & pytest
         run: |
           pip install -r requirements-dev.txt
-          python -m compileall -q selfhost_helper tools tests scripts
-          ruff check selfhost_helper tools tests scripts
+          python -m compileall -q backend tools tests scripts
+          ruff check backend tools tests scripts
           python scripts/security_gate.py
           python -m pytest -v
 

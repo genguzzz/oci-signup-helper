@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-log = logging.getLogger("selfhost_helper.vnc_guard")
+log = logging.getLogger("backend.vnc_guard")
 
 MAX_SAFE_NOFILE = 65536
 TARGET_NOFILE = 4096

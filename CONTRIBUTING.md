@@ -30,12 +30,12 @@ cd web && npm ci
 
 ## 2. Coding Standards
 
-### 2.1 Python (`selfhost_helper/`, `tools/`, `tests/`)
+### 2.1 Python (`backend/`, `tools/`, `tests/`)
 - **Standard library first**: Keep runtime dependencies minimal (`requirements.txt` currently has only `cryptography`, `patchright`, and `pillow`). Do not add heavy frameworks without clear justification.
 - **Type annotations & modern syntax**: Use `from __future__ import annotations`, explicit type hints on public functions/methods, and Python 3.11+ union syntax (`str | None`, `dict[str, Any]`).
 - **Linting & formatting**: Code must pass `ruff check` using the rules configured in `pyproject.toml` (syntax errors, undefined names, unused imports, and `flake8-bandit` security rules).
 - **Native browser automation only**:
-  - `selfhost_helper/browser_engine.py` and `selfhost_helper/captcha_solver.py` **must not** call `.evaluate(`, `.evaluate_handle(`, `.add_init_script(`, or `page.add_script_tag(`.
+  - `backend/browser_engine.py` and `backend/captcha_solver.py` **must not** call `.evaluate(`, `.evaluate_handle(`, `.add_init_script(`, or `page.add_script_tag(`.
   - Always use native Patchright/Playwright locators, bounding boxes, and mouse/keyboard actions.
 - **Subprocess safety**: Never use `subprocess.*(..., shell=True)`. Always pass an argument list, include `--` before untrusted/URL positional arguments (e.g. `curl`), set `stdin=subprocess.DEVNULL`, and enforce explicit timeouts.
 - **Error handling**: Return sanitized error messages on HTTP 500 responses. Never expose stack traces, secrets, or filesystem paths to API clients.
@@ -100,8 +100,8 @@ Run the full verification suite before pushing or marking a PR ready for review:
 
 ```bash
 # 1. Python compilation & lint check
-python3 -m compileall -q selfhost_helper tools tests
-ruff check selfhost_helper tools tests
+python3 -m compileall -q backend tools tests
+ruff check backend tools tests
 
 # 2. Security invariants & unit/integration/security tests
 python3 scripts/security_gate.py

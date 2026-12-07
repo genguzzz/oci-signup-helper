@@ -10,13 +10,13 @@ from typing import Any
 
 import pytest
 
-from selfhost_helper import targets
-from selfhost_helper.cards import CardVault, CardVaultError
-from selfhost_helper.config import load_config
-from selfhost_helper.engine import ConflictError, TaskEngine, ValidationError
-from selfhost_helper.resources import ResourceVault
-from selfhost_helper.server import SESSION_COOKIE, AssistantHTTPServer
-from selfhost_helper.store import EncryptedStateStore, VaultKeyError
+from backend import targets
+from backend.cards import CardVault, CardVaultError
+from backend.config import load_config
+from backend.engine import ConflictError, TaskEngine, ValidationError
+from backend.resources import ResourceVault
+from backend.server import SESSION_COOKIE, AssistantHTTPServer
+from backend.store import EncryptedStateStore, VaultKeyError
 
 from test_api_integration import FakeBrowserManager, HttpClient, _sample_task_payload
 

@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 from .config import ALLOWED_TELEGRAM_HOSTS, LOCAL_HOSTS
 from .privacy import redact_text
 
-log = logging.getLogger("selfhost_helper.telegram")
+log = logging.getLogger("backend.telegram")
 
 
 class ProxyPolicyError(ValueError):

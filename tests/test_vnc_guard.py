@@ -1,8 +1,8 @@
-"""Unit tests for selfhost_helper.vnc_guard."""
+"""Unit tests for backend.vnc_guard."""
 
 from __future__ import annotations
 
-from selfhost_helper import vnc_guard
+from backend import vnc_guard
 
 
 def test_ensure_healthy_x11vnc_noop_when_healthy(monkeypatch) -> None:

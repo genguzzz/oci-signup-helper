@@ -19,7 +19,7 @@ def main() -> int:
         sys.argv = [sys.argv[0], *args[1:]]
         return int(debug_main() or 0)
 
-    from selfhost_helper.__main__ import main as panel_main
+    from backend.__main__ import main as panel_main
 
     return int(panel_main(args) or 0)
 

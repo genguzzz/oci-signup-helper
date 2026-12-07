@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-log = logging.getLogger("selfhost_helper.cache_trim")
+log = logging.getLogger("backend.cache_trim")
 
 IDLE_TRIM_DELAY_SECONDS = 30.0
 MAX_FILES = 50_000

@@ -37,7 +37,7 @@ from . import novnc_assets, vnc_bridge
 if TYPE_CHECKING:
     from .browser_manager import BrowserManager
 
-log = logging.getLogger("selfhost_helper.server")
+log = logging.getLogger("backend.server")
 
 SESSION_COOKIE = "selfhost_session"
 SESSION_TTL_SECONDS = 24 * 3600

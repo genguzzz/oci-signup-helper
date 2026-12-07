@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from selfhost_helper.proxy_pool import PoolError, PoolNotFound, ProxyPool, build_singbox_config, mask_url
-from selfhost_helper.store import EncryptedStateStore
+from backend.proxy_pool import PoolError, PoolNotFound, ProxyPool, build_singbox_config, mask_url
+from backend.store import EncryptedStateStore
 
 PORT_BASE = 26000
 

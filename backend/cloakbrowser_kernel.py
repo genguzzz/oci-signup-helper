@@ -23,7 +23,7 @@ import threading
 import urllib.request
 from pathlib import Path
 
-log = logging.getLogger("selfhost_helper.cloakbrowser")
+log = logging.getLogger("backend.cloakbrowser")
 
 CLOAKBROWSER_REPO = "CloakHQ/CloakBrowser"
 
