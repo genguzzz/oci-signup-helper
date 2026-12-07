@@ -904,6 +904,22 @@ function handleRowMenu(key: string, task: TaskItem) {
   flex-shrink: 0;
 }
 
+/* 始终一行：已选值可收缩截断，搜索输入接在同一行，聚焦时高度不变 */
+.dim-inline :deep(.n-base-selection-tags) {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.dim-inline :deep(.n-base-selection-tag-wrapper) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.dim-inline :deep(.n-base-selection-input-tag) {
+  flex: 1 0 16px;
+  min-width: 16px;
+}
+
 .dim-inline :deep(.dim-tag) {
   max-width: 100%;
 }
