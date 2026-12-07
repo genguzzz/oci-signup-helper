@@ -47,7 +47,7 @@ Edit `.env` and fill in:
 docker compose up -d
 ```
 
-The panel listens on `http://127.0.0.1:8098` (publish it behind nginx/Caddy with HTTPS using `deploy/nginx-panel.conf` as a reference). TigerVNC (Xvnc) + noVNC + Patchright Chromium are bundled inside the image; each browser session gets its own private display that the panel streams over its authenticated `/novnc/` endpoint. The live view scales to the window, reconnects on its own and, on touch devices, adds a text / key strip for typing into the remote page.
+The panel listens on `http://127.0.0.1:8098` (publish it behind nginx/Caddy with HTTPS using `deploy/nginx-panel.conf` as a reference). TigerVNC (Xvnc) + noVNC + Patchright Chromium are bundled inside the image; each browser session gets its own private display that the panel streams over its authenticated `/novnc/` endpoint.
 
 ---
 

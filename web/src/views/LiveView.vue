@@ -45,7 +45,6 @@ import NetworkErrorAlert from '@/components/NetworkErrorAlert.vue'
 import LogTerminal from '@/components/LogTerminal.vue'
 import ScreenshotLightbox from '@/components/ScreenshotLightbox.vue'
 import OpenLinkModal from '@/components/OpenLinkModal.vue'
-import VncControls, { type VncSize } from '@/components/VncControls.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -199,16 +198,6 @@ const lightboxList = computed<ScreenshotMeta[]>(() => {
 })
 
 const vncMounted = ref(false)
-const vncFrameEl = ref<HTMLIFrameElement | null>(null)
-const vncSize = ref<VncSize | null>(null)
-const compactViewport = window.matchMedia('(pointer: coarse), (max-width: 640px)').matches
-// 窄屏按远程画面比例定高，避免缩放后上下大片黑边
-const vncFitRatio = computed<string>(() => {
-  const size = vncSize.value
-  if (!compactViewport || vncFullscreen.value || !size) return ''
-  return `${size.width} / ${size.height}`
-})
-const usesSessionViewer = computed(() => vncSrc.value.includes('/vnc-viewer.html'))
 
 const stableNovncBase = computed(() => {
   return state.browser?.novnc_url || focusedSession.value?.novnc_url || ''
@@ -653,19 +642,11 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
           @zoom-screenshot="openBlockerShot"
         />
 
-        <VncControls
-          v-if="heroTab === 'vnc' && vncMounted && isFocusedActive && usesSessionViewer && state.features.novnc !== false"
-          :key="`ctl-${vncKey}`"
-          :frame="vncFrameEl"
-          @size="vncSize = $event"
-        />
-
         <!-- VNC Viewport (kept mounted with v-show so switching to Screenshots never disconnects VNC) -->
         <div
           v-show="heroTab === 'vnc'"
           class="vnc-frame-wrap"
-          :class="{ 'vnc-frame-wrap--fullscreen': vncFullscreen, 'vnc-frame-wrap--fit': vncFitRatio !== '' }"
-          :style="vncFitRatio ? { aspectRatio: vncFitRatio } : undefined"
+          :class="{ 'vnc-frame-wrap--fullscreen': vncFullscreen }"
         >
           <div v-if="vncFullscreen" class="vnc-fs-close">
             <NButton type="primary" size="small" @click="vncFullscreen = false">
@@ -679,7 +660,6 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
           <iframe
             v-if="vncMounted && vncSrc && state.features.novnc !== false"
             v-show="isFocusedActive"
-            ref="vncFrameEl"
             :key="vncKey"
             :src="vncSrc"
             class="vnc-iframe"

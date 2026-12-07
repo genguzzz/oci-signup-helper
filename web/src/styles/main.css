@@ -236,20 +236,6 @@ body,
   display: block;
 }
 
-@media (pointer: coarse), (max-width: 640px) {
-  .vnc-frame-wrap {
-    min-height: 0;
-    height: min(68vh, 560px);
-    touch-action: none;
-    overscroll-behavior: contain;
-  }
-
-  .vnc-frame-wrap--fit {
-    height: auto;
-    max-height: 68vh;
-  }
-}
-
 /* Responsive grids */
 .card-grid-3 {
   display: grid;
