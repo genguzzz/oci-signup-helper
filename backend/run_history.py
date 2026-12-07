@@ -46,8 +46,34 @@ def address_label(profile: dict[str, Any]) -> str:
     return ", ".join(p for p in parts if p)
 
 
-def run_meta(task: dict[str, Any], *, card_brand: str = "") -> dict[str, str]:
-    """Snapshot the task fields the history page filters on, taken when a run starts."""
+MAX_TAGS = 8
+MAX_TAG_LEN = 24
+
+
+def normalize_tags(raw: Any) -> list[str]:
+    """Clean a task's tags: trimmed, single-spaced, at most MAX_TAGS, case-insensitively unique."""
+    if isinstance(raw, str):
+        raw = raw.replace("，", ",").split(",")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        tag = " ".join(str(item or "").split())[:MAX_TAG_LEN]
+        if tag and tag.lower() not in seen:
+            seen.add(tag.lower())
+            out.append(tag)
+        if len(out) >= MAX_TAGS:
+            break
+    return out
+
+
+def run_meta(task: dict[str, Any], *, card_brand: str = "") -> dict[str, Any]:
+    """Snapshot the task fields the history page filters on, taken when a run starts.
+
+    The task list filters on the same values (see the task view's ``facets``), so both pages
+    group tasks the same way.
+    """
     profile = task.get("profile") or {}
     return {
         "email": str(profile.get("email") or "").strip().lower(),
@@ -59,6 +85,7 @@ def run_meta(task: dict[str, Any], *, card_brand: str = "") -> dict[str, str]:
         "account_type": str(profile.get("account_type") or ""),
         "proxy": proxy_label(str(task.get("proxy_url") or "")),
         "card_brand": str(card_brand or ""),
+        "tags": normalize_tags(task.get("tags")),
     }
 
 
@@ -141,6 +168,7 @@ def summarize_run(run: dict[str, Any], task: dict[str, Any] | None) -> dict[str,
         "account_type": str(meta.get("account_type") or ""),
         "proxy": str(meta.get("proxy") or ""),
         "card_brand": str(meta.get("card_brand") or ""),
+        "tags": normalize_tags(meta.get("tags")),
     }
 
 

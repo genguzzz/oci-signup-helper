@@ -233,11 +233,25 @@ export interface RunSummary {
   account_type: string
   proxy: string
   card_brand: string
+  /** 运行开始时任务上的标签 */
+  tags?: string[]
+}
+
+/** 任务的筛选维度取值，与执行记录同一套口径（后端 run_meta） */
+export interface TaskFacets {
+  email: string
+  address: string
+  country: string
+  home_region: string
+  proxy: string
+  card_brand: string
 }
 
 export interface TaskItem {
   id: string
   name: string
+  tags?: string[]
+  facets?: TaskFacets
   preset_id?: string
   status: string
   detail?: string
@@ -571,6 +585,7 @@ export interface CardImportResult {
 
 export interface TaskPayload {
   name: string
+  tags?: string[]
   preset_id?: string
   profile: TaskProfile
   card_id: string

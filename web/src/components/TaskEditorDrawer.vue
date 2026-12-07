@@ -16,6 +16,7 @@ import { tasksApi } from '@/api/client'
 import { useAppState } from '@/composables/useAppState'
 import type { TaskItem, TaskOptions, TaskProfile, TaskSchedule } from '@/types/api'
 import { defaultOptions, defaultProfile, defaultSchedule } from '@/utils/format'
+import { allTaskTags } from '@/utils/taskFilter'
 import TwoFormFields from './TwoFormFields.vue'
 import ScheduleFields from './ScheduleFields.vue'
 
@@ -37,6 +38,7 @@ const chosenPresetId = ref<string | null>(null)
 
 const form = reactive<{
   name: string
+  tags: string[]
   preset_id: string
   card_id: string
   proxy_url: string
@@ -48,6 +50,7 @@ const form = reactive<{
   schedule: TaskSchedule
 }>({
   name: '',
+  tags: [],
   preset_id: '',
   card_id: '',
   proxy_url: '',
@@ -60,6 +63,10 @@ const form = reactive<{
 })
 
 const isEdit = computed(() => Boolean(props.task?.id))
+
+const tagSelectOptions = computed<SelectOption[]>(() =>
+  allTaskTags(state.tasks).map((t) => ({ label: t, value: t })),
+)
 
 const presetOptions = computed<SelectOption[]>(() =>
   state.presets.map((p) => ({
@@ -75,6 +82,7 @@ watch(
     chosenPresetId.value = null
     if (task) {
       form.name = task.name || ''
+      form.tags = [...(task.tags || [])]
       form.preset_id = task.preset_id || ''
       form.card_id = task.card_id || ''
       form.proxy_url = task.proxy_url ?? ''
@@ -86,6 +94,7 @@ watch(
       Object.assign(form.schedule, defaultSchedule(), task.schedule || {})
     } else {
       form.name = ''
+      form.tags = []
       form.preset_id = ''
       form.card_id = state.cards[0]?.id || ''
       form.proxy_url = state.features.default_proxy || ''
@@ -122,6 +131,7 @@ async function handleSave() {
   try {
     const payload = {
       name: form.name.trim() || `${form.profile.account_name || '新任务'} · ${form.profile.home_region}`,
+      tags: form.tags,
       preset_id: form.preset_id || undefined,
       profile: { ...form.profile },
       card_id: form.card_id,
@@ -167,6 +177,19 @@ async function handleSave() {
               filterable
               placeholder="选择预设快速填充"
               @update:value="applyPreset"
+            />
+          </NFormItem>
+
+          <NFormItem label="标签" class="form-span-2">
+            <NSelect
+              v-model:value="form.tags"
+              :options="tagSelectOptions"
+              multiple
+              filterable
+              tag
+              clearable
+              :max-tag-count="4"
+              placeholder="用于分类筛选，可输入新标签"
             />
           </NFormItem>
         </div>

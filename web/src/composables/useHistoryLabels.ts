@@ -12,6 +12,7 @@ export const OUTCOME_META: Record<Outcome, { label: string; color: string }> = {
 
 export const DIM_LABELS: Record<HistoryDim, string> = {
   outcome: '结果',
+  tag: '标签',
   task: '任务',
   trigger: '触发方式',
   home_region: '主区域',
@@ -57,6 +58,8 @@ export function useHistoryLabels() {
     switch (dim) {
       case 'outcome':
         return OUTCOME_META[key as Outcome]?.label || key
+      case 'tag':
+        return key || '无标签'
       case 'task':
         return taskNames?.get(key) || key
       case 'trigger':

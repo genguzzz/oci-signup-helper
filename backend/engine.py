@@ -40,7 +40,7 @@ from .scheduler import (
     normalize_schedule,
 )
 from ._version import __version__
-from .run_history import MAX_ARCHIVED_RUNS, archive_summary, merge_history, run_meta, summarize_run
+from .run_history import MAX_ARCHIVED_RUNS, archive_summary, merge_history, normalize_tags, run_meta, summarize_run
 from .stage_state import canonical_stage, settle_stage_states
 from .store import EncryptedStateStore
 from .sysinfo import SystemStatus
@@ -1020,6 +1020,11 @@ class TaskEngine:
         out["stage_states"] = dict(task.get("stage_states") or {})
         out["completed_stages"] = list(task.get("completed_stages") or [])
         out["runs"] = [dict(r) for r in (task.get("runs") or [])]
+        out["tags"] = normalize_tags(task.get("tags"))
+        # The values the task list filters on, computed exactly as for the run history page.
+        card = out["card_summary"] or {}
+        facets = run_meta(task, card_brand=str(card.get("brand") or ""))
+        out["facets"] = {k: facets[k] for k in ("email", "address", "country", "home_region", "proxy", "card_brand")}
         return out
 
     def list_tasks(self) -> list[dict[str, Any]]:
@@ -1071,6 +1076,7 @@ class TaskEngine:
         task = {
             "id": secrets.token_hex(6),
             "name": name,
+            "tags": normalize_tags(payload.get("tags") if isinstance(payload, dict) else None),
             "preset_id": preset_id,
             "status": "draft",  # draft | queued | starting | running | paused | awaiting_human | completed | failed | stopped | error
             "detail": "Ready to start",
@@ -1114,6 +1120,8 @@ class TaskEngine:
                 payload, existing=existing
             )
             existing["name"] = name
+            if isinstance(payload, dict) and "tags" in payload:
+                existing["tags"] = normalize_tags(payload.get("tags"))
             existing["preset_id"] = preset_id
             existing["profile"] = profile
             existing["card_id"] = card_id
@@ -1160,6 +1168,7 @@ class TaskEngine:
                 raise NotFoundError(f"task not found: {task_id}")
             payload = {
                 "name": f"{src['name']} (Copy)",
+                "tags": list(src.get("tags") or []),
                 "preset_id": src.get("preset_id", ""),
                 "profile": dict(src["profile"]),
                 "card_id": src.get("card_id", ""),

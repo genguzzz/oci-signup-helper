@@ -34,7 +34,7 @@ import { formatDuration, formatRelativeTime, taskStatusMeta } from '@/utils/form
 import {
   DONE_KEY,
   computeKpis,
-  dimKey,
+  dimKeys,
   filterRuns,
   lastDaysRange,
   pivotRuns,
@@ -68,6 +68,7 @@ const RANGE_PRESETS: Array<{ key: Exclude<RangePreset, 'custom'>; label: string;
 const DEFAULT_PRESET: RangePreset = '30d'
 const FILTER_DIMS: HistoryDim[] = [
   'outcome',
+  'tag',
   'task',
   'trigger',
   'end_stage',
@@ -82,6 +83,7 @@ const FILTER_DIMS: HistoryDim[] = [
 ]
 const PIVOT_DIMS: HistoryDim[] = [
   'task',
+  'tag',
   'home_region',
   'country',
   'email',
@@ -417,8 +419,7 @@ const activeChips = computed(() => {
 function dimOptions(dim: HistoryDim) {
   const counts = new Map<string, number>()
   for (const r of filtered({ except: dim })) {
-    const key = dimKey(r, dim)
-    counts.set(key, (counts.get(key) || 0) + 1)
+    for (const key of dimKeys(r, dim)) counts.set(key, (counts.get(key) || 0) + 1)
   }
   for (const v of dims.value[dim] || []) if (!counts.has(v)) counts.set(v, 0)
   return [...counts.entries()]
@@ -436,6 +437,7 @@ function dimSelectValue(dim: HistoryDim): string[] {
 
 const filterPanelDims: HistoryDim[] = [
   'outcome',
+  'tag',
   'task',
   'home_region',
   'country',

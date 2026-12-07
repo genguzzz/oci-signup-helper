@@ -165,3 +165,41 @@ def test_runs_routes(live_server) -> None:
 
     st, _ = client.json("GET", f"/api/tasks/{tid}/runs/run-missing")
     assert st == 404
+
+
+def test_normalize_tags_trims_dedupes_and_caps() -> None:
+    from backend.run_history import MAX_TAGS, normalize_tags
+
+    assert normalize_tags(["  日区 ", "日区", "Trial  A", "", None]) == ["日区", "Trial A"]
+    assert normalize_tags("akn，gvm, akn") == ["akn", "gvm"]
+    assert normalize_tags(None) == []
+    assert len(normalize_tags([f"t{i}" for i in range(20)])) == MAX_TAGS
+
+
+def test_run_meta_snapshots_task_tags() -> None:
+    from backend.run_history import run_meta
+
+    meta = run_meta({"name": "x", "tags": ["akn", "日区"], "profile": {"email": "A@B.co"}})
+    assert meta["tags"] == ["akn", "日区"]
+    assert meta["email"] == "a@b.co"
+
+
+def test_task_tags_and_facets_match_run_history(tmp_path: Path) -> None:
+    eng, _ = _engine(tmp_path)
+    payload = _sample_task_payload("T1", "t1@example.com", "14085550201", "1 Oak St", "socks5://127.0.0.1:10808")
+    payload["tags"] = ["akn", " 日区 ", "akn"]
+    task = eng.create_task(payload)
+    assert task["tags"] == ["akn", "日区"]
+
+    # An edit that does not mention tags keeps them; one that does replaces them.
+    assert eng.update_task(task["id"], {"name": "T1b"})["tags"] == ["akn", "日区"]
+    view = eng.update_task(task["id"], {"tags": ["gvm"]})
+    assert view["tags"] == ["gvm"]
+    assert eng.clone_task(task["id"])["tags"] == ["gvm"]
+
+    eng.start_task(task["id"])
+    run = eng.list_run_history()[0]
+    assert run["tags"] == ["gvm"]
+    # The task list filters on the same values the history page shows for its runs.
+    for key, value in view["facets"].items():
+        assert run[key] == value, key

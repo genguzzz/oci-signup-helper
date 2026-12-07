@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, reactive, ref } from 'vue'
+import { computed, h, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -11,6 +11,7 @@ import {
   NIcon,
   NInput,
   NModal,
+  NPopover,
   NSelect,
   NSpace,
   NSwitch,
@@ -24,11 +25,13 @@ import {
 import {
   AddOutline,
   BookmarkOutline,
+  CloseOutline,
   CopyOutline,
   CreateOutline,
   DesktopOutline,
   DocumentTextOutline,
   EllipsisHorizontalOutline,
+  FilterOutline,
   LayersOutline,
   PlayOutline,
   SearchOutline,
@@ -38,6 +41,16 @@ import {
 } from '@vicons/ionicons5'
 import { presetsApi, tasksApi } from '@/api/client'
 import { useAppState } from '@/composables/useAppState'
+import { DIM_LABELS, useHistoryLabels } from '@/composables/useHistoryLabels'
+import {
+  TASK_DIMS,
+  allTaskTags,
+  filterTasksByDims,
+  taskDimCounts,
+  toggleTaskDim,
+  type TaskDim,
+  type TaskDims,
+} from '@/utils/taskFilter'
 import type { TaskItem, TaskSchedule } from '@/types/api'
 import {
   defaultSchedule,
@@ -65,7 +78,65 @@ const {
   proxyDisplayName,
 } = useAppState()
 
+const { dimValueLabel } = useHistoryLabels()
+
 const statusTab = ref('all')
+
+// 标签与维度筛选（口径同执行记录），记在本机
+const DIMS_KEY = 'sh_task_dims'
+// 选择器里用 ~ 表示空值（无标签、直连等）
+const EMPTY_TOKEN = '~'
+function loadDims(): TaskDims {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DIMS_KEY) || '{}')
+    return raw && typeof raw === 'object' ? (raw as TaskDims) : {}
+  } catch {
+    return {}
+  }
+}
+const dims = ref<TaskDims>(loadDims())
+watch(dims, (v) => localStorage.setItem(DIMS_KEY, JSON.stringify(v)), { deep: true })
+
+const dimFilterCount = computed(() => Object.values(dims.value).flat().length)
+const tagOptions = computed(() => allTaskTags(state.tasks))
+
+function toggleDim(dim: TaskDim, value: string) {
+  dims.value = toggleTaskDim(dims.value, dim, value)
+}
+
+function dimOptions(dim: TaskDim): SelectOption[] {
+  const counts = new Map(taskDimCounts(filterTasksByDims(state.tasks, dims.value, dim), dim))
+  for (const v of dims.value[dim] || []) if (!counts.has(v)) counts.set(v, 0)
+  return [...counts.entries()].map(([key, n]) => ({
+    label: `${dimValueLabel(dim, key)}  ·  ${n}`,
+    value: key === '' ? EMPTY_TOKEN : key,
+  }))
+}
+
+function dimSelectValue(dim: TaskDim): string[] {
+  return (dims.value[dim] || []).map((v) => (v === '' ? EMPTY_TOKEN : v))
+}
+
+function onDimSelect(dim: TaskDim, values: string[]) {
+  const next = { ...dims.value }
+  const clean = values.map((v) => (v === EMPTY_TOKEN ? '' : v))
+  if (clean.length) next[dim] = clean
+  else delete next[dim]
+  dims.value = next
+}
+
+/** 标签之外的已选条件，显示成可移除的小块 */
+const dimChips = computed(() =>
+  TASK_DIMS.filter((d) => d !== 'tag').flatMap((dim) =>
+    (dims.value[dim] || []).map((value) => ({
+      id: `${dim}:${value}`,
+      text: `${DIM_LABELS[dim]}：${dimValueLabel(dim, value)}`,
+      clear: () => toggleDim(dim, value),
+    })),
+  ),
+)
+
+const dimFilteredTasks = computed(() => filterTasksByDims(state.tasks, dims.value))
 // 执行记录页「打开任务」会带上 ?q=任务名
 const search = ref(String(route.query.q || ''))
 const editorOpen = ref(false)
@@ -108,7 +179,7 @@ function isTaskActive(task: TaskItem): boolean {
 }
 
 const counts = computed(() => {
-  const all = state.tasks
+  const all = dimFilteredTasks.value
   return {
     all: all.length,
     running: all.filter((t) => isActiveSessionStatus(effectiveStatus(t)) || t.status === 'queued').length,
@@ -128,7 +199,7 @@ const filterPills = computed(() => [
 
 const filteredTasks = computed(() => {
   const q = search.value.trim().toLowerCase()
-  return state.tasks.filter((t) => {
+  return dimFilteredTasks.value.filter((t) => {
     const st = effectiveStatus(t)
     if (statusTab.value === 'running' && !(isActiveSessionStatus(st) || st === 'queued')) {
       return false
@@ -150,6 +221,7 @@ const filteredTasks = computed(() => {
         t.profile?.home_region,
         t.profile?.first_name,
         t.profile?.last_name,
+        ...(t.tags || []),
       ]
         .filter(Boolean)
         .join(' ')
@@ -395,6 +467,33 @@ function handleRowMenu(key: string, task: TaskItem) {
       </div>
 
       <NSpace :size="8" align="center" wrap>
+        <NPopover trigger="click" placement="bottom-end" :show-arrow="false">
+          <template #trigger>
+            <NButton size="small" secondary :type="dimFilterCount ? 'primary' : 'default'">
+              <template #icon>
+                <NIcon :component="FilterOutline" />
+              </template>
+              筛选<span v-if="dimFilterCount" class="mono">&nbsp;{{ dimFilterCount }}</span>
+            </NButton>
+          </template>
+          <div class="dim-grid">
+            <label v-for="dim in TASK_DIMS" :key="dim" class="dim-grid__item">
+              <span>{{ DIM_LABELS[dim] }}</span>
+              <NSelect
+                size="small"
+                multiple
+                filterable
+                clearable
+                max-tag-count="responsive"
+                placeholder="不限"
+                :options="dimOptions(dim)"
+                :value="dimSelectValue(dim)"
+                @update:value="(v: string[]) => onDimSelect(dim, v)"
+              />
+            </label>
+          </div>
+        </NPopover>
+
         <NInput
           v-model:value="search"
           size="small"
@@ -428,11 +527,33 @@ function handleRowMenu(key: string, task: TaskItem) {
       </NSpace>
     </div>
 
+    <!-- 标签快捷筛选 + 其它已选条件 -->
+    <div v-if="tagOptions.length || dimChips.length" class="tag-bar">
+      <button
+        v-for="tag in tagOptions"
+        :key="tag"
+        type="button"
+        class="tag-pill"
+        :class="{ 'tag-pill--on': dims.tag?.includes(tag) }"
+        @click="toggleDim('tag', tag)"
+      >
+        # {{ tag }}
+      </button>
+      <span v-for="chip in dimChips" :key="chip.id" class="dim-chip">
+        {{ chip.text }}
+        <button type="button" class="dim-chip__x" :aria-label="`移除 ${chip.text}`" @click="chip.clear()">
+          <NIcon :component="CloseOutline" :size="12" />
+        </button>
+      </span>
+      <button v-if="dimFilterCount" type="button" class="tag-bar__clear" @click="dims = {}">清除筛选</button>
+    </div>
+
     <!-- Clean Task List -->
     <div v-if="filteredTasks.length === 0" class="sh-panel empty-box">
-      <NEmpty description="暂无匹配的任务">
+      <NEmpty :description="dimFilterCount ? '没有符合筛选条件的任务' : '暂无匹配的任务'">
         <template #extra>
-          <NButton type="primary" size="small" @click="openCreate">新建任务</NButton>
+          <NButton v-if="dimFilterCount" size="small" @click="dims = {}">清除筛选</NButton>
+          <NButton v-else type="primary" size="small" @click="openCreate">新建任务</NButton>
         </template>
       </NEmpty>
     </div>
@@ -443,6 +564,18 @@ function handleRowMenu(key: string, task: TaskItem) {
           <!-- Line 1: Name + Status + Stage/Blocker + Schedule pill -->
           <div class="task-line-1">
             <span class="task-name">{{ task.name }}</span>
+
+            <button
+              v-for="tag in task.tags || []"
+              :key="tag"
+              type="button"
+              class="task-tag"
+              :class="{ 'task-tag--on': dims.tag?.includes(tag) }"
+              :title="`按标签 ${tag} 筛选`"
+              @click="toggleDim('tag', tag)"
+            >
+              # {{ tag }}
+            </button>
 
             <NTag :type="taskStatusMeta(effectiveStatus(task)).type" size="tiny" round :bordered="false">
               {{ taskStatusMeta(effectiveStatus(task)).label }}
@@ -677,6 +810,116 @@ function handleRowMenu(key: string, task: TaskItem) {
 .filter-count {
   font-size: 11px;
   opacity: 0.75;
+}
+
+.dim-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 240px);
+  gap: var(--sh-space-3) var(--sh-space-4);
+  padding: var(--sh-space-2) var(--sh-space-1);
+}
+
+.dim-grid__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--sh-text-muted);
+}
+
+.tag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--sh-space-3);
+}
+
+.tag-pill,
+.task-tag {
+  height: 24px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sh-text-muted);
+  background: var(--sh-surface-subtle);
+  border: 1px solid var(--sh-border);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color var(--sh-dur-fast) var(--sh-ease), color var(--sh-dur-fast) var(--sh-ease),
+    border-color var(--sh-dur-fast) var(--sh-ease);
+}
+
+.tag-pill:hover,
+.task-tag:hover {
+  color: var(--sh-text);
+}
+
+.tag-pill--on,
+.task-tag--on {
+  color: var(--sh-text);
+  background: var(--sh-accent-soft);
+  border-color: transparent;
+}
+
+.task-tag {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.dim-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px 0 10px;
+  font-size: 12px;
+  color: var(--sh-text);
+  background: var(--sh-accent-soft);
+  border-radius: 999px;
+}
+
+.dim-chip__x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--sh-text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.dim-chip__x:hover {
+  color: var(--sh-text);
+  background: var(--sh-surface-hover);
+}
+
+.tag-bar__clear {
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sh-text-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.tag-bar__clear:hover {
+  color: var(--sh-bad);
+}
+
+@media (max-width: 768px) {
+  .dim-grid {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(320px, calc(100vw - 48px));
+    max-height: 60vh;
+    overflow-y: auto;
+  }
 }
 
 .empty-box {

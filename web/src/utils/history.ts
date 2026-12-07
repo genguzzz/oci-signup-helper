@@ -8,6 +8,7 @@ export const OUTCOMES: Outcome[] = ['completed', 'failed', 'stopped', 'active']
 /** 可透视 / 可筛选的维度；outcome 只用于筛选与堆叠，不作为透视行 */
 export type HistoryDim =
   | 'outcome'
+  | 'tag'
   | 'task'
   | 'trigger'
   | 'home_region'
@@ -128,8 +129,16 @@ export function lastDaysRange(days: number, nowMs: number = Date.now()): History
   return { from: addLocalDays(end, -days), to: end }
 }
 
+/** 一条运行在某维度上的所有取值；只有标签会有多个，没有标签记为 '' */
+export function dimKeys(run: RunSummary, dim: HistoryDim): string[] {
+  if (dim === 'tag') return run.tags?.length ? run.tags : ['']
+  return [dimKey(run, dim)]
+}
+
 export function dimKey(run: RunSummary, dim: HistoryDim): string {
   switch (dim) {
+    case 'tag':
+      return run.tags?.[0] || ''
     case 'outcome':
       return runOutcome(run.status)
     case 'task':
@@ -183,6 +192,7 @@ function matchesQuery(run: RunSummary, query: string): boolean {
     run.email,
     run.address,
     run.proxy,
+    ...(run.tags || []),
   ]
     .join(' ')
     .toLowerCase()
@@ -196,7 +206,7 @@ export function filterRuns(runs: RunSummary[], filter: HistoryFilter): RunSummar
   return runs.filter((run) => {
     if (!inRange(run, filter.range)) return false
     for (const [dim, values] of dimEntries) {
-      if (!values?.includes(dimKey(run, dim))) return false
+      if (!dimKeys(run, dim).some((k) => values?.includes(k))) return false
     }
     return matchesQuery(run, filter.query)
   })
@@ -291,16 +301,18 @@ function findBucket(buckets: TimeBucket[], t: number): TimeBucket | undefined {
 export function pivotRuns(runs: RunSummary[], dim: HistoryDim): PivotRow[] {
   const groups = new Map<string, { counts: OutcomeCounts; durations: number[]; total: number }>()
   for (const run of runs) {
-    const key = dimKey(run, dim)
-    let group = groups.get(key)
-    if (!group) {
-      group = { counts: emptyCounts(), durations: [], total: 0 }
-      groups.set(key, group)
+    // 多标签的运行在每个标签下各计一次
+    for (const key of dimKeys(run, dim)) {
+      let group = groups.get(key)
+      if (!group) {
+        group = { counts: emptyCounts(), durations: [], total: 0 }
+        groups.set(key, group)
+      }
+      const outcome = runOutcome(run.status)
+      group.counts[outcome] += 1
+      group.total += 1
+      if (outcome === 'completed' && typeof run.duration_ms === 'number') group.durations.push(run.duration_ms)
     }
-    const outcome = runOutcome(run.status)
-    group.counts[outcome] += 1
-    group.total += 1
-    if (outcome === 'completed' && typeof run.duration_ms === 'number') group.durations.push(run.duration_ms)
   }
   const rows: PivotRow[] = [...groups.entries()].map(([key, g]) => ({
     key,
