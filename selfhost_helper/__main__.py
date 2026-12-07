@@ -10,7 +10,7 @@ import sys
 import threading
 
 from . import __version__
-from .browser_manager import BrowserManager
+from .browser_manager import NOVNC_TASK_PLACEHOLDER, BrowserManager
 from .cards import CardVault, CardVaultError
 from .config import load_config
 from .engine import TaskEngine
@@ -20,6 +20,7 @@ from .resources import ResourceVault
 from .server import AssistantHTTPServer
 from .store import EncryptedStateStore, VaultKeyError
 from .telegram_bot import TelegramBot, TelegramClient
+from .display_pool import DisplayPool
 from .vnc_guard import ensure_healthy_x11vnc
 
 
@@ -112,14 +113,18 @@ def main(argv: list[str] | None = None) -> int:
                 "hCaptcha solver disabled; the challenge waits for the human"
             )
 
+        session_mode = cfg.display_mode == "session" and not cfg.browser_headless
+        display_pool = DisplayPool(cfg.runtime_dir) if session_mode else None
+        viewer = "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"
         browser = BrowserManager(
             proxy_url=cfg.browser_proxy_url,
             novnc_url=(
-                "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000"
-                "&quality=6&compression=2&path=novnc/websockify"
-                if cfg.novnc_url
-                else ""
+                f"{viewer}&path=novnc/websockify/{NOVNC_TASK_PLACEHOLDER}"
+                if session_mode
+                else f"{viewer}&path=novnc/websockify" if cfg.novnc_url else ""
             ),
+            display_pool=display_pool,
+            operator_idle_seconds=cfg.operator_idle_minutes * 60,
             display=cfg.novnc_display,
             headless=cfg.browser_headless,
             browser_kernel=cfg.browser_kernel,
@@ -153,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         bot.start()
 
     engine.start_reaper()
-    if cfg.novnc_url and cfg.novnc_display:
+    if cfg.novnc_url and cfg.novnc_display and not (browser and browser.display_pool):
         ensure_healthy_x11vnc(cfg.novnc_display)
     httpd = AssistantHTTPServer(cfg, engine, store.session_secret, browser=browser)
 
@@ -165,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         engine.stop_reaper()
         httpd.close_streams()
         if browser:
-            browser.stop()
+            browser.shutdown()
         threading.Thread(target=httpd.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, _shutdown)
@@ -177,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg.listen_port,
         cfg.mailhub_enabled,
         cfg.captcha_solver_active,
-        bool(cfg.novnc_url),
+        "per-session" if browser and browser.display_pool else bool(cfg.novnc_url),
         cfg.browser_kernel,
         cfg.browser_proxy_url or "direct",
     )
@@ -186,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         httpd.close_streams()
         if browser:
-            browser.stop()
+            browser.shutdown()
         if bot:
             bot.stop()
         engine.stop_reaper()

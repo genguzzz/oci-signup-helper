@@ -13,11 +13,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .browser_engine import ACTIVE_STATUSES, FormSession, _make_initial_stage_states
+from .display_pool import DisplayPool, VirtualDisplay
 
 log = logging.getLogger("selfhost_helper.browser_manager")
 
 MAX_TRACKED_SESSIONS = 20
 MAX_SESSIONS_SNAPSHOT = 10
+NOVNC_TASK_PLACEHOLDER = "{task}"
 
 
 class BrowserManager:
@@ -41,6 +43,8 @@ class BrowserManager:
         playwright_factory: Callable[[], Any] | None = None,
         wait_scale: float = 1.0,
         max_concurrent: int = 4,
+        display_pool: DisplayPool | None = None,
+        operator_idle_seconds: int = 1800,
     ) -> None:
         self.proxy_url = proxy_url
         self.novnc_url = novnc_url
@@ -57,6 +61,8 @@ class BrowserManager:
         self._playwright_factory = playwright_factory
         self._wait_scale = wait_scale
         self.max_concurrent = max(1, int(max_concurrent))
+        self.display_pool = display_pool
+        self.operator_idle_seconds = operator_idle_seconds
         self._sessions: dict[str, FormSession] = {}
         self._focused_task_id: str = ""
         self._lock = threading.RLock()
@@ -135,7 +141,7 @@ class BrowserManager:
             "stage_states": _make_initial_stage_states(),
             "blocker": None,
             "screenshots": [],
-            "novnc_url": self.novnc_url,
+            "novnc_url": "" if NOVNC_TASK_PLACEHOLDER in self.novnc_url else self.novnc_url,
             "display": self.display,
             "proxy_url": self.proxy_url,
             "filled_fields": [],
@@ -159,6 +165,27 @@ class BrowserManager:
             if self._sessions:
                 return list(self._sessions.values())[-1]
             return None
+
+    @staticmethod
+    def _holds_slot(sess: FormSession) -> bool:
+        """Working sessions, plus stopped ones whose thread has not exited yet."""
+        return sess.state.status in ACTIVE_STATUSES or (sess.stop_requested and sess.is_alive)
+
+    def _reserve_slot(self, task_id: str) -> None:
+        """Make room for task_id: close idle keep-alive browsers (oldest first) if the limit is reached."""
+        with self._lock:
+            others = {tid: s for tid, s in self._sessions.items() if tid != task_id}
+            held = sum(1 for s in others.values() if self._holds_slot(s))
+            if held >= self.max_concurrent:
+                raise RuntimeError(f"maximum concurrent browser sessions ({self.max_concurrent}) reached")
+            lingering = sorted(
+                (s for s in others.values() if s.is_alive and not self._holds_slot(s)),
+                key=lambda s: str(s.state.updated_at or ""),
+            )
+            excess = held + len(lingering) + 1 - self.max_concurrent
+        for sess in lingering[: max(0, excess)]:
+            log.info("closing kept-alive browser of task %s to free a slot", sess.task_id[:6])
+            sess.stop()
 
     def _prune_old_sessions_unlocked(self) -> None:
         if len(self._sessions) <= MAX_TRACKED_SESSIONS:
@@ -186,16 +213,8 @@ class BrowserManager:
         start_stage: str = "",
         run_id: str = "",
     ) -> dict[str, Any]:
+        self._reserve_slot(task_id)
         with self._lock:
-            other_active = sum(
-                1
-                for tid, sess in self._sessions.items()
-                if tid != task_id and sess.state.status in ACTIVE_STATUSES
-            )
-            if other_active >= self.max_concurrent:
-                raise RuntimeError(
-                    f"maximum concurrent browser sessions ({self.max_concurrent}) reached"
-                )
             old = self._sessions.pop(task_id, None)
 
         if old is not None:
@@ -214,7 +233,7 @@ class BrowserManager:
             card=card,
             options=options,
             proxy_url=effective_proxy,
-            novnc_url=self.novnc_url,
+            novnc_url=self.novnc_url.replace(NOVNC_TASK_PLACEHOLDER, task_id),
             display=self.display,
             headless=self.headless,
             browser_kernel=self.browser_kernel,
@@ -230,14 +249,12 @@ class BrowserManager:
             mail=self._mail,
             playwright_factory=self._playwright_factory,
             wait_scale=self._wait_scale,
+            display_pool=self.display_pool,
+            operator_idle_seconds=self.operator_idle_seconds,
         )
         with self._lock:
-            other_active = sum(
-                1
-                for tid, sess in self._sessions.items()
-                if tid != task_id and sess.state.status in ACTIVE_STATUSES
-            )
-            if other_active >= self.max_concurrent:
+            held = sum(1 for tid, s in self._sessions.items() if tid != task_id and self._holds_slot(s))
+            if held >= self.max_concurrent:
                 raise RuntimeError(
                     f"maximum concurrent browser sessions ({self.max_concurrent}) reached"
                 )
@@ -248,6 +265,18 @@ class BrowserManager:
             self._focused_task_id = task_id
             self._prune_old_sessions_unlocked()
         return session.start()
+
+    def vnc_display(self, task_id: str) -> VirtualDisplay | None:
+        """The live display of task_id's browser (restarting a dead x11vnc), or None."""
+        if self.display_pool is None or not task_id:
+            return None
+        return self.display_pool.ensure_vnc(task_id)
+
+    def shutdown(self) -> None:
+        """Stop every session and release every display (process exit)."""
+        self.stop()
+        if self.display_pool is not None:
+            self.display_pool.close_all()
 
     def owns_current_thread(self) -> bool:
         """True when called from one of the sessions' own worker threads."""

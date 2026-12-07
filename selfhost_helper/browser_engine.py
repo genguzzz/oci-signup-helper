@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 from . import captcha_solver as cs
 from .catalog import CARD_BRANDS, country_defaults, region_search_query
 from .cloakbrowser_kernel import cloakbrowser_launch_options, ensure_cloakbrowser_binary
+from .display_pool import DisplayPool, VirtualDisplay
 from .mcp_captcha import BrowserCommandQueue
 from .net_errors import parse_network_error, should_inspect_response
 from .targets import site_agreement_label, site_done_host, site_page_url, site_welcome_marker
@@ -66,6 +67,8 @@ STAGES: tuple[str, ...] = (
 )
 
 ACTIVE_STATUSES = ("starting", "running", "awaiting_human", "paused")
+STOP_JOIN_SECONDS = 8.0
+FORCED_STOP_JOIN_SECONDS = 10.0
 
 
 def _validate_debug_goto_url(raw_url: str) -> str:
@@ -350,6 +353,8 @@ class FormSession:
         keep_alive_seconds: int = 900,
         playwright_factory: Callable[[], Any] | None = None,
         wait_scale: float = 1.0,
+        display_pool: DisplayPool | None = None,
+        operator_idle_seconds: int = 1800,
     ) -> None:
         cleaned_start = (start_stage or "").strip()
         if cleaned_start and cleaned_start not in STAGES:
@@ -379,6 +384,11 @@ class FormSession:
         self.keep_alive_seconds = max(0, int(keep_alive_seconds))
         self._playwright_factory = playwright_factory or _load_playwright
         self._wait_scale = max(0.0, float(wait_scale))
+        self._display_pool = display_pool if not headless else None
+        self._display_handle: VirtualDisplay | None = None
+        self.operator_idle_seconds = max(0, int(operator_idle_seconds))
+        self._last_operator_at = time.monotonic()
+        self._idle_released = False
 
         stage_states = _make_initial_stage_states()
         start_idx = STAGES.index(self.start_stage)
@@ -428,6 +438,30 @@ class FormSession:
     def is_alive(self) -> bool:
         t = self._thread
         return bool(t is not None and t.is_alive())
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop_event.is_set()
+
+    @property
+    def vnc_socket(self) -> Path | None:
+        disp = self._display_handle
+        return disp.vnc_socket if disp is not None else None
+
+    def note_operator_activity(self) -> None:
+        self._last_operator_at = time.monotonic()
+
+    def note_vnc_input(self) -> None:
+        disp = self._display_handle
+        if disp is not None:
+            disp.note_input()
+
+    def _operator_idle_seconds(self) -> float:
+        last = self._last_operator_at
+        disp = self._display_handle
+        if disp is not None:
+            last = max(last, disp.last_input_at)
+        return time.monotonic() - last
 
     @property
     def worker_thread(self) -> threading.Thread | None:
@@ -596,6 +630,7 @@ class FormSession:
         return self.snapshot()
 
     def pause(self) -> dict[str, Any]:
+        self.note_operator_activity()
         with self._lock:
             if self.state.status in ("paused", "awaiting_human", "stopped", "completed", "failed", "closed"):
                 return self.snapshot()
@@ -605,6 +640,7 @@ class FormSession:
         return self.snapshot()
 
     def resume(self, advance: bool = False) -> dict[str, Any]:
+        self.note_operator_activity()
         with self._lock:
             self._pause_event.clear()
             self._pending_action = ("resume", bool(advance))
@@ -614,6 +650,7 @@ class FormSession:
         return self.snapshot()
 
     def retry_stage(self, stage_id: str = "") -> dict[str, Any]:
+        self.note_operator_activity()
         with self._lock:
             target = (stage_id or "").strip() or self.state.current_stage or STAGES[0]
             if target not in STAGES:
@@ -626,6 +663,7 @@ class FormSession:
         return self.snapshot()
 
     def skip_stage(self, stage_id: str = "") -> dict[str, Any]:
+        self.note_operator_activity()
         with self._lock:
             target = (stage_id or "").strip() or self.state.current_stage or STAGES[0]
             if target not in STAGES:
@@ -637,26 +675,47 @@ class FormSession:
         return self.snapshot()
 
     def stop(self) -> dict[str, Any]:
+        """Stop the session and make sure its browser and display are gone.
+
+        <p>The worker thread normally exits within a few seconds. If it is stuck in a
+        long browser call, the session's display is torn down: Chromium exits with its
+        X server, the pending call fails and the thread unwinds. A thread that is still
+        alive keeps counting against the concurrency limit (see BrowserManager).</p>
+        """
         self._stop_event.set()
         self._pause_event.clear()
         self._manual_link_event.set()
         self._control_event.set()
         t = self._thread
         if t and t.is_alive() and t is not threading.current_thread():
-            t.join(timeout=8.0)
+            t.join(timeout=STOP_JOIN_SECONDS * self._join_scale())
+            if t.is_alive():
+                log.warning("session %s did not stop in time; killing its browser", self.task_id[:6])
+                self._force_release()
+                t.join(timeout=FORCED_STOP_JOIN_SECONDS * self._join_scale())
         with self._lock:
-            if self.state.status not in ("completed", "failed", "stopped"):
+            if self.state.status not in ("completed", "failed", "stopped", "error"):
                 self.state.status = "stopped"
                 self.state.detail = "Stopped by operator"
             self.state.updated_at = _utc_iso()
         self._notify_state()
         return self.snapshot()
 
+    def _join_scale(self) -> float:
+        return 1.0 if self._wait_scale >= 1.0 else max(0.05, self._wait_scale)
+
+    def _force_release(self) -> None:
+        """Tear down this session's display from outside its thread; Chromium exits with it."""
+        disp = self._display_handle
+        if disp is not None and self._display_pool is not None:
+            self._display_pool.release(self.task_id, expected=disp)
+
     def close(self) -> dict[str, Any]:
         """Alias for stop() retained for backwards compatibility."""
         return self.stop()
 
     def provide_verification_link(self, url: str) -> bool:
+        self.note_operator_activity()
         cleaned = (url or "").strip()
         if not cleaned:
             return False
@@ -1083,6 +1142,7 @@ class FormSession:
 
     def debug_action(self, payload: dict[str, Any], timeout: float = 35.0) -> dict[str, Any]:
         """Run a native Playwright live-debugging action on the browser thread."""
+        self.note_operator_activity()
         t = self._thread
         if t is threading.current_thread():
             return self._debug_action_on_thread(payload)
@@ -1350,9 +1410,19 @@ class FormSession:
         try:
             self._drive()
         except _SessionStopped:
-            self._set(status="stopped", detail="Session stopped by operator")
-            self._emit("info", "Browser session stopped cleanly")
+            if self._idle_released:
+                minutes = max(1, self.operator_idle_seconds // 60)
+                self._set(status="stopped", detail=f"Released after {minutes} min without operator activity")
+                self._emit("warn", f"Browser and display released after {minutes} min without operator activity")
+            else:
+                self._set(status="stopped", detail="Session stopped by operator")
+                self._emit("info", "Browser session stopped cleanly")
         except Exception as exc:
+            if self._stop_event.is_set():
+                # Expected: stop() tore the display down under a stuck browser call.
+                self._set(status="stopped", detail="Session stopped by operator (browser force-closed)")
+                self._emit("warn", f"Browser force-closed during stop: {str(exc)[:160]}")
+                return
             log.exception("Browser session crashed")
             err = str(exc)[:300] or exc.__class__.__name__
             self._set(status="error", error=err, detail=f"Browser launch/session error: {err[:140]}")
@@ -1436,10 +1506,19 @@ class FormSession:
         return current_idx
 
     def _wait_for_operator(self, page: Any, current_idx: int, stage_id: str) -> int:
-        """Interactive wait loop while paused or awaiting human intervention."""
+        """Interactive wait loop while paused or awaiting human intervention.
+
+        <p>A session nobody touches for operator_idle_seconds (control actions, debug
+        actions, or keyboard/mouse input through the live view) is released so a
+        forgotten blocker cannot hold a browser, a display, and a slot forever.</p>
+        """
+        self.note_operator_activity()
         while not self._stop_event.is_set():
             self._commands.serve(idle=0.1)
             if self._stop_event.is_set():
+                raise _SessionStopped()
+            if self.operator_idle_seconds and self._operator_idle_seconds() > self.operator_idle_seconds:
+                self._idle_released = True
                 raise _SessionStopped()
 
             action: tuple[str, Any] | None = None
@@ -1625,6 +1704,21 @@ class FormSession:
         )
 
     def _drive(self) -> None:
+        """Own the session's display for exactly the lifetime of its browser."""
+        disp: VirtualDisplay | None = None
+        if self._display_pool is not None:
+            disp = self._display_pool.acquire(self.task_id)
+            self._display_handle = disp
+            self.display = disp.name
+            self._set(display=disp.name)
+        try:
+            self._drive_browser()
+        finally:
+            if disp is not None and self._display_pool is not None:
+                self._display_pool.release(self.task_id, expected=disp)
+            self._display_handle = None
+
+    def _drive_browser(self) -> None:
         sync_playwright = self._playwright_factory()
 
         self._set(status="starting", detail="Launching Chromium browser")

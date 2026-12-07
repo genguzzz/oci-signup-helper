@@ -30,6 +30,7 @@ from .engine import ConflictError, NotFoundError, TaskEngine, ValidationError
 from .privacy import ProhibitedDataError
 from .resources import ResourceError, ResourceNotFoundError
 from .scheduler import ScheduleError
+from . import vnc_bridge
 
 if TYPE_CHECKING:
     from .browser_manager import BrowserManager
@@ -45,6 +46,7 @@ WEB_DIST_DIR = _BUNDLE_ROOT / "web" / "dist"
 SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 WS_KEY_RE = re.compile(r"^[A-Za-z0-9+/=]{16,64}$")
 WS_VERSION_RE = re.compile(r"^\d{1,3}$")
+SESSION_WS_RE = re.compile(r"^/novnc(?:/novnc)?/websockify/([A-Za-z0-9_-]{1,64})$")
 WS_PROTO_RE = re.compile(r"^[A-Za-z0-9_., -]{1,128}$")
 SESSION_ID_RE = re.compile(r"^[0-9a-f]{24}$")
 MAX_SSE_CLIENTS = 32
@@ -1003,6 +1005,10 @@ class RequestHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ noVNC proxy
 
     def _proxy_novnc(self, path: str, query: str) -> None:
+        browser = self.server.browser
+        if browser is not None and getattr(browser, "display_pool", None) is not None:
+            self._serve_session_novnc(path)
+            return
         parsed = urllib.parse.urlparse(self.server.cfg.novnc_url or "")
         if not parsed.hostname:
             self._send_error_json(503, "noVNC is not configured")
@@ -1072,6 +1078,96 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _serve_session_novnc(self, path: str) -> None:
+        """Per-session mode: noVNC static files from disk, WebSocket bridged to the session's unix socket."""
+        ws = SESSION_WS_RE.match(path)
+        if (self.headers.get("Upgrade") or "").strip().lower() == "websocket":
+            if ws is None:
+                self._send_error_json(400, "invalid WebSocket upgrade target")
+                return
+            if not self._check_same_origin(require_origin=True):
+                return
+            self._bridge_session_vnc(ws.group(1))
+            return
+        root = self.server.cfg.novnc_web_root
+        rel = urllib.parse.unquote(path[len("/novnc"):]).lstrip("/") or "vnc.html"
+        try:
+            base = root.resolve(strict=True)
+            target = (base / rel).resolve(strict=True)
+            target.relative_to(base)
+            if not target.is_file():
+                raise FileNotFoundError(rel)
+            st = target.stat()
+        except (OSError, ValueError):
+            self._send_error_json(404, "not found")
+            return
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self._security_headers(allow_novnc=True)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        body = target.read_bytes()
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if target.suffix == ".js":
+            ctype = "text/javascript"
+        self.send_response(200)
+        self._security_headers(allow_novnc=True)
+        self.send_header("Content-Type", ctype)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _bridge_session_vnc(self, task_id: str) -> None:
+        self.close_connection = True
+        ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+        offered = [p.strip() for p in (self.headers.get("Sec-WebSocket-Protocol") or "").split(",") if p.strip()]
+        if not WS_KEY_RE.match(ws_key) or (self.headers.get("Sec-WebSocket-Version") or "").strip() != "13":
+            self._send_error_json(400, "invalid WebSocket upgrade headers")
+            return
+        try:
+            disp = self.server.browser.vnc_display(task_id)
+        except Exception:
+            log.exception("vnc display lookup failed for %s", task_id[:6])
+            disp = None
+        if disp is None:
+            self._send_error_json(404, "no live browser display for this task")
+            return
+        vnc = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            vnc.settimeout(5)
+            vnc.connect(str(disp.vnc_socket))
+        except OSError:
+            vnc.close()
+            self._send_error_json(502, "VNC display unavailable")
+            return
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        lines = [
+            "HTTP/1.1 101 Switching Protocols",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Accept: {vnc_bridge.accept_key(ws_key)}",
+        ]
+        if "binary" in offered:
+            lines.append("Sec-WebSocket-Protocol: binary")
+        try:
+            self.connection.settimeout(None)
+            self.connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin1"))
+            vnc_bridge.relay(
+                self.connection, self.rfile, vnc, on_input=disp.note_input, stopping=self.server.streams_closed
+            )
+        except OSError:
+            pass
+        finally:
+            vnc.close()
 
     def _tunnel_websocket(self, host: str, port: int, target: str) -> None:
         """Low-latency bidirectional WebSocket TCP tunnel for noVNC websockify."""

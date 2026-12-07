@@ -1655,7 +1655,7 @@ class TaskEngine:
                 "captcha_solver": self.cfg.captcha_solver_active,
                 "captcha_provider": self.cfg.captcha_api_provider if self.cfg.captcha_solver_active else "",
                 "captcha_model": self.cfg.captcha_model if self.cfg.captcha_solver_active else "",
-                "novnc": bool(self.cfg.novnc_url),
+                "novnc": bool(self.cfg.novnc_url) or bool(getattr(self._browser, "display_pool", None)),
                 "telegram": self.cfg.telegram_enabled,
                 "default_proxy": self.cfg.browser_proxy_url,
                 "scheduler": True,

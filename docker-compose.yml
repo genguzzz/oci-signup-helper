@@ -59,6 +59,8 @@ services:
       SELFHOST_CAPTCHA_SOLVE: "${SELFHOST_CAPTCHA_SOLVE:-true}"
 
       # Embedded noVNC virtual display
+      # One private display per browser session, bridged by the panel; "shared" restores the :99 + 5900/6080 layout.
+      SELFHOST_DISPLAY_MODE: "session"
       SELFHOST_NOVNC_EMBEDDED: "true"
       SELFHOST_NOVNC_URL: "http://127.0.0.1:6080/vnc.html"
       SELFHOST_NOVNC_DISPLAY: ":99"

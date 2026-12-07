@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -68,6 +69,12 @@ class Config:
     captcha_max_rounds: int
     captcha_solve_enabled: bool
     allow_non_local: bool = False
+    # "session": one private Xvfb + x11vnc per browser session, bridged by the panel (no VNC ports).
+    # "shared": legacy single display (SELFHOST_NOVNC_DISPLAY) behind an external websockify.
+    display_mode: str = "shared"
+    novnc_web_root: Path = Path("/usr/share/novnc")
+    runtime_dir: Path = Path("/tmp/selfhost-run")
+    operator_idle_minutes: int = 30
     proxy_presets_raw: str = ""
 
     @property
@@ -306,7 +313,17 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
         novnc = f"{parsed_novnc.scheme}://{novnc_host}:{novnc_port}{parsed_novnc.path or ''}"
     novnc_display = env.get("SELFHOST_NOVNC_DISPLAY", ":99").strip()
     browser_enabled = _parse_bool(env.get("SELFHOST_BROWSER_ENABLED", ""), default=True)
-    browser_headless = _parse_bool(env.get("SELFHOST_BROWSER_HEADLESS", ""), default=not bool(novnc))
+    novnc_web_root = Path(env.get("SELFHOST_NOVNC_WEB_ROOT", "/usr/share/novnc").strip() or "/usr/share/novnc")
+    session_capable = bool(shutil.which("Xvfb") and shutil.which("x11vnc") and (novnc_web_root / "vnc.html").is_file())
+    display_mode = env.get("SELFHOST_DISPLAY_MODE", "").strip().lower() or ("session" if session_capable else "shared")
+    if display_mode not in ("session", "shared"):
+        raise ValueError("SELFHOST_DISPLAY_MODE must be 'session' or 'shared'")
+    operator_idle_minutes = int(env.get("SELFHOST_OPERATOR_IDLE_MINUTES", "30"))
+    if not (0 <= operator_idle_minutes <= 1440):
+        raise ValueError("SELFHOST_OPERATOR_IDLE_MINUTES must be between 0 and 1440")
+    browser_headless = _parse_bool(
+        env.get("SELFHOST_BROWSER_HEADLESS", ""), default=not (novnc or display_mode == "session")
+    )
     browser_kernel = env.get("SELFHOST_BROWSER_KERNEL", "cloakbrowser").strip().lower() or "cloakbrowser"
     if browser_kernel not in ("cloakbrowser", "chromium"):
         browser_kernel = "cloakbrowser"
@@ -341,6 +358,10 @@ def load_config(environ: dict[str, str] | None = None) -> Config:
         browser_proxy_url=browser_proxy,
         novnc_url=novnc,
         novnc_display=novnc_display,
+        display_mode=display_mode,
+        novnc_web_root=novnc_web_root,
+        runtime_dir=Path(env.get("SELFHOST_RUNTIME_DIR", "/tmp/selfhost-run").strip() or "/tmp/selfhost-run"),
+        operator_idle_minutes=operator_idle_minutes,
         browser_enabled=browser_enabled,
         browser_headless=browser_headless,
         browser_kernel=browser_kernel,

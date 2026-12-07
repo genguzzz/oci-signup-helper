@@ -2,7 +2,7 @@
 # oci-signup-helper container entrypoint (modeled on genguzzz/sbpanel).
 # Downloads the release binary given by SELFHOST_VERSION (vX.Y.Z or "latest"), optionally
 # via SELFHOST_MIRROR (https://...), verifies SHA-256 against checksums.txt fetched from
-# github.com directly, caches it in <SELFHOST_DATA_DIR>/bin, starts Xvfb + x11vnc + noVNC,
+# github.com directly, caches it in <SELFHOST_DATA_DIR>/bin, starts the legacy shared display if asked,
 # and execs the binary. Restarting the container picks up newer releases automatically.
 set -euo pipefail
 
@@ -156,7 +156,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ "${EMBEDDED_NOVNC,,}" == "true" || "${EMBEDDED_NOVNC}" == "1" ]] && [[ -n "${SELFHOST_NOVNC_URL:-}" ]]; then
+# Per-session mode (default): the panel starts one private Xvfb + x11vnc per browser session on
+# unix sockets only, so nothing is started here and no display number or port is shared with the host.
+# The single shared display below is the legacy layout (SELFHOST_DISPLAY_MODE=shared).
+if [[ "${SELFHOST_DISPLAY_MODE:-session}" == "shared" ]] && \
+   [[ "${EMBEDDED_NOVNC,,}" == "true" || "${EMBEDDED_NOVNC}" == "1" ]] && [[ -n "${SELFHOST_NOVNC_URL:-}" ]]; then
     display_id="${DISPLAY_NUM#:}"
     rm -f "/tmp/.X${display_id}-lock" "/tmp/.X11-unix/X${display_id}" 2>/dev/null || true
 
