@@ -16,6 +16,7 @@ from .cards import CardVault, CardVaultError
 from .config import load_config
 from .engine import TaskEngine
 from .mail_locator import MailLocator
+from . import novnc_assets
 from .notify import EV_PROXY, Message, NotifyHub
 from .proxy_pool import ProxyPool, SingBoxRunner, resolve_singbox_binary
 from .privacy import RedactingFilter
@@ -160,17 +161,18 @@ def main(argv: list[str] | None = None) -> int:
             logging.warning("SELFHOST_DISPLAY_MODE=session but neither Xvnc nor Xvfb+x11vnc is installed; using the shared display")
             session_mode = False
         display_pool = DisplayPool(cfg.runtime_dir) if session_mode else None
-        # Per-session displays use our own viewer (noVNC's RFB core + touch toolbar hooks);
-        # the legacy shared display keeps noVNC's stock vnc.html.
-        legacy_viewer = (
-            "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"
-        )
+        viewer_page = "/novnc/vnc.html"
+        if session_mode:
+            # Content-versioned path: the panel serves it as immutable (see novnc_assets).
+            novnc_version = novnc_assets.asset_version(cfg.novnc_web_root)
+            viewer_page = f"/novnc/v/{novnc_version}/vnc.html" if novnc_version else "/novnc/v/vnc.html"
+        viewer = f"{viewer_page}?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"
         browser = BrowserManager(
             proxy_url=cfg.browser_proxy_url,
             novnc_url=(
-                f"/vnc-viewer.html?path=novnc/websockify/{NOVNC_TASK_PLACEHOLDER}"
+                f"{viewer}&path=novnc/websockify/{NOVNC_TASK_PLACEHOLDER}"
                 if session_mode
-                else f"{legacy_viewer}&path=novnc/websockify" if cfg.novnc_url else ""
+                else f"{viewer}&path=novnc/websockify" if cfg.novnc_url else ""
             ),
             display_pool=display_pool,
             operator_idle_seconds=cfg.operator_idle_minutes * 60,

@@ -32,7 +32,7 @@ from .notify import NotifyError
 from .proxy_pool import PoolError, PoolNotFound
 from .resources import ResourceError, ResourceNotFoundError
 from .scheduler import ScheduleError
-from . import vnc_bridge
+from . import novnc_assets, vnc_bridge
 
 if TYPE_CHECKING:
     from .browser_manager import BrowserManager
@@ -155,6 +155,9 @@ class LoginLimiter:
 class AssistantHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    # The default listen backlog of 5 drops connections when a page opens many at once
+    # (noVNC alone loads ~45 modules); the dropped SYNs come back 1-3 s later.
+    request_queue_size = 128
 
     def __init__(
         self,
@@ -1202,6 +1205,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         root = self.server.cfg.novnc_web_root
         prefix = SESSION_VIEWER_PREFIX if path.startswith(SESSION_VIEWER_PREFIX) else "/novnc/"
         rel = urllib.parse.unquote(path[len(prefix):]).lstrip("/") or "vnc.html"
+        # /novnc/v/<version>/... is content-addressed: cache it for good (see novnc_assets).
+        rel, immutable = novnc_assets.split_version(rel, novnc_assets.asset_version(root))
+        cache_control = novnc_assets.IMMUTABLE_CACHE if immutable else "no-cache"
         try:
             base = root.resolve(strict=True)
             target = (base / rel).resolve(strict=True)
@@ -1219,18 +1225,26 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.send_response(304)
             self._security_headers(allow_novnc=True)
             self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", cache_control)
             self.end_headers()
             return
         body = target.read_bytes()
+        if rel == "vnc.html":
+            body = novnc_assets.with_module_preload(body, novnc_assets.module_graph(root))
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if target.suffix == ".js":
             ctype = "text/javascript"
+        encoded = novnc_assets.should_gzip(ctype, len(body), self.headers.get("Accept-Encoding") or "")
+        if encoded:
+            body = novnc_assets.gzipped(f"{rel}\0{etag}", body)
         self.send_response(200)
         self._security_headers(allow_novnc=True)
         self.send_header("Content-Type", ctype)
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
         self.send_header("ETag", etag)
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

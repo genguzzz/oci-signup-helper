@@ -279,7 +279,7 @@ def test_novnc_static_files_revalidate_with_weak_etags_and_stay_inside_web_root(
 
     web = tmp_path / "novnc"
     (web / "app").mkdir(parents=True)
-    (web / "vnc.html").write_text("<html>vnc</html>")
+    (web / "vnc.html").write_text("<html><head></head>vnc</html>")
     (web / "app" / "ui.js").write_text("export {}")
     (tmp_path / "secret.txt").write_text("nope")
     with socket.socket() as sock:
@@ -316,6 +316,17 @@ def test_novnc_static_files_revalidate_with_weak_etags_and_stay_inside_web_root(
         assert client.request("GET", "/novnc/%2e%2e/secret.txt")[0] == 404
         assert client.request("GET", "/novnc/v/app/ui.js")[2] == b"export {}"
         assert client.request("GET", "/novnc/v/%2e%2e/%2e%2e/secret.txt")[0] == 404
+        # Unversioned files revalidate; the current content version is cached for good.
+        assert client.request("GET", "/novnc/v/app/ui.js")[1]["cache-control"] == "no-cache"
+        from selfhost_helper import novnc_assets
+
+        version = novnc_assets.asset_version(web)
+        status, headers, body = client.request("GET", f"/novnc/v/{version}/app/ui.js")
+        assert (status, body, headers["cache-control"]) == (200, b"export {}", novnc_assets.IMMUTABLE_CACHE)
+        assert client.request("GET", "/novnc/v/000000000000/app/ui.js")[1]["cache-control"] == "no-cache"
+        status, _, body = client.request("GET", f"/novnc/v/{version}/vnc.html")
+        assert body == b'<html><head><link rel="modulepreload" href="app/ui.js"></head>vnc</html>'
+        assert client.request("GET", f"/novnc/v/{version}/%2e%2e/%2e%2e/secret.txt")[0] == 404
     finally:
         srv.shutdown()
         srv.server_close()
