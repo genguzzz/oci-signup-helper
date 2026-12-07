@@ -16,6 +16,7 @@ Verified page structure:
 from __future__ import annotations
 
 import base64
+import io
 import logging
 import time
 from dataclasses import dataclass, field
@@ -29,6 +30,9 @@ TOKEN_SELECTOR = "textarea[name='h-captcha-response']"  # noqa: S105  # nosec B1
 TILE_SELECTORS = (".task", "[aria-label^='Challenge Image']")
 PROMPT_SELECTORS = (".prompt-text", ".challenge-prompt", "body")
 EXAMPLE_SELECTOR = ".example-wrapper img, .examples img"
+PLACEHOLDER_MAX_STDDEV = 12.0
+PLACEHOLDER_MAX_SATURATION = 8.0
+TILE_LOAD_SECONDS = 8.0
 
 
 @dataclass
@@ -40,6 +44,7 @@ class Challenge:
     examples: list[bytes] = field(default_factory=list)
     attempt: int = 1
     grid: str = "3x3"
+    blank_tiles: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -190,6 +195,51 @@ def find_checkbox_frame(page: Any) -> Any | None:
     return None
 
 
+def wait_for_checkbox(page: Any, timeout: float = 20.0) -> bool:
+    """Wait until the checkbox iframe exists and its #checkbox/#anchor element is visible.
+
+    The hCaptcha container can be on the page seconds before its checkbox frame has
+    rendered (slow proxies), and clicking then fails without a retry.
+    """
+    deadline = time.monotonic() + max(0.2, timeout)
+    while True:
+        frame = find_checkbox_frame(page)
+        if frame is not None:
+            for selector in ("#checkbox", "#anchor"):
+                try:
+                    loc = frame.locator(selector).first
+                    if loc.count() > 0 and loc.is_visible():
+                        return True
+                except Exception:
+                    continue
+        if time.monotonic() >= deadline:
+            return False
+        try:
+            page.wait_for_timeout(400)
+        except Exception:
+            time.sleep(0.4)
+
+
+def is_placeholder_tile(png: bytes) -> bool:
+    """True for a tile that is still the grey loading placeholder rather than a picture.
+
+    Measured on the live widget: placeholders are flat grey (luma stddev ~7, saturation 0);
+    real challenge pictures have stddev above 25 and saturation above 30.
+    """
+    if not png:
+        return True
+    try:
+        from PIL import Image, ImageStat
+
+        with Image.open(io.BytesIO(png)) as img:
+            rgb = img.convert("RGB").resize((48, 48))
+            luma_sd = ImageStat.Stat(rgb.convert("L")).stddev[0]
+            saturation = ImageStat.Stat(rgb.convert("HSV").split()[1]).mean[0]
+    except Exception:
+        return False
+    return luma_sd < PLACEHOLDER_MAX_STDDEV and saturation < PLACEHOLDER_MAX_SATURATION
+
+
 def click_checkbox(page: Any) -> bool:
     frame = find_checkbox_frame(page)
     if frame is None:
@@ -269,8 +319,12 @@ def _capture_locator_png(locator: Any, timeout: int = 5000) -> bytes:
         return locator.screenshot(timeout=timeout)
 
 
-def read_challenge(frame: Any, *, attempt: int = 1) -> Challenge:
-    """Screenshot every tile plus any example images, and read the prompt text."""
+def read_challenge(frame: Any, *, attempt: int = 1, load_timeout: float = TILE_LOAD_SECONDS) -> Challenge:
+    """Screenshot every tile plus any example images, and read the prompt text.
+
+    Tiles are re-captured until none is a loading placeholder or ``load_timeout`` passes;
+    ``blank_tiles`` reports how many were still placeholders.
+    """
     if not is_frame_attached(frame):
         return Challenge(prompt="", tiles=[], examples=[], attempt=attempt, grid="0 tiles")
 
@@ -297,6 +351,24 @@ def read_challenge(frame: Any, *, attempt: int = 1) -> Challenge:
             tiles.append(_capture_locator_png(tile, timeout=5000))
         except Exception as exc:
             log.debug("tile %s screenshot failed: %s", i + 1, exc)
+    load_deadline = time.monotonic() + max(0.0, load_timeout)
+    blank = [i for i, png in enumerate(tiles) if is_placeholder_tile(png)]
+    while blank and time.monotonic() < load_deadline and is_frame_attached(frame):
+        try:
+            frame.wait_for_timeout(600)
+        except Exception:
+            time.sleep(0.6)
+        still: list[int] = []
+        for i in blank:
+            try:
+                png = _capture_locator_png(tile_locator.nth(i), timeout=5000)
+            except Exception:
+                still.append(i)
+                continue
+            tiles[i] = png
+            if is_placeholder_tile(png):
+                still.append(i)
+        blank = still
 
     examples: list[bytes] = []
     if is_frame_attached(frame):
@@ -318,7 +390,9 @@ def read_challenge(frame: Any, *, attempt: int = 1) -> Challenge:
 
     grid = "3x3" if len(tiles) == 9 else ("2x2" if len(tiles) == 4 else f"{len(tiles)} tiles")
     first_line = prompt.split("\n")[0].strip() if prompt else ""
-    return Challenge(prompt=first_line, tiles=tiles, examples=examples, attempt=attempt, grid=grid)
+    return Challenge(
+        prompt=first_line, tiles=tiles, examples=examples, attempt=attempt, grid=grid, blank_tiles=len(blank)
+    )
 
 
 def selected_tiles(frame: Any) -> list[int]:

@@ -34,6 +34,11 @@ IGNORED_HOSTS = (
 
 # Well-known OCI & CyberSource error code catalog
 KNOWN_ERROR_CATALOG: dict[str, dict[str, str]] = {
+    "UCO_MAXIMUM_TRIES": {
+        "title": "OCI 付款尝试次数已达上限",
+        "category": "attempt_limit",
+        "hint": "Oracle 已锁定本次注册的付款验证（UCO_MAXIMUM_TRIES）。继续重试只会更糟：停止任务，联系 oraclehelp_ww@oracle.com，或稍后换邮箱、卡和出口重新开始。",
+    },
     "481": {
         "title": "CyberSource 481 · Decision Manager 风控拒付",
         "category": "payment_risk",
@@ -317,6 +322,9 @@ def parse_network_error(
             code, decision, message = _extract_from_json(parsed_json)
         except Exception:
             pass
+
+    if "UCO_MAXIMUM_TRIES" in raw_body.upper():
+        code = "UCO_MAXIMUM_TRIES"
 
     # 2. Scan raw text/HTML for high-signal OCI / CyberSource codes (CSDM*, 481, ABC, hidden form inputs)
     m_csdm = CSDM_RE.search(raw_body)

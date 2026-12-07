@@ -67,6 +67,19 @@ STAGES: tuple[str, ...] = (
 )
 
 ACTIVE_STATUSES = ("starting", "running", "awaiting_human", "paused")
+CHECKBOX_WAIT_SECONDS = 20.0
+# The payment dialog loads a shop.oracle.com iframe and then CyberSource; over a slow exit
+# that alone took longer than 30 s in a live run, so wait longer and re-open once.
+PAYMENT_MODAL_WAIT_SECONDS = 90.0
+PAYMENT_MODAL_REOPEN_SECONDS = 25.0
+PAYMENT_MODAL_PROGRESS_SECONDS = 15.0
+PAYMENT_FRAME_MARKERS = ("paymentservice", "shop.oracle.com")
+PAYMENT_ATTEMPT_LIMIT_MARKERS = ("maximum number of attempts", "uco_maximum_tries")
+PAYMENT_ATTEMPT_LIMIT_REASON = "Oracle payment attempt limit reached (\"You have reached the maximum number of attempts\")"
+PAYMENT_ATTEMPT_LIMIT_HINT = (
+    "Oracle has locked payment verification for this signup after too many tries. Retrying makes it worse: "
+    "stop this task, then contact oraclehelp_ww@oracle.com or start again later with a different email, card and exit IP."
+)
 STOP_JOIN_SECONDS = 8.0
 FORCED_STOP_JOIN_SECONDS = 10.0
 
@@ -2154,6 +2167,9 @@ class FormSession:
         if challenge_frame is None or (
             cs.tile_count(challenge_frame) == 0 and not cs.has_canvas_challenge(challenge_frame)
         ):
+            if not cs.wait_for_checkbox(page, timeout=CHECKBOX_WAIT_SECONDS * max(0.05, self._wait_scale)):
+                self._emit("warn", f"hCaptcha checkbox did not render within {CHECKBOX_WAIT_SECONDS:.0f}s")
+                return False
             if not cs.click_checkbox(page):
                 self._emit("warn", "Failed to click hCaptcha checkbox")
                 return False
@@ -2858,10 +2874,43 @@ class FormSession:
                 "Complete stage3_payment first (or verify payment manually in noVNC) before final submission.",
             )
 
+    @staticmethod
+    def _frame_mentions(target: Any, markers: tuple[str, ...]) -> bool:
+        """True when the visible text of ``target`` (page or frame) contains any marker."""
+        if target is None:
+            return False
+        try:
+            body = target.locator("body").first
+            text = (body.inner_text(timeout=1500) or "").lower() if body.count() > 0 else ""
+        except Exception:
+            return False
+        return any(m in text for m in markers)
+
+    @staticmethod
+    def _payment_hint(reason: str, default: str) -> str:
+        return PAYMENT_ATTEMPT_LIMIT_HINT if reason == PAYMENT_ATTEMPT_LIMIT_REASON else default
+
+    def _payment_dialog_open(self, page: Any) -> bool:
+        """True once the Pay dialog's payment-service iframe is attached, even while it is still loading."""
+        try:
+            frames = list(page.frames)
+        except Exception:
+            return False
+        for fr in frames:
+            try:
+                url = (fr.url or "").lower()
+            except Exception:
+                continue
+            if any(m in url for m in PAYMENT_FRAME_MARKERS):
+                return True
+        return False
+
     def _inspect_payment_frames(self, page: Any) -> tuple[Any | None, str | None]:
         """Return (payment_frame, error_reason) using native Frame & Locator checks."""
-        _, err_close, _ = self._find_in_any_frame(page, ("#ps-error-close-button",))
+        err_target, err_close, _ = self._find_in_any_frame(page, ("#ps-error-close-button",))
         if err_close is not None:
+            if self._frame_mentions(err_target, PAYMENT_ATTEMPT_LIMIT_MARKERS):
+                return (None, PAYMENT_ATTEMPT_LIMIT_REASON)
             return (None, "Payment card declined or rejected by CyberSource")
 
         try:
@@ -2926,7 +2975,10 @@ class FormSession:
             if frame_err:
                 raise _StageBlocked(
                     frame_err,
-                    "Switch the task proxy if the payment host is unreachable, then click Retry on stage3_payment.",
+                    self._payment_hint(
+                        frame_err,
+                        "Switch the task proxy if the payment host is unreachable, then click Retry on stage3_payment.",
+                    ),
                 )
             if fresh is not None:
                 active = fresh
@@ -3048,7 +3100,9 @@ class FormSession:
         if frame_err:
             raise _StageBlocked(
                 frame_err,
-                "Switch the task proxy or inspect the payment modal in noVNC, then retry stage3_payment.",
+                self._payment_hint(
+                    frame_err, "Switch the task proxy or inspect the payment modal in noVNC, then retry stage3_payment."
+                ),
             )
 
         if pframe is None:
@@ -3070,15 +3124,37 @@ class FormSession:
 
                 # Poll across top page + all modal frames for Credit Card button, direct card form,
                 # crashed iframe (proxy block), or explicit site error banner (e.g. Forbidden/rate-limit).
-                modal_deadline = time.monotonic() + (30.0 * max(0.05, self._wait_scale))
+                scale = max(0.05, self._wait_scale)
+                modal_started = time.monotonic()
+                modal_deadline = modal_started + PAYMENT_MODAL_WAIT_SECONDS * scale
+                next_progress = modal_started + PAYMENT_MODAL_PROGRESS_SECONDS * scale
+                reopened = False
                 while True:
                     self._check_control()
                     pframe, frame_err = self._inspect_payment_frames(page)
                     if frame_err:
                         raise _StageBlocked(
                             frame_err,
-                            "Payment modal iframe could not load via this proxy. Switch the task proxy and retry stage3_payment.",
+                            self._payment_hint(
+                                frame_err,
+                                "Payment modal iframe could not load via this proxy. Switch the task proxy and retry stage3_payment.",
+                            ),
                         )
+                    now = time.monotonic()
+                    dialog_open = self._payment_dialog_open(page)
+                    if not dialog_open and not reopened and now - modal_started >= PAYMENT_MODAL_REOPEN_SECONDS * scale:
+                        reopened = True
+                        try:
+                            again = page.locator("button:has-text('Add payment verification method')").first
+                            if again.count() > 0 and again.is_visible() and not again.is_disabled(timeout=2000):
+                                again.click(timeout=10_000)
+                                self._emit("warn", "Payment dialog did not open; clicked 'Add payment verification method' again")
+                        except Exception:
+                            pass
+                    if now >= next_progress:
+                        next_progress = now + PAYMENT_MODAL_PROGRESS_SECONDS * scale
+                        state = "still loading" if dialog_open else "not open yet"
+                        self._emit("info", f"Waiting for the payment dialog ({state}, {int(now - modal_started)}s)")
                     if pframe is not None:
                         break
                     cc_target, cc_btn, cc_sel = self._find_in_any_frame(page, CREDIT_CARD_BUTTON_SELECTORS)
@@ -3092,8 +3168,10 @@ class FormSession:
                         )
                     if time.monotonic() >= modal_deadline:
                         raise _StageBlocked(
-                            "Payment method selector (#ps-cc-button / Credit Card) did not appear in any frame within 30s",
-                            "Inspect the payment modal in noVNC or run live debug inspect, then retry stage3_payment.",
+                            "Payment method selector (#ps-cc-button / Credit Card) did not appear in any frame "
+                            f"within {PAYMENT_MODAL_WAIT_SECONDS:.0f}s",
+                            "The payment dialog is loading slowly through this exit. Wait for it in noVNC and click "
+                            "Retry, or switch the task proxy.",
                         )
                     self._wait(500)
 
@@ -3113,7 +3191,10 @@ class FormSession:
                     if frame_err:
                         raise _StageBlocked(
                             frame_err,
-                            "Switch the task proxy if the payment host is unreachable, then click Retry on stage3_payment.",
+                            self._payment_hint(
+                                frame_err,
+                                "Switch the task proxy if the payment host is unreachable, then click Retry on stage3_payment.",
+                            ),
                         )
                     if pframe is not None:
                         break
@@ -3219,8 +3300,10 @@ class FormSession:
                 verified = True
                 break
 
-            _, err_loc, _ = self._find_in_any_frame(page, ("#ps-error-close-button",))
+            err_target, err_loc, _ = self._find_in_any_frame(page, ("#ps-error-close-button",))
             if err_loc is not None:
+                if self._frame_mentions(err_target, PAYMENT_ATTEMPT_LIMIT_MARKERS):
+                    raise _StageBlocked(PAYMENT_ATTEMPT_LIMIT_REASON, PAYMENT_ATTEMPT_LIMIT_HINT)
                 raise _StageBlocked(
                     "Payment card declined or rejected by CyberSource",
                     "Inspect the decline modal in noVNC, try a different card, and retry stage3_payment.",
@@ -3233,7 +3316,15 @@ class FormSession:
                     e
                     for e in reversed(new_errs)
                     if str(e.get("category") or "")
-                    in ("payment_risk", "payment_decline", "payment_3ds", "payment_invalid", "risk_block", "signup_reject")
+                    in (
+                        "payment_risk",
+                        "payment_decline",
+                        "payment_3ds",
+                        "payment_invalid",
+                        "risk_block",
+                        "signup_reject",
+                        "attempt_limit",
+                    )
                 ),
                 None,
             )
@@ -3254,7 +3345,9 @@ class FormSession:
             if pf_err:
                 raise _StageBlocked(
                     pf_err,
-                    "Inspect the payment dialog in noVNC, switch proxy or card if needed, and retry stage3_payment.",
+                    self._payment_hint(
+                        pf_err, "Inspect the payment dialog in noVNC, switch proxy or card if needed, and retry stage3_payment."
+                    ),
                 )
             if pf is not None:
                 ferrs = self._errs(pf)

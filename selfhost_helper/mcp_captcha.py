@@ -87,8 +87,9 @@ class CaptchaBridge:
             self.failed.clear()
             self.log = []
 
-    def note(self, message: str) -> None:
+    def note(self, message: str, *, log_it: bool = True) -> None:
         with self.lock:
             self.log.append(message)
             self.log = self.log[-40:]
-        log.info("%s", message)
+        if log_it:
+            log.info("%s", message)

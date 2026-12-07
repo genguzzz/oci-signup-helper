@@ -82,3 +82,15 @@ def test_ignore_benign_states_country_not_supported() -> None:
     )
     assert real_err is not None
     assert real_err["http_status"] == 403
+
+
+def test_parse_uco_maximum_tries_as_attempt_limit() -> None:
+    err = parse_network_error(
+        "https://shop.oracle.com/ords/osp/checkout/v1/headers/1/secure-acceptance",
+        429,
+        "application/json",
+        '{"message":"UCO_MAXIMUM_TRIES_ERROR_MSG"}',
+    )
+    assert err is not None
+    assert err["code"] == "UCO_MAXIMUM_TRIES"
+    assert err["category"] == "attempt_limit"

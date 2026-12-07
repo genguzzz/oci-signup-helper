@@ -363,7 +363,9 @@ class CaptchaSolver:
 
     def solve(self, *, on_event: Any = None) -> dict[str, Any]:
         def emit(level: str, message: str) -> None:
-            self.bridge.note(message)
+            # The session's own event log already writes to the process log; only log here
+            # when nobody else will.
+            self.bridge.note(message, log_it=on_event is None)
             if on_event:
                 on_event(level, message)
 
@@ -388,6 +390,20 @@ class CaptchaSolver:
                 if challenge is None or not challenge.tiles:
                     emit("warn", f"Round {n}/{self.max_rounds}: no challenge tiles visible")
                     rounds.append({"round": n, "error": "no tiles visible"})
+                    continue
+
+            if challenge.blank_tiles * 2 > len(challenge.tiles):
+                # Answering a board of loading placeholders submits a wrong (empty) answer and
+                # costs a round; let the images finish loading instead.
+                emit("warn", f"Round {n}/{self.max_rounds}: {challenge.blank_tiles} tiles still loading; re-reading")
+                time.sleep(1.5)
+                board = self._read_board(n)
+                if board.get("already_solved"):
+                    self.bridge.solved.set()
+                    return {"solved": True, "rounds": rounds}
+                challenge = board.get("challenge") or challenge
+                if challenge.blank_tiles * 2 > len(challenge.tiles):
+                    rounds.append({"round": n, "error": "tiles still loading"})
                     continue
 
             emit(
