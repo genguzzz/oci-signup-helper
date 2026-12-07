@@ -319,3 +319,23 @@ def test_novnc_static_files_revalidate_with_weak_etags_and_stay_inside_web_root(
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_bridge_pings_an_idle_viewer_so_dead_ones_time_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vnc_bridge, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(vnc_bridge, "PING_SECONDS", 0.1)
+    monkeypatch.setattr(vnc_bridge, "CLIENT_IDLE_SECONDS", 0.5)
+    browser_side, panel_side = socket.socketpair()
+    vnc_panel, vnc_server = socket.socketpair()
+    t = threading.Thread(
+        target=vnc_bridge.relay,
+        args=(panel_side, panel_side.makefile("rb"), vnc_panel),
+        kwargs={"on_input": lambda: None, "stopping": threading.Event()},
+        daemon=True,
+    )
+    t.start()
+    assert _read_server_frame(browser_side)[0] == vnc_bridge.OP_PING
+    # The viewer never answers: the bridge gives up after CLIENT_IDLE_SECONDS.
+    t.join(3)
+    assert not t.is_alive()
+    assert vnc_server.recv(16) == b""

@@ -12,15 +12,20 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import select
 import socket
 import struct
 import threading
+import time
 from typing import BinaryIO, Callable
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENT_FRAME = 1 << 20
 READ_CHUNK = 65536
 POLL_SECONDS = 2.0
+PING_SECONDS = 30.0
+# The browser answers our pings, so a viewer that sends nothing for this long is gone.
+CLIENT_IDLE_SECONDS = 75.0
 OP_CONT, OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
 RFB_KEY_EVENT = 4
 RFB_POINTER_EVENT = 5
@@ -95,13 +100,16 @@ def relay(
             client.sendall(encode_frame(opcode, payload))
 
     def downstream() -> None:
-        vnc.settimeout(POLL_SECONDS)
+        last_ping = time.monotonic()
         try:
             while not done.is_set() and not stopping.is_set():
-                try:
-                    data = vnc.recv(READ_CHUNK)
-                except socket.timeout:
+                ready, _, _ = select.select([vnc], [], [], POLL_SECONDS)
+                if not ready:
+                    if time.monotonic() - last_ping >= PING_SECONDS:
+                        send(OP_PING, b"")
+                        last_ping = time.monotonic()
                     continue
+                data = vnc.recv(READ_CHUNK)
                 if not data:
                     break
                 send(OP_BINARY, data)
@@ -118,6 +126,7 @@ def relay(
             except OSError:
                 pass
 
+    client.settimeout(CLIENT_IDLE_SECONDS)
     t = threading.Thread(target=downstream, name="vnc-down", daemon=True)
     t.start()
     try:

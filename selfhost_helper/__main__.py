@@ -114,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         session_mode = cfg.display_mode == "session" and not cfg.browser_headless
+        if session_mode and not DisplayPool.available():
+            logging.warning("SELFHOST_DISPLAY_MODE=session but Xvfb/x11vnc are missing; using the shared display")
+            session_mode = False
         display_pool = DisplayPool(cfg.runtime_dir) if session_mode else None
         viewer_page = "/novnc/v/vnc.html" if session_mode else "/novnc/vnc.html"
         viewer = f"{viewer_page}?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"

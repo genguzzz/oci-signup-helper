@@ -90,6 +90,8 @@ In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`m
 | `SELFHOST_NOVNC_WEB_ROOT` | `/usr/share/novnc` | noVNC static files served by the panel in `session` mode |
 | `SELFHOST_NOVNC_EMBEDDED` | `true` *(Docker)* | `shared` mode only: run Xvfb + x11vnc + websockify inside the container |
 | `SELFHOST_NOVNC_URL` | `http://127.0.0.1:6080/vnc.html` | `shared` mode only: noVNC backend proxied over `/novnc/` |
+
+> Images built from v1.2.3 default to `session` mode and no longer start the shared :99 display. If you pin `SELFHOST_VERSION` to an older release on a newer image, also set `SELFHOST_DISPLAY_MODE=shared`.
 | `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`selfhost_helper/targets.py`) |
 
 ---

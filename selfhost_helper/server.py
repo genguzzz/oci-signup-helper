@@ -1165,7 +1165,6 @@ class RequestHandler(BaseHTTPRequestHandler):
         if "binary" in offered:
             lines.append("Sec-WebSocket-Protocol: binary")
         try:
-            self.connection.settimeout(None)
             self.connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin1"))
             vnc_bridge.relay(
                 self.connection, self.rfile, vnc, on_input=disp.note_input, stopping=self.server.streams_closed

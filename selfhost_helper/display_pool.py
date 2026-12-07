@@ -55,6 +55,7 @@ class VirtualDisplay:
     xvfb: subprocess.Popen[bytes]
     x11vnc: subprocess.Popen[bytes] | None = None
     created_at: float = field(default_factory=time.monotonic)
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     last_input_at: float = 0.0
 
     @property
@@ -158,7 +159,10 @@ class DisplayPool:
                 self._reserved.discard(number)
             raise
         with self._lock:
+            stale = self._displays.get(owner)
             self._displays[owner] = disp
+        if stale is not None:  # an overlapping acquire for the same owner won the earlier slot
+            self._teardown(stale)
         log.info("display :%d started for %s", number, owner[:6])
         return disp
 
@@ -257,10 +261,11 @@ class DisplayPool:
         disp = self.get(owner)
         if disp is None or disp.xvfb.poll() is not None:
             return None
-        if disp.x11vnc is None or disp.x11vnc.poll() is not None or not disp.vnc_socket.exists():
-            _terminate(disp.x11vnc)
-            self._start_x11vnc(disp)
-            log.warning("x11vnc for %s restarted", disp.name)
+        with disp.lock:
+            if disp.x11vnc is None or disp.x11vnc.poll() is not None or not disp.vnc_socket.exists():
+                _terminate(disp.x11vnc)
+                self._start_x11vnc(disp)
+                log.warning("x11vnc for %s restarted", disp.name)
         return disp
 
 
