@@ -126,6 +126,8 @@ up="${deploy_dir}/data/.pw-driver.upload"
 rm -rf "$up"; mkdir -p "$up"
 tar -xzf "${up}.tgz" -C "$up"
 rm -f "${up}.tgz"
+# Wheels (zip files) do not keep the executable bit.
+chmod 0755 "$up/node"
 got="$("$up/node" "$up/package/cli.js" --version 2>/dev/null || true)"
 [[ "$got" == *"$want"* ]] || { echo "uploaded driver reports '${got}', expected ${want}" >&2; rm -rf "$up"; exit 1; }
 printf '%s\n' "$stamp" > "$up/.stamp"
@@ -137,6 +139,9 @@ rm -rf "${dir}.old"
 REMOTE
     step "browser driver ${pw_version} uploaded"
 fi
+
+gzip -1 -c "$out" | ssh "$host" "gunzip > '${deploy_dir}/data/bin/.oci-signup-helper.upload'"
+step "binary uploaded"
 
 ssh "$host" bash -s -- "$deploy_dir" "$version" "$force" <<'REMOTE'
 set -euo pipefail
