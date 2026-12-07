@@ -1,0 +1,50 @@
+# Go port (branch `go-rewrite`)
+
+The Python service in `backend/` is the specification. The Go port must behave the same: same
+HTTP routes and JSON, same stored data, same stage flow, selectors, waits, retries and log
+messages. When the Python code and this file disagree, the Python code wins.
+
+## Layout
+
+```
+cmd/oci-signup-helper/   main: flags (--version, --import-cards, debug ...), wiring   [A]
+internal/browserapi/     contract between engine and browser (do not break; additive changes only)
+internal/config          backend/config.py, targets.py                               [A]
+internal/store           store.py (must read existing *.enc files)                   [A]
+internal/catalog         catalog.py                                                  [A]
+internal/cards           cards.py                                                    [A]
+internal/resources       resources.py                                                [A]
+internal/engine          engine.py, run_history.py, stage_state.py, privacy.py        [A]
+internal/scheduler       scheduler.py                                                [A]
+internal/notify          notify.py                                                   [A]
+internal/proxypool       proxy_pool.py, sub_parser.py                                [A]
+internal/sysinfo         sysinfo.py, cache_trim.py                                   [A]
+internal/server          server.py, novnc_assets.py (SPA served from web/dist, embed) [A]
+internal/browser         browser_manager.py, browser_engine.py, human_input.py,      [B]
+                         display_pool.py, cloakbrowser_kernel.py, net_errors.py,
+                         live_debugger.py, mail_locator.py
+internal/captcha         captcha_solver.py, captcha_agent.py, mcp_captcha.py,         [B]
+                         solver_settings.py
+```
+
+## Rules
+
+- Port module by module, keeping names, constants, defaults, env variables, error and log texts.
+- JSON field names and shapes must match the Python dicts exactly (the SPA is not changed).
+- Browser automation: playwright-go (`github.com/playwright-community/playwright-go`, v0.6401.x,
+  Playwright 1.64) driven through the **patchright driver** of the same Playwright version, with
+  the CloakBrowser binary and launch args from `cloakbrowser_kernel.py`. The driver directory is
+  configurable (`SELFHOST_PW_DRIVER_DIR`); the stock Playwright driver is a fallback only.
+- Zero JavaScript evaluation in automation paths (no `Evaluate`, `EvaluateHandle`, `AddInitScript`,
+  `ExposeFunction`): native locators, mouse and keyboard only, as in Python.
+- Never log passwords, card numbers, CVV, verification-link query strings or proxy credentials.
+- No deployment-specific values (hosts, domains, IPs, tokens) in tracked files.
+- Comments, commit messages and docs in English.
+- Tests: port the Python tests of your modules to Go `_test.go` (table-driven where natural),
+  starting with the pure logic: store round-trip and Python compatibility, tag/run-history
+  helpers, scheduler cron, sub_parser, net_errors, captcha placeholder/tile logic, stage flow
+  with fake pages. `go test ./...` and `go vet ./...` must pass.
+
+## Toolchain
+
+Go: `/opt/go-new/go/bin` (go1.27). Build: `go build ./...`; test: `go test ./...`.
