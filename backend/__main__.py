@@ -130,30 +130,29 @@ def main(argv: list[str] | None = None) -> int:
 
     browser: BrowserManager | None = None
     if cfg.browser_enabled:
-        bridge = solver = None
-        if cfg.captcha_solver_active:
-            from .captcha_agent import CaptchaSolver, VisionClient
-            from .mcp_captcha import CaptchaBridge
+        from .captcha_agent import CaptchaSolver, VisionClient
+        from .mcp_captcha import CaptchaBridge
+        from .solver_settings import SolverSettings
 
-            bridge = CaptchaBridge()
-            vision = VisionClient(
-                cfg.captcha_api_base,
-                cfg.captcha_api_key,
-                cfg.captcha_model,
-                provider=cfg.captcha_api_provider,
-                proxy_url=cfg.captcha_api_proxy,
-            )
-            solver = CaptchaSolver(bridge, vision, max_rounds=cfg.captcha_max_rounds)
+        # The solver always exists so the panel can configure it later; it only runs when ready.
+        bridge = CaptchaBridge()
+        solver = CaptchaSolver(bridge, VisionClient("", "", ""), max_rounds=cfg.captcha_max_rounds)
+        solver_settings = SolverSettings(store, cfg, solver)
+        engine.set_solver_settings(solver_settings)
+        handler.addFilter(_DynamicSecretsFilter(lambda: solver_settings.secrets))
+        solver_view = solver_settings.public_settings()
+        if solver.ready:
             logging.getLogger("backend.captcha").info(
-                "hCaptcha solver enabled via %s Vision API (%s, model=%s, max_rounds=%s)",
-                vision.provider,
-                cfg.captcha_api_base,
-                cfg.captcha_model,
-                cfg.captcha_max_rounds,
+                "hCaptcha solver enabled via %s Vision API (%s, model=%s, max_rounds=%s, settings from %s)",
+                solver.client.provider,
+                solver_view["api_base"],
+                solver_view["model"],
+                solver_view["max_rounds"],
+                solver_view["source"],
             )
         else:
             logging.getLogger("backend.captcha").info(
-                "hCaptcha solver disabled; the challenge waits for the human"
+                "hCaptcha solver not configured; the challenge waits for the human until it is set in the panel"
             )
 
         session_mode = cfg.display_mode == "session" and not cfg.browser_headless
@@ -233,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg.listen_host,
         cfg.listen_port,
         cfg.mailhub_enabled,
-        cfg.captcha_solver_active,
+        bool(engine.solver_settings and engine.solver_settings.ready),
         "per-session" if browser and browser.display_pool else bool(cfg.novnc_url),
         cfg.browser_kernel,
         cfg.browser_proxy_url or "direct",

@@ -1,15 +1,16 @@
 <script setup lang="ts">
-// 设置：代理池 / 通知（系统状态已拆到独立的「系统」页）
+// 设置：代理池 / 验证码求解 / 通知（系统状态已拆到独立的「系统」页）
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NIcon, NTabPane, NTabs } from 'naive-ui'
-import { GitNetworkOutline, NotificationsOutline } from '@vicons/ionicons5'
+import { EyeOutline, GitNetworkOutline, NotificationsOutline } from '@vicons/ionicons5'
 import { useAppState } from '@/composables/useAppState'
 import ProxyPoolPanel from '@/components/settings/ProxyPoolPanel.vue'
 import NotifyPanel from '@/components/settings/NotifyPanel.vue'
+import SolverPanel from '@/components/settings/SolverPanel.vue'
 
-type SettingsTab = 'proxies' | 'notify'
-const VALID_TABS: SettingsTab[] = ['proxies', 'notify']
+type SettingsTab = 'proxies' | 'solver' | 'notify'
+const VALID_TABS: SettingsTab[] = ['proxies', 'solver', 'notify']
 
 const route = useRoute()
 const router = useRouter()
@@ -51,6 +52,16 @@ function onTabChange(val: string) {
             </span>
           </template>
           <div class="settings-pane"><ProxyPoolPanel /></div>
+        </NTabPane>
+        <NTabPane name="solver">
+          <template #tab>
+            <span class="tab-label">
+              <NIcon :size="15" :component="EyeOutline" />
+              <span>验证码求解</span>
+              <span v-if="state.solver?.ready" class="pulse-dot pulse-dot--live tab-dot" />
+            </span>
+          </template>
+          <div class="settings-pane"><SolverPanel /></div>
         </NTabPane>
         <NTabPane name="notify">
           <template #tab>

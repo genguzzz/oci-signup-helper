@@ -37,7 +37,10 @@ sys.path.insert(0, str(ROOT))
 
 from backend.browser_engine import STAGES
 from backend.cards import CardVault
+from backend.captcha_agent import CaptchaSolver, VisionClient
 from backend.config import load_config
+from backend.mcp_captcha import CaptchaBridge
+from backend.solver_settings import SolverSettings
 from backend.engine import TaskEngine
 from backend.resources import ResourceVault
 from backend.server import AssistantHTTPServer
@@ -1196,6 +1199,10 @@ def main() -> int:
     cards = CardVault(store)
     resources = ResourceVault(store)
     engine = TaskEngine(cfg, store, cards, resources=resources)
+    # 验证码求解设置页可用（演示环境没有真实接口，填好 Base URL / Key 后即可拉取模型列表）
+    engine.set_solver_settings(
+        SolverSettings(store, cfg, CaptchaSolver(CaptchaBridge(), VisionClient("", "", "")))
+    )
     browser = SimulatedBrowserManager(
         cfg.data_dir / "screenshots",
         novnc_url="/novnc/vnc.html?autoconnect=1",

@@ -18,7 +18,8 @@ backend/
   browser_engine.py    7-stage interactive Playwright/Patchright automation driver
   captcha_solver.py    reads hCaptcha tiles and clicks selections (native locators only)
   mcp_captcha.py       thread-safe browser command queue and CaptchaBridge
-  captcha_agent.py     direct OpenAI / Anthropic Vision API solver loop
+  captcha_agent.py     direct OpenAI / Anthropic Vision API solver loop, standard model list
+  solver_settings.py   panel-editable solver endpoint / key / model (env defaults, encrypted overrides)
   live_debugger.py     on-demand live session inspector & debugger (isolated from automation)
   mail_locator.py      queries mailhub for the verification link
   cards.py             encrypted card store; the API returns brand and last four only

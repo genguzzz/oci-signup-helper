@@ -184,6 +184,7 @@ class TaskEngine:
         self.cache_trimmer = CacheTrimmer(default_roots(cfg.data_dir), is_idle=lambda: not self._browser_busy_task_ids())
         self.proxy_pool: ProxyPool | None = None
         self.notify_hub: NotifyHub | None = None
+        self.solver_settings: Any = None
         self.bus = EventBus()
         self._lock = threading.RLock()
         self._events: list[dict[str, Any]] = []
@@ -289,6 +290,9 @@ class TaskEngine:
 
     def set_proxy_pool(self, pool: ProxyPool | None) -> None:
         self.proxy_pool = pool
+
+    def set_solver_settings(self, settings: Any) -> None:
+        self.solver_settings = settings
 
     def set_notify_hub(self, hub: NotifyHub | None) -> None:
         self.notify_hub = hub
@@ -1676,6 +1680,11 @@ class TaskEngine:
             return list(self._events)
 
     def bootstrap_snapshot(self) -> dict[str, Any]:
+        solver = (
+            self.solver_settings.public_settings()
+            if self.solver_settings
+            else {"ready": False, "provider": "", "model": ""}
+        )
         return {
             "stages": STAGE_META,
             "catalog": catalog_payload(),
@@ -1691,11 +1700,12 @@ class TaskEngine:
             "events": self.events()[:50],
             "proxy_pool": self.proxy_pool.snapshot() if self.proxy_pool else None,
             "notify": self.notify_hub.public_settings() if self.notify_hub else None,
+            "solver": solver if self.solver_settings else None,
             "features": {
                 "mailhub": self.cfg.mailhub_enabled,
-                "captcha_solver": self.cfg.captcha_solver_active,
-                "captcha_provider": self.cfg.captcha_api_provider if self.cfg.captcha_solver_active else "",
-                "captcha_model": self.cfg.captcha_model if self.cfg.captcha_solver_active else "",
+                "captcha_solver": solver["ready"],
+                "captcha_provider": solver["provider"] if solver["ready"] else "",
+                "captcha_model": solver["model"] if solver["ready"] else "",
                 "novnc": bool(self.cfg.novnc_url) or bool(getattr(self._browser, "display_pool", None)),
                 "telegram": self.cfg.telegram_enabled
                 or bool(self.notify_hub and self.notify_hub.channel_state("telegram") == "ok"),

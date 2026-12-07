@@ -84,6 +84,8 @@ In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`m
 | `CAPTCHA_API_KEY` | *(empty)* | API key for the Vision LLM endpoint (never logged) |
 | `CAPTCHA_MODEL` | *(empty)* | Vision-capable model ID (e.g. `gpt-4o-mini`, `claude-sonnet-4-5`, `cursor/claude-sonnet-5@300k`) |
 | `CAPTCHA_API_PROXY` | *(empty)* | Optional proxy for external Vision APIs (automatically bypassed for local/container hosts) |
+
+The `CAPTCHA_*` values are only defaults: **Settings → 验证码求解** edits the endpoint, key and model at runtime (the key is write-only and stored encrypted), lists the endpoint's models through the standard `GET /v1/models`, and the model picker at the bottom left of the sidebar switches the solve model in one click.
 | `CAPTCHA_MAX_ROUNDS` | `5` | Max hCaptcha challenge boards/retries per solve cycle |
 | `SELFHOST_BROWSER_PROXY_URL` | `socks5://127.0.0.1:10808` | Default per-task browser proxy (empty for direct) |
 | `SELFHOST_PROXY_PRESETS` | *(generic defaults)* | Optional custom presets: `Label=url;Label2=url2` or JSON array |

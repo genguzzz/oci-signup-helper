@@ -15,6 +15,8 @@ import type {
   PresetPayload,
   NotifySettings,
   NotifyUpdatePayload,
+  SolverSettings,
+  SolverUpdatePayload,
   PoolSubscriptionResult,
   ProxyItem,
   ProxyPoolSnapshot,
@@ -488,6 +490,19 @@ export const notifyApi = {
       method: 'POST',
       body: { channel },
     })
+  },
+}
+
+export const solverApi = {
+  get() {
+    return apiFetch<{ solver: SolverSettings }>('/api/settings/solver')
+  },
+  update(payload: SolverUpdatePayload) {
+    return apiFetch<{ solver: SolverSettings }>('/api/settings/solver', { method: 'PUT', body: payload })
+  },
+  /** 标准 OpenAI / Anthropic 模型列表；不传的字段用已保存的配置 */
+  models(payload: Pick<SolverUpdatePayload, 'provider' | 'api_base' | 'api_key'> = {}) {
+    return apiFetch<{ models: string[] }>('/api/settings/solver/models', { method: 'POST', body: payload })
   },
 }
 

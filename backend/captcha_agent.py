@@ -67,6 +67,17 @@ def build_endpoint_url(api_base: str, provider: str) -> str:
     return f"{base}/v1/chat/completions"
 
 
+def build_models_url(api_base: str, provider: str) -> str:
+    """The standard model-list endpoint (OpenAI ``GET /v1/models``, Anthropic ``GET /v1/models``)."""
+    base = (api_base or "").strip().rstrip("/")
+    if not base:
+        raise VisionApiError("API base URL is empty")
+    for suffix in ("/chat/completions", "/messages"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+    return f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
+
+
 def parse_tile_selection(text: str, tile_count: int) -> tuple[list[int], str]:
     """Extract sorted unique 1-based tile indices (1..tile_count) and optional reason."""
     raw = (text or "").strip()
@@ -144,7 +155,8 @@ class VisionClient:
         self.api_key = (api_key or "").strip()
         self.model = (model or "").strip()
         self.provider = resolve_provider(self.api_base, provider)
-        self.endpoint = build_endpoint_url(self.api_base, self.provider)
+        # An unconfigured client is allowed (the panel fills it in later); it fails only when used.
+        self.endpoint = build_endpoint_url(self.api_base, self.provider) if self.api_base else ""
         self.proxy_url = (proxy_url or "").strip()
         self.timeout = float(timeout)
 
@@ -156,6 +168,41 @@ class VisionClient:
         return urllib.request.build_opener(
             urllib.request.ProxyHandler({"http": self.proxy_url, "https": self.proxy_url})
         )
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_base and self.api_key and self.model)
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json", "User-Agent": "selfhost-helper/1.0"}
+        if self.provider == "anthropic":
+            headers.update({"x-api-key": self.api_key, "anthropic-version": "2023-06-01"})
+        else:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def list_models(self, timeout: float = 20.0) -> list[str]:
+        """Model ids from the provider's standard model-list endpoint, sorted."""
+        url = build_models_url(self.api_base, self.provider)
+        if not url.startswith(("http://", "https://")):
+            raise VisionApiError("model list endpoint must use http:// or https://")
+        headers = self._headers()
+        headers.pop("Content-Type", None)
+        req = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310  # nosec B310
+        try:
+            with self._build_opener().open(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(300).decode("utf-8", "replace")
+            raise VisionApiError(f"model list HTTP {exc.code}: {detail}") from None
+        except urllib.error.URLError as exc:
+            raise VisionApiError(f"model list unreachable: {exc.reason}") from None
+        except (OSError, ValueError) as exc:
+            raise VisionApiError(f"model list failed: {exc}") from None
+        items = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise VisionApiError("model list response has no data array")
+        return sorted({str(m["id"]) for m in items if isinstance(m, dict) and m.get("id")})
 
     def _build_openai_payload(self, challenge: cs.Challenge) -> tuple[dict[str, str], dict[str, Any]]:
         content: list[dict[str, Any]] = [
@@ -184,11 +231,7 @@ class VisionClient:
             "type": "text",
             "text": 'Return ONLY JSON: {"tiles": [<1-based integers>], "reason": "<short note>"}.',
         })
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": "selfhost-helper/1.0",
-        }
+        headers = self._headers()
         body: dict[str, Any] = {
             "model": self.model,
             "temperature": 0,
@@ -227,12 +270,7 @@ class VisionClient:
             "type": "text",
             "text": 'Return ONLY JSON: {"tiles": [<1-based integers>], "reason": "<short note>"}.',
         })
-        headers = {
-            "x-api-key": self.api_key,
-            "anthropic-version": "2023-06-01",
-            "Content-Type": "application/json",
-            "User-Agent": "selfhost-helper/1.0",
-        }
+        headers = self._headers()
         body: dict[str, Any] = {
             "model": self.model,
             "temperature": 0,
@@ -323,6 +361,18 @@ class CaptchaSolver:
         self.bridge = bridge
         self.client = client
         self.max_rounds = max(1, int(max_rounds))
+        self.enabled = True
+
+    @property
+    def ready(self) -> bool:
+        """True when the solver is switched on and has an endpoint, key and model."""
+        return self.enabled and self.client.configured
+
+    def reconfigure(self, client: VisionClient, *, max_rounds: int, enabled: bool) -> None:
+        """Swap in new settings; a solve already running keeps the client it started with."""
+        self.client = client
+        self.max_rounds = max(1, int(max_rounds))
+        self.enabled = bool(enabled)
 
     def _read_board(self, attempt: int) -> dict[str, Any]:
         def work() -> dict[str, Any]:
@@ -369,8 +419,9 @@ class CaptchaSolver:
             if on_event:
                 on_event(level, message)
 
+        client, max_rounds = self.client, self.max_rounds
         rounds: list[dict[str, Any]] = []
-        for n in range(1, self.max_rounds + 1):
+        for n in range(1, max_rounds + 1):
             self.bridge.attempt = n
             board = self._read_board(n)
             if board.get("already_solved"):
@@ -388,14 +439,14 @@ class CaptchaSolver:
                     return {"solved": True, "rounds": rounds}
                 challenge = board.get("challenge")
                 if challenge is None or not challenge.tiles:
-                    emit("warn", f"Round {n}/{self.max_rounds}: no challenge tiles visible")
+                    emit("warn", f"Round {n}/{max_rounds}: no challenge tiles visible")
                     rounds.append({"round": n, "error": "no tiles visible"})
                     continue
 
             if challenge.blank_tiles * 2 > len(challenge.tiles):
                 # Answering a board of loading placeholders submits a wrong (empty) answer and
                 # costs a round; let the images finish loading instead.
-                emit("warn", f"Round {n}/{self.max_rounds}: {challenge.blank_tiles} tiles still loading; re-reading")
+                emit("warn", f"Round {n}/{max_rounds}: {challenge.blank_tiles} tiles still loading; re-reading")
                 time.sleep(1.5)
                 board = self._read_board(n)
                 if board.get("already_solved"):
@@ -408,11 +459,11 @@ class CaptchaSolver:
 
             emit(
                 "info",
-                f"Vision solver ({self.client.provider}/{self.client.model}) round {n}/{self.max_rounds}: "
+                f"Vision solver ({client.provider}/{client.model}) round {n}/{max_rounds}: "
                 f"{challenge.prompt!r} ({len(challenge.tiles)} tiles, {len(challenge.examples)} examples)",
             )
             try:
-                decision = self.client.select_tiles(challenge)
+                decision = client.select_tiles(challenge)
             except VisionApiError as exc:
                 emit("error", f"Vision API failed on round {n}: {exc}")
                 rounds.append({"round": n, "error": str(exc)[:300]})

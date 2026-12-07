@@ -30,6 +30,7 @@ import {
 } from '@vicons/ionicons5'
 import { useAppState } from '@/composables/useAppState'
 import { useTheme } from '@/composables/useTheme'
+import SolverModelSwitch from '@/components/SolverModelSwitch.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,6 +38,8 @@ const { state, activeSessionCount, maxConcurrentSessions, runningSessions, logou
 const { isDark, toggleTheme } = useTheme()
 
 const collapsed = ref(false)
+// 侧栏内容纵向铺满，左下角固定放求解模型切换器
+const SIDER_CONTENT_STYLE = 'display: flex; flex-direction: column; min-height: 100%;'
 const mobileDrawerOpen = ref(false)
 const isMobile = ref(false)
 
@@ -134,6 +137,7 @@ function handleMenuSelect(key: string) {
       :width="196"
       :collapsed="collapsed"
       show-trigger="bar"
+      :content-style="SIDER_CONTENT_STYLE"
       @collapse="collapsed = true"
       @expand="collapsed = false"
     >
@@ -153,6 +157,7 @@ function handleMenuSelect(key: string) {
         :options="menuOptions"
         @update:value="handleMenuSelect"
       />
+      <SolverModelSwitch :collapsed="collapsed" />
     </NLayoutSider>
 
     <NDrawer v-model:show="mobileDrawerOpen" placement="left" :width="220">
@@ -164,6 +169,7 @@ function handleMenuSelect(key: string) {
           <span class="brand-name">表单助手</span>
         </div>
         <NMenu :value="activeKey" :options="menuOptions" @update:value="handleMenuSelect" />
+        <SolverModelSwitch />
       </NDrawerContent>
     </NDrawer>
 

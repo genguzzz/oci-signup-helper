@@ -2074,7 +2074,7 @@ class FormSession:
 
     def _stage1_captcha(self, page: Any) -> None:
         self._set(detail="Stage 1: Solving hCaptcha and submitting email verification")
-        auto_captcha = bool(self.options.get("auto_solve_captcha", True)) and (self._solver is not None)
+        auto_captcha = bool(self.options.get("auto_solve_captcha", True)) and bool(self._solver and self._solver.ready)
 
         # Wait up to 20s for either hCaptcha already cleared or widget to appear
         widget_deadline = time.monotonic() + (20.0 * max(0.05, self._wait_scale))

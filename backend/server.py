@@ -29,6 +29,7 @@ from .config import Config
 from .engine import ConflictError, NotFoundError, TaskEngine, ValidationError
 from .privacy import ProhibitedDataError
 from .notify import NotifyError
+from .solver_settings import SolverSettingsError
 from .proxy_pool import PoolError, PoolNotFound
 from .resources import ResourceError, ResourceNotFoundError
 from .scheduler import ScheduleError
@@ -81,6 +82,7 @@ BAD_REQUEST_ERRORS = (
     ProhibitedDataError,
     PoolError,
     NotifyError,
+    SolverSettingsError,
     ValidationError,
     CardVaultError,
     ResourceError,
@@ -458,6 +460,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 if path == "/api/settings/notify":
                     self._send_json(200, {"notify": self._hub().public_settings()})
                     return
+                if path == "/api/settings/solver":
+                    self._send_json(200, {"solver": self._solver_settings().public_settings()})
+                    return
                 if path == "/api/system":
                     self._send_json(200, {"system": self.server.engine.system_status()})
                     return
@@ -757,6 +762,10 @@ class RequestHandler(BaseHTTPRequestHandler):
             if path == "/api/system/trim-cache":
                 self._send_json(200, {"result": self.server.engine.trim_cache()})
                 return
+            if path == "/api/settings/solver/models":
+                models = self._solver_settings().list_models(self._read_json())
+                self._send_json(200, {"models": models})
+                return
             if path == "/api/settings/notify/test":
                 body = self._read_json()
                 res = self._hub().send_test(str(body.get("channel") or ""))
@@ -829,6 +838,12 @@ class RequestHandler(BaseHTTPRequestHandler):
         if pool is None:
             raise ValidationError("proxy pool is not enabled")
         return pool
+
+    def _solver_settings(self) -> Any:
+        settings = getattr(self.server.engine, "solver_settings", None)
+        if settings is None:
+            raise ValidationError("the browser is disabled, so there is no captcha solver")
+        return settings
 
     def _hub(self) -> Any:
         hub = getattr(self.server.engine, "notify_hub", None)
@@ -953,6 +968,12 @@ class RequestHandler(BaseHTTPRequestHandler):
                     self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
                     self._send_json(200, {"card": card, "cards": self.server.engine.cards.list_cards()})
                     return
+
+            if path == "/api/settings/solver":
+                solver = self._solver_settings().update(self._read_json())
+                self.server.engine.bus.publish("state", self.server.engine.bootstrap_snapshot())
+                self._send_json(200, {"solver": solver})
+                return
 
             if path == "/api/settings/notify":
                 notify = self._hub().update(self._read_json())

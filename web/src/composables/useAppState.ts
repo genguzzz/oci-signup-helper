@@ -13,6 +13,7 @@ import type {
   PhoneItem,
   PresetItem,
   NotifySettings,
+  SolverSettings,
   ProxyItem,
   ProxyPoolSnapshot,
   StageMeta,
@@ -52,6 +53,7 @@ const state = reactive<{
   features: FeaturesInfo
   proxyPool: ProxyPoolSnapshot | null
   notify: NotifySettings | null
+  solver: SolverSettings | null
 }>({
   authenticated: false,
   authChecked: false,
@@ -87,6 +89,7 @@ const state = reactive<{
   },
   proxyPool: null,
   notify: null,
+  solver: null,
 })
 
 const selectedTaskId = ref<string>('')
@@ -126,6 +129,7 @@ function applyStatePatch(patch?: Partial<BootstrapData> | null) {
   if (patch.features) state.features = patch.features
   if (patch.proxy_pool !== undefined) state.proxyPool = patch.proxy_pool ?? null
   if (patch.notify !== undefined) state.notify = patch.notify ?? null
+  if (patch.solver !== undefined) state.solver = patch.solver ?? null
 
   // Keep selectedTaskId pointing at focused browser task or a valid task
   if (

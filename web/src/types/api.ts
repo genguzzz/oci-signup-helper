@@ -423,6 +423,29 @@ export interface NotifySettings {
   include_detail: boolean
 }
 
+export type SolverProvider = 'openai' | 'anthropic'
+
+export interface SolverSettings {
+  enabled: boolean
+  provider: SolverProvider
+  api_base: string
+  model: string
+  max_rounds: number
+  has_key: boolean
+  key_hint: string
+  ready: boolean
+  source: 'env' | 'panel'
+}
+
+export interface SolverUpdatePayload {
+  enabled?: boolean
+  provider?: SolverProvider
+  api_base?: string
+  api_key?: string
+  model?: string
+  max_rounds?: number
+}
+
 export interface NotifyUpdatePayload {
   telegram?: Partial<{
     enabled: boolean
@@ -482,6 +505,7 @@ export interface BootstrapData {
   features: FeaturesInfo
   proxy_pool?: ProxyPoolSnapshot | null
   notify?: NotifySettings | null
+  solver?: SolverSettings | null
 }
 
 export interface EmailCheckResult {
