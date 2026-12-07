@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import threading
 import time
 from pathlib import Path
@@ -248,3 +249,78 @@ def test_inspect_payment_frames_distinguishes_attempt_limit_from_decline() -> No
 def test_payment_hint_switches_on_attempt_limit_reason() -> None:
     assert FormSession._payment_hint(PAYMENT_ATTEMPT_LIMIT_REASON, "x") == PAYMENT_ATTEMPT_LIMIT_HINT
     assert FormSession._payment_hint("other", "x") == "x"
+
+
+class _BoxLocator:
+    """Locator with a fixed bounding box; records element screenshots (which flash headed Chromium)."""
+
+    def __init__(self, box: dict | None, calls: list[str]) -> None:
+        self.box = box
+        self.calls = calls
+
+    def bounding_box(self, timeout: int = 3000) -> dict | None:
+        return self.box
+
+    def scroll_into_view_if_needed(self, timeout: int = 3000) -> None:
+        self.calls.append("scroll")
+
+    def screenshot(self, timeout: int = 5000, animations: str = "disabled") -> bytes:
+        self.calls.append("element")
+        return b"element-png"
+
+
+class _ShotPage:
+    """Page whose viewport is 200x100: left half red, right half blue."""
+
+    def __init__(self) -> None:
+        self.shots = 0
+
+    def screenshot(self, **kwargs: Any) -> bytes:
+        from PIL import Image
+
+        self.shots += 1
+        assert kwargs.get("scale") == "css"
+        img = Image.new("RGB", (200, 100), (0, 0, 255))
+        img.paste((255, 0, 0), (0, 0, 100, 100))
+        out = io.BytesIO()
+        img.save(out, format="PNG")
+        return out.getvalue()
+
+
+def test_capture_images_crops_one_viewport_shot_without_element_screenshots() -> None:
+    from PIL import Image
+
+    calls: list[str] = []
+    frame = type("F", (), {"page": _ShotPage()})()
+    red = _BoxLocator({"x": 10, "y": 10, "width": 40, "height": 30}, calls)
+    blue = _BoxLocator({"x": 150.4, "y": 50, "width": 40, "height": 40}, calls)
+
+    shots = cs.capture_images(frame, [red, blue])
+
+    assert frame.page.shots == 1
+    assert "element" not in calls
+    with Image.open(io.BytesIO(shots[0])) as a, Image.open(io.BytesIO(shots[1])) as b:
+        assert a.size == (40, 30) and a.convert("RGB").getpixel((5, 5)) == (255, 0, 0)
+        assert b.size == (40, 40) and b.convert("RGB").getpixel((5, 5)) == (0, 0, 255)
+
+
+def test_capture_images_falls_back_per_tile_and_keeps_positions() -> None:
+    calls: list[str] = []
+    frame = type("F", (), {"page": _ShotPage()})()
+    inside = _BoxLocator({"x": 0, "y": 0, "width": 20, "height": 20}, calls)
+    below = _BoxLocator({"x": 0, "y": 90, "width": 20, "height": 20}, calls)
+
+    class _Broken(_BoxLocator):
+        def screenshot(self, timeout: int = 5000, animations: str = "disabled") -> bytes:
+            raise RuntimeError("detached")
+
+    broken = _Broken(None, calls)
+
+    shots = cs.capture_images(frame, [inside, below, broken])
+
+    assert len(shots) == 3
+    assert shots[0].startswith(b"\x89PNG")
+    assert shots[1] == b"element-png"
+    assert shots[2] == b""
+    assert calls.count("element") == 1
+    assert cs.capture_images(frame, []) == []

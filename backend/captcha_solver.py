@@ -319,6 +319,69 @@ def _capture_locator_png(locator: Any, timeout: int = 5000) -> bytes:
         return locator.screenshot(timeout=timeout)
 
 
+def _viewport_image(page: Any) -> Any | None:
+    """One CSS-pixel screenshot of the visible viewport as a PIL image, or None."""
+    if page is None or not hasattr(page, "screenshot"):
+        return None
+    try:
+        from PIL import Image
+
+        raw = page.screenshot(type="png", animations="disabled", scale="css", timeout=8000)
+        img = Image.open(io.BytesIO(raw))
+        img.load()
+        return img
+    except Exception as exc:
+        log.debug("viewport screenshot failed: %s", exc)
+        return None
+
+
+def _crop_png(image: Any, locator: Any) -> bytes | None:
+    """PNG of ``locator``'s box cut out of a viewport ``image``; None when it is not fully visible."""
+    try:
+        box = locator.bounding_box(timeout=3000)
+    except Exception:
+        return None
+    if not box or box["width"] < 4 or box["height"] < 4:
+        return None
+    left, top = round(box["x"]), round(box["y"])
+    right, bottom = round(box["x"] + box["width"]), round(box["y"] + box["height"])
+    if left < 0 or top < 0 or right > image.width or bottom > image.height:
+        return None
+    out = io.BytesIO()
+    image.crop((left, top, right, bottom)).save(out, format="PNG")
+    return out.getvalue()
+
+
+def capture_images(frame: Any, locators: list[Any]) -> list[bytes]:
+    """PNG of each locator, cut from a single viewport screenshot of the page.
+
+    Screenshotting an element inside the cross-site challenge iframe makes headed Chromium
+    briefly zoom its window to that element, so the live view flashed one tile full-screen
+    for every tile of every round. A plain viewport screenshot leaves the window alone.
+    A box outside the viewport falls back to an element screenshot; a failed capture is
+    returned as ``b""`` so positions keep matching tile numbers.
+    """
+    if not locators:
+        return []
+    for loc in (locators[-1], locators[0]):
+        try:
+            loc.scroll_into_view_if_needed(timeout=3000)
+        except Exception:
+            pass
+    image = _viewport_image(getattr(frame, "page", None))
+    shots: list[bytes] = []
+    for i, loc in enumerate(locators):
+        png = _crop_png(image, loc) if image is not None else None
+        if png is None:
+            try:
+                png = _capture_locator_png(loc, timeout=5000)
+            except Exception as exc:
+                log.debug("image %s screenshot failed: %s", i + 1, exc)
+                png = b""
+        shots.append(png)
+    return shots
+
+
 def read_challenge(frame: Any, *, attempt: int = 1, load_timeout: float = TILE_LOAD_SECONDS) -> Challenge:
     """Screenshot every tile plus any example images, and read the prompt text.
 
@@ -340,17 +403,14 @@ def read_challenge(frame: Any, *, attempt: int = 1, load_timeout: float = TILE_L
             continue
 
     selector, count = wait_for_tiles(frame, timeout=6.0)
-    tiles: list[bytes] = []
     tile_locator = frame.locator(selector)
-    for i in range(count):
-        if not is_frame_attached(frame):
-            break
+    tile_locs = [tile_locator.nth(i) for i in range(count)]
+    for loc in tile_locs[:1] + tile_locs[-1:]:
         try:
-            tile = tile_locator.nth(i)
-            tile.wait_for(state="visible", timeout=4000)
-            tiles.append(_capture_locator_png(tile, timeout=5000))
-        except Exception as exc:
-            log.debug("tile %s screenshot failed: %s", i + 1, exc)
+            loc.wait_for(state="visible", timeout=4000)
+        except Exception:
+            pass
+    tiles = capture_images(frame, tile_locs) if is_frame_attached(frame) else []
     load_deadline = time.monotonic() + max(0.0, load_timeout)
     blank = [i for i, png in enumerate(tiles) if is_placeholder_tile(png)]
     while blank and time.monotonic() < load_deadline and is_frame_attached(frame):
@@ -358,35 +418,20 @@ def read_challenge(frame: Any, *, attempt: int = 1, load_timeout: float = TILE_L
             frame.wait_for_timeout(600)
         except Exception:
             time.sleep(0.6)
-        still: list[int] = []
-        for i in blank:
-            try:
-                png = _capture_locator_png(tile_locator.nth(i), timeout=5000)
-            except Exception:
-                still.append(i)
-                continue
+        fresh = capture_images(frame, [tile_locs[i] for i in blank])
+        for i, png in zip(blank, fresh):
             tiles[i] = png
-            if is_placeholder_tile(png):
-                still.append(i)
-        blank = still
+        blank = [i for i in blank if is_placeholder_tile(tiles[i])]
 
     examples: list[bytes] = []
     if is_frame_attached(frame):
         try:
             ex_loc = frame.locator(EXAMPLE_SELECTOR)
-            ex_count = ex_loc.count()
+            ex_count = min(ex_loc.count(), 4)
         except Exception:
-            ex_loc = None
             ex_count = 0
-        for i in range(min(ex_count, 4)):
-            if not is_frame_attached(frame) or ex_loc is None:
-                break
-            try:
-                ex = ex_loc.nth(i)
-                ex.wait_for(state="visible", timeout=4000)
-                examples.append(_capture_locator_png(ex, timeout=5000))
-            except Exception:
-                continue
+        if ex_count:
+            examples = [png for png in capture_images(frame, [ex_loc.nth(i) for i in range(ex_count)]) if png]
 
     grid = "3x3" if len(tiles) == 9 else ("2x2" if len(tiles) == 4 else f"{len(tiles)} tiles")
     first_line = prompt.split("\n")[0].strip() if prompt else ""
