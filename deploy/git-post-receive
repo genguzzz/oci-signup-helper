@@ -18,7 +18,9 @@ WORK="${DEPLOY_DIR}/build/go"
 BIN_DIR="${DEPLOY_DIR}/data/bin"
 BIN="${BIN_DIR}/oci-signup-helper"
 CONTAINER=oci-signup-helper
-export PATH="${GO_ROOT}/bin:${PATH}"
+export PATH="${GO_ROOT}/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
+# npm/npx live next to the real node binary (often a symlink into a versioned directory).
+if node_bin="$(command -v node)"; then PATH="$(dirname "$(readlink -f "$node_bin")"):${PATH}"; fi
 export GOCACHE="${DEPLOY_DIR}/cache/go-build" GOMODCACHE="${DEPLOY_DIR}/cache/gomod" GOFLAGS=-mod=mod
 repo_dir="$(cd "${GIT_DIR:-.}" && pwd)"
 # Hooks inherit GIT_DIR for the bare repository; the work tree commands below need their own.
