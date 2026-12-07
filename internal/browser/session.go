@@ -392,6 +392,7 @@ type Session struct {
 	pending           *pendingAction
 	explicitlySkipped map[string]bool
 	shotSeq           int
+	fillFallbacks     int // how many times typing fell back to fill() this run (report #7)
 	netErrDedup       map[[3]string]time.Time
 	verifyTSMs        int64
 	verificationLink  string
@@ -1372,6 +1373,7 @@ func (s *Session) typ(target dom.Target, selector, value, label string, o typOpt
 			// A floating label or overlay over an empty input fails the click's hit test
 			// (e.g. Department Name in its error state). fill() needs no pointer hit.
 			s.emit("warn", fmt.Sprintf("Could not type into %s (%s); filling it directly", label, runeTrunc(firstLine(terr.Error()), 80)))
+			s.noteFillFallback(label)
 			must(loc.Fill(value, 5_000))
 		}
 		s.human.Pause(150, 380)
@@ -1379,6 +1381,7 @@ func (s *Session) typ(target dom.Target, selector, value, label string, o typOpt
 			// Human typing goes to whatever has focus; when the click did not focus this input the
 			// text lands elsewhere or is cut short. Put the value in directly.
 			s.emit("warn", fmt.Sprintf("%s did not take the typed value; filling it directly", label))
+			s.noteFillFallback(label)
 			must(loc.Fill(value, 5_000))
 			if v, err := loc.InputValue(2000); err == nil && v == "" {
 				panic(fmt.Errorf("field is still empty"))
@@ -1405,6 +1408,18 @@ func alnumLower(text string) string {
 		}
 	}
 	return b.String()
+}
+
+// noteFillFallback records that typing fell back to fill() for a field and warns once the run has
+// used fill() more than once (a frequent fallback is an obvious machine tell; see report #7).
+func (s *Session) noteFillFallback(label string) {
+	s.mu.Lock()
+	s.fillFallbacks++
+	n := s.fillFallbacks
+	s.mu.Unlock()
+	if n > 1 {
+		s.emit("warn", fmt.Sprintf("Typing fell back to fill() %d times this run (%s); human typing may be failing", n, label))
+	}
 }
 
 // typedValueMatches is true when the field holds value, ignoring spaces, dashes, brackets and

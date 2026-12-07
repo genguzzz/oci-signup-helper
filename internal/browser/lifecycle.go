@@ -549,6 +549,40 @@ func (s *Session) buildFingerprint(country, localeDefault, tzDefault string) ses
 	return fp
 }
 
+// countryISO2 maps the task country names in use to their ISO-3166 alpha-2 code, for the
+// exit-IP consistency check. Unknown countries are skipped (best-effort warning only).
+var countryISO2 = map[string]string{
+	"united states": "US", "japan": "JP", "singapore": "SG", "china": "CN",
+	"united kingdom": "GB", "germany": "DE", "canada": "CA", "australia": "AU",
+	"france": "FR", "india": "IN", "brazil": "BR", "south korea": "KR",
+	"netherlands": "NL", "hong kong": "HK", "taiwan": "TW",
+}
+
+// warnGeoInconsistency compares the proxy exit country to the task (billing) country and warns on
+// a mismatch (report #2): a datacenter or wrong-country exit is a strong signal for Akamai,
+// hCaptcha and the CyberSource Decision Manager (the usual CSDM000 cause). Warning only.
+func (s *Session) warnGeoInconsistency(country string) {
+	info := s.exitInfo()
+	if info == nil {
+		return
+	}
+	if ok, _ := info["ok"].(bool); !ok {
+		return
+	}
+	want := countryISO2[strings.ToLower(strings.TrimSpace(country))]
+	got := strings.ToUpper(strings.TrimSpace(fmt.Sprint(info["country"])))
+	if len(got) > 2 { // ipinfo may return a full name
+		got = countryISO2[strings.ToLower(got)]
+	}
+	if want == "" || got == "" {
+		return
+	}
+	if want != got {
+		ip := strings.TrimSpace(fmt.Sprint(info["ip"]))
+		s.emit("warn", fmt.Sprintf("Geo mismatch: proxy exits in %s but the task country is %s (%s); Oracle's risk checks may reject this — use an exit in the billing country [exit %s]", got, country, want, ip))
+	}
+}
+
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func environMap() map[string]string {
@@ -579,6 +613,7 @@ func (s *Session) driveBrowser() {
 	}
 	localeDefault, tzDefault := s.countryDefaults(country)
 	fp := s.buildFingerprint(country, localeDefault, tzDefault)
+	s.warnGeoInconsistency(country)
 
 	opts := LaunchOptions{
 		Headless: s.headless,

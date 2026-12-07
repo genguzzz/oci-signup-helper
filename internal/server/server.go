@@ -50,8 +50,8 @@ var (
 var Logger = log.New(os.Stderr, "backend.server: ", log.LstdFlags)
 
 // WebDistDir is WEB_DIST_DIR: SELFHOST_WEB_DIST, else web/dist next to the executable's bundle
-// root. The SPA is served from disk at runtime.
-// TODO(port): optional go:embed of web/dist as a fallback when the directory is missing.
+// root. Served from disk; when the directory is absent the SPA embedded in the binary
+// (internal/webui, build tag embedweb) is used as a fallback (see serveStatic).
 func WebDistDir() string {
 	if v := os.Getenv("SELFHOST_WEB_DIST"); v != "" {
 		return v
