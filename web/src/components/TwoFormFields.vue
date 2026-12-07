@@ -255,16 +255,6 @@ async function saveQuickCard() {
     <!-- Section 1: Identity -->
     <div class="sec-head">身份信息</div>
     <div class="form-grid-2">
-      <NFormItem label="国家">
-        <NSelect
-          :value="profile.country"
-          :options="countryOptions"
-          filterable
-          placeholder="选择国家或地区"
-          @update:value="onCountryChange"
-        />
-      </NFormItem>
-
       <NFormItem label="类型">
         <NRadioGroup v-model:value="profile.account_type" style="width: 100%">
           <NRadioButton value="Individual" style="width: 50%; text-align: center">
@@ -318,12 +308,12 @@ async function saveQuickCard() {
         <NInput v-model:value="profile.job_title" placeholder="留空用 Backend Engineer" />
       </NFormItem>
 
-      <NFormItem label="主区域">
+      <NFormItem label="主区域（账户区域）">
         <NSelect
           v-model:value="profile.home_region"
           :options="regionOptions"
           filterable
-          placeholder="提交后不可更改"
+          placeholder="账户所在区域，与账单地址无关；提交后不可更改"
         />
       </NFormItem>
 
@@ -346,10 +336,11 @@ async function saveQuickCard() {
       </NFormItem>
     </div>
 
-    <!-- Section 3: Billing Address & Phone -->
+    <!-- Section 3: Billing Address & Phone (tied to the card, independent of the home region) -->
     <div class="sec-head-row">
       <span class="sec-head" style="margin: 0">账单地址与手机</span>
     </div>
+    <p class="sec-note">与银行卡账单地址一致，与上面的「主区域」无关；换卡才改这里。</p>
     <div class="addr-picker-bar">
       <NSelect
         :value="addressId || null"
@@ -363,6 +354,15 @@ async function saveQuickCard() {
     </div>
 
     <div class="form-grid-2">
+      <NFormItem label="国家" class="form-span-2">
+        <NSelect
+          :value="profile.country"
+          :options="countryOptions"
+          filterable
+          placeholder="账单所在国家或地区（与卡一致）"
+          @update:value="onCountryChange"
+        />
+      </NFormItem>
       <NFormItem label="街道" class="form-span-2">
         <NInput v-model:value="profile.address_line1" placeholder="Street address" />
       </NFormItem>
@@ -512,6 +512,12 @@ async function saveQuickCard() {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.sec-note {
+  margin: -2px 0 8px;
+  font-size: 12px;
+  color: var(--sh-text-muted);
 }
 
 .sec-head {
