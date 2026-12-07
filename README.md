@@ -45,7 +45,7 @@ Edit `.env` and fill in:
 docker compose up -d
 ```
 
-The panel listens on `http://127.0.0.1:8098` (publish it behind nginx/Caddy with HTTPS using `deploy/nginx-panel.conf` as a reference). Embedded Xvfb + x11vnc + noVNC + Patchright Chromium are bundled inside the image.
+The panel listens on `http://127.0.0.1:8098` (publish it behind nginx/Caddy with HTTPS using `deploy/nginx-panel.conf` as a reference). Xvfb + x11vnc + noVNC + Patchright Chromium are bundled inside the image; each browser session gets its own private display that the panel streams over its authenticated `/novnc/` endpoint.
 
 ---
 
@@ -85,8 +85,11 @@ In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`m
 | `CAPTCHA_MAX_ROUNDS` | `5` | Max hCaptcha challenge boards/retries per solve cycle |
 | `SELFHOST_BROWSER_PROXY_URL` | `socks5://127.0.0.1:10808` | Default per-task browser proxy (empty for direct) |
 | `SELFHOST_PROXY_PRESETS` | *(generic defaults)* | Optional custom presets: `Label=url;Label2=url2` or JSON array |
-| `SELFHOST_NOVNC_EMBEDDED` | `true` *(Docker)* | Run Xvfb + x11vnc + websockify inside the container |
-| `SELFHOST_NOVNC_URL` | `http://127.0.0.1:6080/vnc.html` | Internal noVNC backend proxied over `/novnc/` |
+| `SELFHOST_DISPLAY_MODE` | `session` when Xvfb, x11vnc and noVNC are installed | `session`: each browser session gets a private Xvfb + x11vnc on unix sockets, bridged by the panel at `/novnc/websockify/<task>` (no VNC ports, no shared display). `shared`: legacy single display below |
+| `SELFHOST_OPERATOR_IDLE_MINUTES` | `30` | Release a session waiting for the operator after this long without control actions or keyboard/mouse input in the live view (`0` disables) |
+| `SELFHOST_NOVNC_WEB_ROOT` | `/usr/share/novnc` | noVNC static files served by the panel in `session` mode |
+| `SELFHOST_NOVNC_EMBEDDED` | `true` *(Docker)* | `shared` mode only: run Xvfb + x11vnc + websockify inside the container |
+| `SELFHOST_NOVNC_URL` | `http://127.0.0.1:6080/vnc.html` | `shared` mode only: noVNC backend proxied over `/novnc/` |
 | `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`selfhost_helper/targets.py`) |
 
 ---

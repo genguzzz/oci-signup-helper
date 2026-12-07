@@ -36,6 +36,7 @@ OCI Signup Helper is a self-hosted web panel that manages encrypted form profile
 - **SSRF & Proxy Hardening (`engine.py`, `browser_engine.py`, `config.py`, `server.py`)**:
   - Verification links require `https://`, reject credentials/control chars/private & metadata IPs, and must match the configured target domain.
   - Debug `goto` blocks loopback, RFC1918, link-local, `host.docker.internal`, and cloud metadata hosts.
+  - Live view (`session` display mode, the default): every browser session runs on its own Xvfb (`-nolisten tcp -nolisten local`) with x11vnc listening only on a unix socket in a 0700 runtime directory (`-rfbport 0 -noipv6`). Nothing listens on 5900/6080, so other processes and host-network containers cannot view or drive the browser; the only way in is the panel's authenticated, same-origin `/novnc/websockify/<task>` WebSocket. The legacy `shared` mode keeps an unauthenticated x11vnc/websockify on host loopback and should only be used on a single-tenant host.
   - noVNC HTTP proxy and WebSocket tunnel block path traversal (`..`, `\`), whitespace/control characters, and validate `Sec-WebSocket-*` headers to prevent CRLF/request smuggling.
 - **Secret Redaction (`privacy.py`)**: Automatic redaction of bearer tokens, API keys (`sk-`, `ghp_`, `github_pat_`, `x-api-key`), card numbers, emails, phone numbers, and verification-link query strings from logs and events.
 
