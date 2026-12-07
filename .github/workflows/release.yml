@@ -136,8 +136,12 @@ jobs:
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" release-artifacts/*.tar.gz release-artifacts/checksums.txt --repo "$GH_REPO" --clobber
           else
+            # vX.Y.Z-dev.N / vX.Y.Z-rc.N are pre-releases and never become "latest"
+            channel=(--latest)
+            case "$TAG" in *-*) channel=(--prerelease --latest=false) ;; esac
             gh release create "$TAG" release-artifacts/*.tar.gz release-artifacts/checksums.txt \
               --repo "$GH_REPO" \
               --title "oci-signup-helper $TAG" \
-              --generate-notes
+              --generate-notes \
+              "${channel[@]}"
           fi

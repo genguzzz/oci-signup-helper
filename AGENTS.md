@@ -14,3 +14,18 @@ Four rules apply before changing any code or opening a pull request:
    python3 -m pytest -v
    cd web && npm run build && npm test
    ```
+
+## Versions and releases
+
+Tags follow SemVer and share one sequence; only the suffix changes:
+
+| Kind | Tag | GitHub release | Picked up by `latest` |
+|---|---|---|---|
+| Dev build | `vX.Y.Z-dev.N` | pre-release | no |
+| Release candidate | `vX.Y.Z-rc.N` | pre-release | no |
+| Stable | `vX.Y.Z` | release | yes |
+
+- `X.Y.Z` is the next stable version (patch for fixes, minor for features, major for breaking changes). `N` starts at 1 and increments per build of that version; the stable tag ends the series. Never reuse or move a tag.
+- Commit and push each change on its own; a commit is not a release.
+- While developing, cut a dev build to verify on the deployed server: tag `vX.Y.Z-dev.N`, wait for the release workflow, then pin it for one recreate with `SELFHOST_VERSION=vX.Y.Z-dev.N docker compose -f docker-compose.host.yml up -d`. Check for live browser sessions first. Recreate without the variable to return to `latest`.
+- Never publish an rc or stable release unless the user explicitly asks. After a dev build is verified, propose one instead: list the commits and user-visible changes since the last stable tag (`git log <last-tag>..HEAD`), suggest the next version, and wait.

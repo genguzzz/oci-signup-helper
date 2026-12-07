@@ -1,5 +1,7 @@
 # Self-hosted helper
 
+@AGENTS.md
+
 A self-hosted form helper for one website. It is meant for someone who cannot comfortably retype a long form: the panel stores the answers, then a real browser fills the site page by page. The person can watch the browser and take over at any step.
 
 The site name, page URL, mail filter, and success-page markers are not written here. They load from the environment through `backend/targets.py`.
