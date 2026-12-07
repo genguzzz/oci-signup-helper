@@ -170,6 +170,8 @@ class TaskEngine:
         self._tasks: dict[str, dict[str, Any]] = {}
         self._custom_proxies: list[dict[str, Any]] = []
         self._queue: list[str] = []
+        # Tasks between "slot reserved" and "browser session registered"; guarded by _lock.
+        self._starting: set[str] = set()
         self._scheduler_stop = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
         self._load_state()
@@ -284,10 +286,15 @@ class TaskEngine:
             return 4
         return max(1, int(getattr(self._browser, "max_concurrent", 4)))
 
+    def _browser_busy_task_ids(self) -> set[str]:
+        """Active browser sessions plus tasks whose start is still in flight."""
+        with self._lock:
+            return set(self._browser_active_task_ids()) | self._starting
+
     def _browser_has_capacity(self) -> bool:
         if not self._browser:
             return False
-        return len(self._browser_active_task_ids()) < self._browser_max_concurrent()
+        return len(self._browser_busy_task_ids()) < self._browser_max_concurrent()
 
     def _browser_session_snapshot(self, task_id: str) -> dict[str, Any]:
         if not self._browser:
@@ -355,7 +362,7 @@ class TaskEngine:
                     str(t.get("created_at") or ""),
                 ),
             )
-            active_ids = set(self._browser_active_task_ids())
+            active_ids = self._browser_busy_task_ids()
             max_conc = self._browser_max_concurrent()
 
             changed = False
@@ -1164,16 +1171,14 @@ class TaskEngine:
             task = self._tasks.get(task_id)
             if not task:
                 raise NotFoundError(f"task not found: {task_id}")
-            active_ids = self._browser_active_task_ids()
-            if task_id in active_ids:
+            busy_ids = self._browser_busy_task_ids()
+            if task_id in busy_ids:
                 raise ConflictError("This task is already active in a browser session")
             max_conc = self._browser_max_concurrent()
-            if len(active_ids) >= max_conc:
+            if len(busy_ids) >= max_conc:
                 raise ConflictError(
                     f"Maximum concurrent browser sessions ({max_conc}) reached; stop a session before starting a new task"
                 )
-
-            self._queue = [tid for tid in self._queue if tid != task_id]
 
             card_secret: dict[str, Any] | None = None
             cid = task.get("card_id") or ""
@@ -1181,7 +1186,9 @@ class TaskEngine:
                 card_secret = self.cards.get_secret(cid)
                 if not card_secret:
                     raise ValidationError("Associated payment card no longer exists; please select another card")
-                self.cards.mark_used(cid)
+
+            self._queue = [tid for tid in self._queue if tid != task_id]
+            self._starting.add(task_id)
 
             now = _utc_iso()
             run_id = f"run-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
@@ -1230,19 +1237,53 @@ class TaskEngine:
 
         suffix = f" from {stage_clean}" if stage_clean else ""
         self._record_event("task_started", f"Started task ({trigger}): {task_name}{suffix}", task_id)
-        self._browser.start(
-            task_id,
-            profile_copy,
-            card=card_secret,
-            options=opts_copy,
-            proxy_url=proxy_url,
-            start_stage=stage_clean,
-            run_id=run_id,
-        )
+        try:
+            self._browser.start(
+                task_id,
+                profile_copy,
+                card=card_secret,
+                options=opts_copy,
+                proxy_url=proxy_url,
+                start_stage=stage_clean,
+                run_id=run_id,
+            )
+        except Exception as exc:
+            self._fail_start(task_id, run_id, exc)
+            if isinstance(exc, RuntimeError):
+                raise ConflictError(str(exc)) from None
+            raise
+        finally:
+            with self._lock:
+                self._starting.discard(task_id)
+        if cid:
+            self.cards.mark_used(cid)
         self._notify(f"Helper panel: started task {task_name}")
         snap = self.bootstrap_snapshot()
         self.bus.publish("state", snap)
         return self.get_task(task_id)
+
+    def _fail_start(self, task_id: str, run_id: str, exc: Exception) -> None:
+        """Roll a task back out of "starting" when its browser session never came up."""
+        now = _utc_iso()
+        message = f"Browser start failed: {exc}"
+        with self._lock:
+            task = self._tasks.get(task_id)
+            if not task:
+                return
+            task["status"] = "error"
+            task["detail"] = message
+            task["last_error"] = str(exc)
+            task["finished_at"] = now
+            task["updated_at"] = now
+            run = (task.get("runs") or [None])[0]
+            if isinstance(run, dict) and run.get("run_id") == run_id:
+                run["status"] = "error"
+                run["detail"] = message
+                run["error"] = str(exc)
+                run["finished_at"] = now
+            self._save_state()
+        self._record_event("task_error", message, task_id, level="error")
+        self.bus.publish("state", self.bootstrap_snapshot())
 
     def stop_task(self, task_id: str) -> dict[str, Any]:
         with self._lock:
@@ -1418,11 +1459,11 @@ class TaskEngine:
         if host in LOCAL_HOSTS:
             raise ValidationError("verification link cannot target loopback hosts")
         try:
-            ip = ipaddress.ip_address(host)
-            if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                raise ValidationError("verification link cannot target private or internal IPs")
+            ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(host)
         except ValueError:
-            pass
+            ip = None
+        if ip is not None and (ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast):
+            raise ValidationError("verification link cannot target private or internal IPs")
         allowed_host = site_link_host()
         if allowed_host and host != allowed_host and not host.endswith("." + allowed_host):
             raise ValidationError(f"verification link host must belong to {allowed_host}")
@@ -1461,18 +1502,9 @@ class TaskEngine:
             has_queued = bool(self._queue)
         if not has_queued or not self._browser or not self._browser_has_capacity():
             return
-        cur = threading.current_thread()
-        on_browser_thread = False
-        sessions_map = getattr(self._browser, "_sessions", None)
-        if isinstance(sessions_map, dict):
-            for sess in list(sessions_map.values()):
-                if getattr(sess, "_thread", None) is cur:
-                    on_browser_thread = True
-                    break
-        if not on_browser_thread:
-            single_thread = getattr(getattr(self._browser, "_session", None), "_thread", None)
-            on_browser_thread = single_thread is cur
-        if on_browser_thread:
+        # Starting a session from a session's own worker thread would join itself; hand off instead.
+        owns_thread = getattr(self._browser, "owns_current_thread", None)
+        if callable(owns_thread) and owns_thread():
             threading.Thread(
                 target=self._dispatch_available_queued,
                 name="queue-dispatch",

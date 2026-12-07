@@ -99,7 +99,7 @@ def _safe_extract_tar_gz(archive_path: Path, dest_dir: Path) -> None:
                 resolved_link = (target.parent / link_target).resolve()
                 if not resolved_link.is_relative_to(dest_resolved):
                     raise ValueError(f"Symlink escapes destination: {name!r} -> {member.linkname!r}")
-        tf.extractall(dest_resolved)  # noqa: S202
+        tf.extractall(dest_resolved, filter="data")  # noqa: S202
 
 
 def _find_chrome_binary(root: Path) -> Path | None:

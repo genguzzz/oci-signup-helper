@@ -27,8 +27,8 @@ OCI Signup Helper is a self-hosted web panel that manages encrypted form profile
 
 ### Key Controls
 
-- **Encrypted Vault (`store.py`, `cards.py`, `resources.py`)**: All persisted profiles, resources, and cards are encrypted at rest with AES-256-GCM using a key derived from `SELFHOST_PASSWORD`. Card numbers and CVVs are write-only and never returned by any API endpoint.
-- **Session & CSRF Protection (`server.py`)**: HMAC-signed `HttpOnly; SameSite=Strict` cookies (`Secure` on HTTPS/reverse-proxied requests), bounded IP rate-limiting on `/api/login` (`LoginLimiter`, only trusting `X-Real-IP` from loopback peers), and `Sec-Fetch-Site` + `Origin` enforcement on all `POST`/`PUT`/`DELETE` routes.
+- **Encrypted Vault (`store.py`, `cards.py`, `resources.py`)**: All persisted profiles, resources, and cards are encrypted at rest with AES-256-GCM using a key derived from `SELFHOST_PASSWORD`. Card numbers and CVVs are write-only and never returned by any API endpoint. A sealed `vault.check` file is verified at startup: a wrong `SELFHOST_PASSWORD` or an undecryptable store refuses to start instead of loading an empty vault that the next save would overwrite. The in-memory card index holds no PAN or CVV; they are decrypted from `cards.db` only when a card is typed or edited.
+- **Session & CSRF Protection (`server.py`)**: HMAC-signed `HttpOnly; SameSite=Strict` cookies bound to the admin password (rotating it logs every session out) and revoked server-side on logout (`Secure` on HTTPS/reverse-proxied requests), bounded IP rate-limiting on `/api/login` (`LoginLimiter`, only trusting `X-Real-IP` from loopback peers), and `Sec-Fetch-Site` + `Origin` enforcement on all `POST`/`PUT`/`DELETE` routes.
 - **Debug API Isolation (`server.py`, `live_debugger.py`)**:
   - `exec_python` is permanently disabled.
   - `eval_js` is disabled by default (`SELFHOST_DEBUG_EVAL=true` opt-in only).

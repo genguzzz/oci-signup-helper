@@ -5,8 +5,10 @@ cardholder name, label, and notes live only inside an AES-256-GCM payload.
 Index columns (brand, last4, expiry, usage counters) stay queryable so the
 panel can list and select a card without ever receiving the full number.
 
-Decryption happens in-process when the panel lists a card or the browser types
-into CyberSource. Public API responses never include the PAN or CVV.
+The in-memory index holds only display fields (brand, last four, expiry,
+cardholder name, label, notes). The PAN and CVV are decrypted from the database
+on demand, when the browser types the card or an edit keeps the stored values.
+Public API responses never include the PAN or CVV.
 
 Schema (cards-sqlite-v1)
 ------------------------
@@ -39,6 +41,8 @@ Source layouts (both land in the same record):
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -102,6 +106,7 @@ class CardVault:
         self._store = store
         self._lock = threading.RLock()
         self._cards: dict[str, dict[str, Any]] = {}
+        self._fingerprint_key = secrets.token_bytes(32)
         self._db_path = store.data_dir / "cards.db"
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -205,18 +210,16 @@ class CardVault:
             card_id = str(row["id"])
             try:
                 secret = self._open_payload(card_id, bytes(row["payload"]))
-            except Exception:
-                continue
-            number = re.sub(r"\D", "", str(secret.get("number") or ""))
-            self._cards[card_id] = {
+            except ValueError as exc:
+                raise CardVaultError(f"card {card_id} cannot be decrypted; the vault is corrupt") from exc
+            full = {
                 "id": card_id,
                 "label": secret.get("label") or "",
-                "brand": str(row["brand"] or secret.get("brand") or "visa"),
+                "brand": str(row["brand"] or "visa"),
                 "cardholder_name": secret.get("cardholder_name") or "",
                 "cardholder_first": secret.get("cardholder_first") or "",
                 "cardholder_last": secret.get("cardholder_last") or "",
-                "number": number,
-                "cvv": re.sub(r"\D", "", str(secret.get("cvv") or "")),
+                "number": re.sub(r"\D", "", str(secret.get("number") or "")),
                 "exp_month": str(row["exp_month"] or ""),
                 "exp_year": str(row["exp_year"] or ""),
                 "notes": secret.get("notes") or "",
@@ -225,6 +228,7 @@ class CardVault:
                 "created_at": str(row["created_at"] or ""),
                 "updated_at": str(row["updated_at"] or ""),
             }
+            self._cards[card_id] = self._index_entry(full)
 
     def _migrate_legacy(self) -> None:
         """One-time move from the old whole-file `cards.enc` blob into SQLite."""
@@ -233,15 +237,38 @@ class CardVault:
             return
         for item in raw["cards"]:
             if isinstance(item, dict) and item.get("id") and item.get("number"):
-                self._cards[str(item["id"])] = item
                 self._persist_unlocked(item)
+                self._cards[str(item["id"])] = self._index_entry(item)
         self._store.purge_named(self.STORE_NAME)
+
+    def _fingerprint(self, number: str, exp_month: str, exp_year: str) -> str:
+        """Process-local keyed hash used only to detect duplicate imports."""
+        raw = f"{number}|{exp_month}|{exp_year}".encode("ascii", errors="ignore")
+        return hmac.new(self._fingerprint_key, raw, hashlib.sha256).hexdigest()
+
+    def _index_entry(self, card: dict[str, Any]) -> dict[str, Any]:
+        """Drop the PAN and CVV, keep what listing, selection, and dedupe need."""
+        digits = str(card.get("number") or "")
+        entry = {k: v for k, v in card.items() if k not in ("number", "cvv")}
+        entry["last4"] = digits[-4:] if len(digits) >= 4 else "????"
+        entry["luhn_valid"] = bool(luhn_valid(digits))
+        entry["fingerprint"] = self._fingerprint(digits, str(card.get("exp_month") or ""), str(card.get("exp_year") or ""))
+        return entry
+
+    def _read_secret_unlocked(self, card_id: str) -> dict[str, str]:
+        row = self._conn.execute("SELECT payload FROM cards WHERE id = ?", (card_id,)).fetchone()
+        if row is None:
+            raise CardNotFoundError(f"card not found: {card_id}")
+        secret = self._open_payload(card_id, bytes(row["payload"]))
+        return {
+            "number": re.sub(r"\D", "", str(secret.get("number") or "")),
+            "cvv": re.sub(r"\D", "", str(secret.get("cvv") or "")),
+        }
 
     @staticmethod
     def public_view(card: dict[str, Any]) -> dict[str, Any]:
         """Safe representation. Never includes the PAN or CVV."""
-        digits = str(card.get("number") or "")
-        last4 = digits[-4:] if len(digits) >= 4 else "????"
+        last4 = str(card.get("last4") or "????")
         brand = str(card.get("brand") or "visa")
         brand_info = CARD_BRANDS.get(brand, CARD_BRANDS["visa"])
         return {
@@ -256,7 +283,7 @@ class CardVault:
             "masked": f"•••• •••• •••• {last4}",
             "exp_month": card.get("exp_month") or "",
             "exp_year": card.get("exp_year") or "",
-            "luhn_valid": bool(luhn_valid(digits)),
+            "luhn_valid": bool(card.get("luhn_valid")),
             "notes": card.get("notes") or "",
             "used_count": int(card.get("used_count") or 0),
             "last_used_at": card.get("last_used_at"),
@@ -275,10 +302,14 @@ class CardVault:
             return self.public_view(card) if card else None
 
     def get_secret(self, card_id: str) -> dict[str, Any] | None:
-        """In-process only: full card, for typing into the payment iframe."""
+        """In-process only: full card, decrypted on demand for typing into the payment iframe."""
         with self._lock:
             card = self._cards.get(card_id)
-            return dict(card) if card else None
+            if not card:
+                return None
+            full = {k: v for k, v in card.items() if k not in ("last4", "luhn_valid", "fingerprint")}
+            full.update(self._read_secret_unlocked(card_id))
+            return full
 
     def mark_used(self, card_id: str) -> None:
         with self._lock:
@@ -287,7 +318,11 @@ class CardVault:
                 return
             card["used_count"] = int(card.get("used_count") or 0) + 1
             card["last_used_at"] = _utc_iso()
-            self._persist_unlocked(card)
+            self._conn.execute(
+                "UPDATE cards SET used_count = ?, last_used_at = ? WHERE id = ?",
+                (card["used_count"], card["last_used_at"], card_id),
+            )
+            self._conn.commit()
 
     def _normalize_fields(
         self,
@@ -395,24 +430,27 @@ class CardVault:
             "updated_at": now,
         }
         with self._lock:
-            self._cards[card["id"]] = card
             self._persist_unlocked(card)
-            return self.public_view(card)
+            self._cards[card["id"]] = self._index_entry(card)
+            return self.public_view(self._cards[card["id"]])
 
     def update_card(self, card_id: str, data: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
-            existing = self._cards.get(card_id)
-            if not existing:
+            index = self._cards.get(card_id)
+            if not index:
                 raise CardNotFoundError(f"card not found: {card_id}")
+            existing = {**index, **self._read_secret_unlocked(card_id)}
             fields = self._normalize_fields(data, existing=existing)
             updated = {
                 **existing,
                 **fields,
                 "updated_at": _utc_iso(),
             }
-            self._cards[card_id] = updated
+            for key in ("last4", "luhn_valid", "fingerprint"):
+                updated.pop(key, None)
             self._persist_unlocked(updated)
-            return self.public_view(updated)
+            self._cards[card_id] = self._index_entry(updated)
+            return self.public_view(self._cards[card_id])
 
     def delete_card(self, card_id: str) -> bool:
         with self._lock:
@@ -442,16 +480,13 @@ class CardVault:
             }
 
         with self._lock:
-            existing_fps = {
-                (c.get("number"), c.get("exp_month"), c.get("exp_year"))
-                for c in self._cards.values()
-            }
+            existing_fps = {str(c.get("fingerprint") or "") for c in self._cards.values()}
             for lineno, raw_record in sources:
                 try:
                     parsed = parse_card_line(raw_record)
                     if not parsed:
                         continue
-                    fp = (parsed["number"], parsed["exp_month"], parsed["exp_year"])
+                    fp = self._fingerprint(parsed["number"], parsed["exp_month"], parsed["exp_year"])
                     if fp in existing_fps:
                         skipped += 1
                         continue

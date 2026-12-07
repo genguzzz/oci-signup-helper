@@ -428,6 +428,10 @@ class FormSession:
         t = self._thread
         return bool(t is not None and t.is_alive())
 
+    @property
+    def worker_thread(self) -> threading.Thread | None:
+        return self._thread
+
     # ------------------------------------------------------------------- state
 
     def _notify_state(self) -> None:

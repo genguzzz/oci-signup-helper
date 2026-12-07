@@ -10,7 +10,7 @@ import logging
 import mimetypes
 import queue
 import re
-import select
+import secrets
 import socket
 import sys
 import threading
@@ -46,6 +46,7 @@ SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 WS_KEY_RE = re.compile(r"^[A-Za-z0-9+/=]{16,64}$")
 WS_VERSION_RE = re.compile(r"^\d{1,3}$")
 WS_PROTO_RE = re.compile(r"^[A-Za-z0-9_., -]{1,128}$")
+SESSION_ID_RE = re.compile(r"^[0-9a-f]{24}$")
 MAX_SSE_CLIENTS = 32
 MAX_LIMITER_IPS = 4096
 
@@ -162,36 +163,60 @@ class AssistantHTTPServer(ThreadingHTTPServer):
         self._novnc_cache: dict[str, tuple[int, str, bytes]] = {}
         self._sse_lock = threading.Lock()
         self._sse_active = 0
+        # Bind cookies to the current admin password: changing it logs every session out.
+        self._session_key = hmac.new(
+            session_secret, b"admin:" + cfg.admin_password.encode("utf-8"), hashlib.sha256
+        ).digest()
+        self._revoked_lock = threading.Lock()
+        self._revoked: dict[str, int] = {}
         super().__init__((cfg.listen_host, cfg.listen_port), RequestHandler)
 
     def close_streams(self) -> None:
         self.streams_closed.set()
 
-    def sign_session(self, expires_unix: int) -> str:
-        raw = str(expires_unix).encode("ascii")
-        sig = hmac.new(self.session_secret, raw, hashlib.sha256).hexdigest()
-        return f"{expires_unix}.{sig}"
+    def sign_session(self, expires_unix: int, session_id: str = "") -> str:
+        sid = session_id or secrets.token_hex(12)
+        raw = f"{expires_unix}.{sid}".encode("ascii")
+        sig = hmac.new(self._session_key, raw, hashlib.sha256).hexdigest()
+        return f"{expires_unix}.{sid}.{sig}"
 
-    def valid_session(self, cookie_header: str) -> bool:
+    def _parse_session(self, cookie_header: str) -> tuple[str, int] | None:
+        """Return (session_id, expiry) for a valid, unexpired, unrevoked session cookie."""
         if not cookie_header:
-            return False
+            return None
         jar = cookies.SimpleCookie()
         try:
             jar.load(cookie_header)
         except cookies.CookieError:
-            return False
+            return None
         morsel = jar.get(SESSION_COOKIE)
-        if not morsel or "." not in morsel.value:
-            return False
-        exp_s, _ = morsel.value.split(".", 1)
-        try:
-            exp = int(exp_s)
-        except ValueError:
-            return False
+        if not morsel:
+            return None
+        parts = morsel.value.split(".")
+        if len(parts) != 3 or not parts[0].isdigit() or not SESSION_ID_RE.match(parts[1]):
+            return None
+        exp, sid = int(parts[0]), parts[1]
         if int(time.time()) > exp:
-            return False
-        expected = self.sign_session(exp)
-        return hmac.compare_digest(morsel.value, expected)
+            return None
+        if not hmac.compare_digest(morsel.value, self.sign_session(exp, sid)):
+            return None
+        with self._revoked_lock:
+            if sid in self._revoked:
+                return None
+        return sid, exp
+
+    def valid_session(self, cookie_header: str) -> bool:
+        return self._parse_session(cookie_header) is not None
+
+    def revoke_session(self, cookie_header: str) -> None:
+        parsed = self._parse_session(cookie_header)
+        if parsed is None:
+            return
+        sid, exp = parsed
+        now = int(time.time())
+        with self._revoked_lock:
+            self._revoked = {k: v for k, v in self._revoked.items() if v >= now}
+            self._revoked[sid] = exp
 
 
 class RequestHandler(BaseHTTPRequestHandler):
@@ -283,6 +308,24 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _send_error_json(self, status: int, message: str) -> None:
         self._send_json(status, {"error": message})
+
+    def _send_api_error(self, method: str, path: str, exc: Exception) -> None:
+        """Map domain errors to HTTP statuses; anything unexpected is a sanitized 500."""
+        if isinstance(exc, BAD_REQUEST_ERRORS):
+            status, message = 400, str(exc)
+        elif isinstance(exc, NOT_FOUND_ERRORS):
+            status, message = 404, str(exc.args[0]) if exc.args else "not found"
+        elif isinstance(exc, ConflictError):
+            status, message = 409, str(exc)
+        elif isinstance(exc, RuntimeError):
+            status, message = 502, str(exc)
+        else:
+            log.exception("%s %s failed", method, path)
+            status, message = 500, "internal server error"
+        try:
+            self._send_error_json(status, message)
+        except OSError:
+            pass
 
     def _read_json(self) -> dict[str, Any]:
         length_raw = self.headers.get("Content-Length", "0").strip()
@@ -442,15 +485,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                     return
 
                 self._send_error_json(404, "not found")
-            except BAD_REQUEST_ERRORS as exc:
-                self._send_error_json(400, str(exc))
-            except NOT_FOUND_ERRORS as exc:
-                self._send_error_json(404, str(exc))
-            except ConflictError as exc:
-                self._send_error_json(409, str(exc))
-            except Exception:
-                log.exception("GET %s failed", path)
-                self._send_error_json(500, "internal server error")
+            except Exception as exc:
+                self._send_api_error("GET", path, exc)
             return
 
         self._serve_static(path)
@@ -742,14 +778,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_error_json(404, "not found")
-        except BAD_REQUEST_ERRORS as exc:
-            self._send_error_json(400, str(exc))
-        except NOT_FOUND_ERRORS as exc:
-            self._send_error_json(404, str(exc))
-        except ConflictError as exc:
-            self._send_error_json(409, str(exc))
-        except RuntimeError as exc:
-            self._send_error_json(502, str(exc))
+        except Exception as exc:
+            self._send_api_error("POST", path, exc)
 
     # ------------------------------------------------------------ PUT
 
@@ -838,12 +868,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                     return
 
             self._send_error_json(404, "not found")
-        except BAD_REQUEST_ERRORS as exc:
-            self._send_error_json(400, str(exc))
-        except NOT_FOUND_ERRORS as exc:
-            self._send_error_json(404, str(exc))
-        except ConflictError as exc:
-            self._send_error_json(409, str(exc))
+        except Exception as exc:
+            self._send_api_error("PUT", path, exc)
 
     # ------------------------------------------------------------ DELETE
 
@@ -933,12 +959,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                     return
 
             self._send_error_json(404, "not found")
-        except BAD_REQUEST_ERRORS as exc:
-            self._send_error_json(400, str(exc))
-        except NOT_FOUND_ERRORS as exc:
-            self._send_error_json(404, str(exc))
-        except ConflictError as exc:
-            self._send_error_json(409, str(exc))
+        except Exception as exc:
+            self._send_api_error("DELETE", path, exc)
 
     # ------------------------------------------------------------ run screenshots
 
@@ -956,14 +978,9 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         base_dir = (self.server.cfg.data_dir / "screenshots").resolve()
         candidate = (base_dir / task_id / run_id / filename).resolve()
-        try:
-            if not candidate.is_relative_to(base_dir):
-                self._send_error_json(400, "invalid screenshot path")
-                return
-        except AttributeError:
-            if not str(candidate).startswith(str(base_dir) + "/"):
-                self._send_error_json(400, "invalid screenshot path")
-                return
+        if not candidate.is_relative_to(base_dir):
+            self._send_error_json(400, "invalid screenshot path")
+            return
 
         if not candidate.is_file():
             self._send_error_json(404, "screenshot not found")
@@ -1074,7 +1091,11 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(400, "invalid WebSocket upgrade headers")
             return
 
-        upstream = socket.create_connection((host, port), timeout=15)
+        try:
+            upstream = socket.create_connection((host, port), timeout=15)
+        except OSError:
+            self._send_error_json(502, "noVNC backend unavailable")
+            return
         try:
             for sock in (upstream, self.connection):
                 try:
@@ -1161,16 +1182,13 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         body = self._read_json()
         candidate = str(body.get("password") or "")
-        if not hmac.compare_digest(candidate, self.server.cfg.admin_password):
+        if not hmac.compare_digest(candidate.encode("utf-8"), self.server.cfg.admin_password.encode("utf-8")):
             self.server.limiter.record_failure(ip)
             self._send_error_json(401, "invalid password")
             return
         self.server.limiter.reset(ip)
         expires = int(time.time()) + SESSION_TTL_SECONDS
         token = self.server.sign_session(expires)
-        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https" or (
-            not self._is_direct_loopback() and self.server.cfg.public_url.startswith("https://")
-        )
         cookie_parts = [
             f"{SESSION_COOKIE}={token}",
             "Path=/",
@@ -1178,16 +1196,19 @@ class RequestHandler(BaseHTTPRequestHandler):
             "SameSite=Strict",
             f"Max-Age={SESSION_TTL_SECONDS}",
         ]
-        if is_https:
+        if self._is_https():
             cookie_parts.append("Secure")
         self._send_json(200, {"ok": True}, extra_headers=[("Set-Cookie", "; ".join(cookie_parts))])
 
-    def _handle_logout(self) -> None:
-        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https" or (
+    def _is_https(self) -> bool:
+        return self.headers.get("X-Forwarded-Proto", "").lower() == "https" or (
             not self._is_direct_loopback() and self.server.cfg.public_url.startswith("https://")
         )
+
+    def _handle_logout(self) -> None:
+        self.server.revoke_session(self.headers.get("Cookie", ""))
         cookie = f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
-        if is_https:
+        if self._is_https():
             cookie += "; Secure"
         self._send_json(200, {"ok": True}, extra_headers=[("Set-Cookie", cookie)])
 
@@ -1238,13 +1259,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             is_index_fallback = True
         else:
             candidate = (root / rel).resolve()
-            inside = False
-            try:
-                inside = candidate.is_relative_to(root)
-            except AttributeError:
-                inside = str(candidate).startswith(str(root) + "/") or candidate == root
-
-            if inside and candidate.is_file():
+            if candidate.is_relative_to(root) and candidate.is_file():
                 target = candidate
                 is_index_fallback = target.name == "index.html"
             else:

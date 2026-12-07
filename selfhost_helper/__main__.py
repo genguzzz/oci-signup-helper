@@ -11,14 +11,14 @@ import threading
 
 from . import __version__
 from .browser_manager import BrowserManager
-from .cards import CardVault
+from .cards import CardVault, CardVaultError
 from .config import load_config
 from .engine import TaskEngine
 from .mail_locator import MailLocator
 from .privacy import RedactingFilter
 from .resources import ResourceVault
 from .server import AssistantHTTPServer
-from .store import EncryptedStateStore
+from .store import EncryptedStateStore, VaultKeyError
 from .telegram_bot import TelegramBot, TelegramClient
 from .vnc_guard import ensure_healthy_x11vnc
 
@@ -54,8 +54,12 @@ def main(argv: list[str] | None = None) -> int:
     root.addHandler(handler)
     root.setLevel(logging.INFO)
 
-    store = EncryptedStateStore(cfg.data_dir, cfg.vault_password)
-    cards = CardVault(store)
+    try:
+        store = EncryptedStateStore(cfg.data_dir, cfg.vault_password)
+        cards = CardVault(store)
+    except (VaultKeyError, CardVaultError) as exc:
+        logging.error("refusing to start: %s (data dir left untouched)", exc)
+        return 2
 
     if args.import_cards:
         res = cards.import_file(args.import_cards)

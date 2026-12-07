@@ -5,6 +5,9 @@ Design guarantees:
 - Encryption key is derived from the server secret + per-installation random salt
   using scrypt.
 - Secure purge overwrites encrypted files with zeros before unlinking.
+- A sealed key-check file is verified at startup. A wrong master secret or an
+  undecryptable file raises VaultKeyError instead of loading as empty, so the
+  next save can never overwrite the real vault with a new key.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
@@ -21,6 +25,12 @@ from typing import Any
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 SAFE_NAME_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+KEY_CHECK_AAD = b"vault-key-check"
+KEY_CHECK_PLAINTEXT = b"selfhost-vault-v1"
+
+
+class VaultKeyError(RuntimeError):
+    """The master secret cannot decrypt the existing vault, or a vault file is corrupt."""
 
 
 def _secure_delete(path: Path) -> bool:
@@ -62,9 +72,9 @@ class EncryptedStateStore:
 
     def __init__(self, data_dir: Path, master_secret: str) -> None:
         self.data_dir = data_dir
-        self.state_path = data_dir / "tasks.state.enc"
         self.salt_path = data_dir / "state.salt"
         self.auth_secret_path = data_dir / "session.key"
+        self.key_check_path = data_dir / "vault.check"
         self._lock = threading.RLock()
 
         os.makedirs(self.data_dir, mode=0o700, exist_ok=True)
@@ -80,6 +90,7 @@ class EncryptedStateStore:
             dklen=32,
         )
         self._aead = AESGCM(key)
+        self._verify_key()
         self.session_secret = self._load_or_create_bytes(self.auth_secret_path, 32)
 
     def _load_or_create_bytes(self, path: Path, size: int) -> bytes:
@@ -91,6 +102,42 @@ class EncryptedStateStore:
         val = secrets.token_bytes(size)
         _write_mode_600(path, val)
         return val
+
+    def _verify_key(self) -> None:
+        """Refuse to start with a master secret that does not match the data on disk."""
+        if self.key_check_path.exists():
+            try:
+                ok = self.open_sealed(KEY_CHECK_AAD, self.key_check_path.read_bytes()) == KEY_CHECK_PLAINTEXT
+            except ValueError:
+                ok = False
+            if not ok:
+                raise VaultKeyError("SELFHOST_PASSWORD does not match the existing encrypted vault")
+            return
+        # First start with this check: prove the key against any data that already exists.
+        for path in sorted(self.data_dir.glob("*.enc")):
+            name = path.stem
+            if SAFE_NAME_RE.match(name):
+                self.load_named(name)
+        self._verify_existing_cards()
+        _write_mode_600(self.key_check_path, self.seal(KEY_CHECK_AAD, KEY_CHECK_PLAINTEXT))
+
+    def _verify_existing_cards(self) -> None:
+        db_path = self.data_dir / "cards.db"
+        if not db_path.exists():
+            return
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            row = conn.execute("SELECT id, payload FROM cards LIMIT 1").fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        finally:
+            conn.close()
+        if row is None:
+            return
+        try:
+            self.open_sealed(b"card:" + str(row[0]).encode("ascii"), bytes(row[1]))
+        except ValueError:
+            raise VaultKeyError("SELFHOST_PASSWORD does not match the existing card vault") from None
 
     def _path_for(self, name: str) -> Path:
         if not SAFE_NAME_RE.match(name):
@@ -114,14 +161,14 @@ class EncryptedStateStore:
                 return None
             raw = path.read_bytes()
             if len(raw) < 4 + 12 + 16 or raw[:4] != self.VERSION:
-                return None
+                raise VaultKeyError(f"encrypted store {name!r} has an unknown format")
             nonce = raw[4:16]
             ciphertext = raw[16:]
             try:
                 plaintext = self._aead.decrypt(nonce, ciphertext, aad)
-                return json.loads(plaintext.decode("utf-8"))
             except Exception:
-                return None
+                raise VaultKeyError(f"encrypted store {name!r} cannot be decrypted with SELFHOST_PASSWORD") from None
+            return json.loads(plaintext.decode("utf-8"))
 
     def purge_named(self, name: str) -> bool:
         path = self._path_for(name)
@@ -138,12 +185,6 @@ class EncryptedStateStore:
     def load(self) -> dict[str, Any] | None:
         data = self.load_named("tasks")
         return data if isinstance(data, dict) else None
-
-    def purge(self) -> bool:
-        return self.purge_named("tasks")
-
-    def has_persisted_state(self) -> bool:
-        return self.has_named("tasks")
 
     def seal(self, aad: bytes, plaintext: bytes) -> bytes:
         """AES-256-GCM seal. Layout: b'C1' || nonce(12) || ciphertext+tag."""
@@ -164,7 +205,3 @@ class EncryptedStateStore:
         except Exception as exc:
             raise ValueError("sealed blob failed to decrypt") from exc
 
-
-def secure_delete_file(path: Path) -> bool:
-    """Public helper for securely deleting a local file."""
-    return _secure_delete(path)

@@ -241,10 +241,19 @@ class BrowserManager:
                 raise RuntimeError(
                     f"maximum concurrent browser sessions ({self.max_concurrent}) reached"
                 )
+            if task_id in self._sessions:
+                # Another start for the same task registered while this one was being built.
+                raise RuntimeError("this task already has a browser session")
             self._sessions[task_id] = session
             self._focused_task_id = task_id
             self._prune_old_sessions_unlocked()
         return session.start()
+
+    def owns_current_thread(self) -> bool:
+        """True when called from one of the sessions' own worker threads."""
+        cur = threading.current_thread()
+        with self._lock:
+            return any(s.worker_thread is cur for s in self._sessions.values())
 
     def focus(self, task_id: str) -> dict[str, Any]:
         with self._lock:
