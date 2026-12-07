@@ -217,6 +217,7 @@ def wait_for_checkbox(page: Any, timeout: float = 20.0) -> bool:
     rendered (slow proxies), and clicking then fails without a retry.
     """
     deadline = time.monotonic() + max(0.2, timeout)
+    last_box: tuple[int, int, int, int] | None = None
     while True:
         frame = find_checkbox_frame(page)
         if frame is not None:
@@ -224,7 +225,15 @@ def wait_for_checkbox(page: Any, timeout: float = 20.0) -> bool:
                 try:
                     loc = frame.locator(selector).first
                     if loc.count() > 0 and loc.is_visible():
-                        return True
+                        # The element reports visible before the widget is painted, and a click
+                        # then is ignored. Wait until the iframe has its real size and stops moving.
+                        box = _checkbox_frame_box(frame)
+                        if box is None:
+                            return True  # no layout info (test doubles): visibility is all we have
+                        if box[2] >= 200 and box[3] >= 50 and box == last_box:
+                            return True
+                        last_box = box
+                        break
                 except Exception:
                     continue
         if time.monotonic() >= deadline:
@@ -233,6 +242,19 @@ def wait_for_checkbox(page: Any, timeout: float = 20.0) -> bool:
             page.wait_for_timeout(400)
         except Exception:
             time.sleep(0.4)
+
+
+def _checkbox_frame_box(frame: Any) -> tuple[int, int, int, int] | None:
+    frame_el_fn = getattr(frame, "frame_element", None)
+    if not callable(frame_el_fn):
+        return None
+    try:
+        box = frame_el_fn().bounding_box()
+    except Exception:
+        return None
+    if not box:
+        return (0, 0, 0, 0)
+    return (round(box["x"]), round(box["y"]), round(box["width"]), round(box["height"]))
 
 
 def is_placeholder_tile(png: bytes) -> bool:
