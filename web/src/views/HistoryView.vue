@@ -8,6 +8,7 @@ import {
   NEmpty,
   NIcon,
   NInput,
+  NPagination,
   NPopover,
   NSelect,
   NSkeleton,
@@ -114,6 +115,15 @@ const page = ref(1)
 const drawerOpen = ref(false)
 const drawerIndex = ref(-1)
 const searchText = ref(String(route.query.q || ''))
+
+// 窄屏把表格换成卡片列表；断点与页面里的 768px 媒体查询一致
+const mobileQuery = window.matchMedia('(max-width: 768px)')
+const isMobile = ref(mobileQuery.matches)
+const onMobileChange = (e: MediaQueryListEvent) => {
+  isMobile.value = e.matches
+}
+mobileQuery.addEventListener('change', onMobileChange)
+onBeforeUnmount(() => mobileQuery.removeEventListener('change', onMobileChange))
 
 watch(showRail, (v) => localStorage.setItem(RAIL_KEY, v ? '1' : '0'))
 watch(pivotDim, (v) => localStorage.setItem(PIVOT_DIM_KEY, v))
@@ -543,13 +553,21 @@ const drawerRun = computed(() => visibleRuns.value[drawerIndex.value] || null)
 
 function rowProps(r: RunSummary) {
   return {
-    class: drawerOpen.value && drawerRun.value && rowKey(drawerRun.value) === rowKey(r) ? 'row--current' : '',
+    class: isCurrentRun(r) ? 'row--current' : '',
     style: 'cursor: pointer',
-    onClick: () => {
-      drawerIndex.value = visibleRuns.value.indexOf(r)
-      drawerOpen.value = true
-    },
+    onClick: () => openRun(r),
   }
+}
+
+function openRun(r: RunSummary) {
+  drawerIndex.value = visibleRuns.value.indexOf(r)
+  drawerOpen.value = true
+}
+
+const pagedRuns = computed(() => visibleRuns.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
+
+function isCurrentRun(r: RunSummary): boolean {
+  return drawerOpen.value && !!drawerRun.value && rowKey(drawerRun.value) === rowKey(r)
 }
 
 function stepDrawer(delta: number) {
@@ -735,6 +753,7 @@ function outcomeToggle(o: Outcome) {
             </NButton>
           </div>
           <NDataTable
+            v-if="!isMobile"
             :columns="columns"
             :data="visibleRuns"
             :row-key="rowKey"
@@ -755,6 +774,59 @@ function outcomeToggle(o: Outcome) {
               </NEmpty>
             </template>
           </NDataTable>
+
+          <!-- 窄屏：卡片列表 -->
+          <template v-else>
+            <div v-if="loading && !runs.length" class="cards">
+              <NSkeleton v-for="i in 4" :key="i" text :repeat="3" class="card-skel" />
+            </div>
+            <NEmpty v-else-if="!visibleRuns.length" class="cards-empty" :description="runs.length ? '没有符合条件的运行' : '还没有任何运行记录'">
+              <template #extra>
+                <NButton v-if="runs.length" size="small" @click="clearAll">清除筛选</NButton>
+                <NButton v-else size="small" @click="router.push('/tasks')">去任务页启动一次</NButton>
+              </template>
+            </NEmpty>
+            <ul v-else class="cards">
+              <li
+                v-for="r in pagedRuns"
+                :key="rowKey(r)"
+                class="rcard"
+                :class="{ 'rcard--current': isCurrentRun(r) }"
+                role="button"
+                tabindex="0"
+                @click="openRun(r)"
+                @keydown.enter="openRun(r)"
+              >
+                <div class="rcard__top">
+                  <span class="rcard__name">
+                    {{ r.task_name || r.task_id }}
+                    <NTag v-if="!r.task_exists" size="tiny" :bordered="false">已归档</NTag>
+                  </span>
+                  <NTag :type="taskStatusMeta(r.status).type" size="small" :bordered="false" round>
+                    {{ taskStatusMeta(r.status).label }}
+                  </NTag>
+                </div>
+                <div class="rcard__meta">
+                  <span class="mono">{{ shortTime(r.started_at) }}</span>
+                  <span>{{ formatRelativeTime(r.started_at) }} · {{ triggerLabel(r.trigger) }}</span>
+                  <span v-if="r.home_region || r.country">{{ [r.home_region, r.country].filter(Boolean).join(' · ') }}</span>
+                </div>
+                <div class="rcard__stages">
+                  <span class="pips" :title="`终止于：${stageLabel(runEndStage(r))}`">
+                    <span v-for="(tone, i) in stageCells(r)" :key="i" class="pip" :class="`pip--${tone}`" />
+                  </span>
+                  <span class="rcard__stage-label">{{ stageLabel(runEndStage(r)) }}</span>
+                  <span class="mono rcard__dur">{{ formatDuration(r.duration_ms) }}</span>
+                </div>
+                <div v-if="r.error || r.result_summary" class="rcard__note" :class="{ 'rcard__note--bad': r.error }">
+                  {{ r.error || r.result_summary }}
+                </div>
+              </li>
+            </ul>
+            <div v-if="visibleRuns.length > PAGE_SIZE" class="cards-pager">
+              <NPagination v-model:page="page" :page-size="PAGE_SIZE" :item-count="visibleRuns.length" :page-slot="5" size="small" />
+            </div>
+          </template>
         </div>
 
         <Transition name="rail">
@@ -1140,14 +1212,230 @@ function outcomeToggle(o: Outcome) {
   transform: translateX(12px);
 }
 
+/* ---------- 窄屏卡片列表 ---------- */
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+
+.card-skel {
+  padding: 12px 14px;
+}
+
+.cards-empty {
+  padding: 32px 0 40px;
+}
+
+.rcard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--sh-border);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--sh-dur-fast) var(--sh-ease);
+}
+
+.rcard:active,
+.rcard--current {
+  background: var(--sh-accent-soft);
+}
+
+.rcard__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sh-space-2);
+  min-width: 0;
+}
+
+.rcard__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rcard__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 11.5px;
+  color: var(--sh-text-muted);
+}
+
+.rcard__stages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.rcard__stage-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--sh-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rcard__dur {
+  flex-shrink: 0;
+}
+
+.rcard__note {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--sh-text-muted);
+  word-break: break-word;
+}
+
+.rcard__note--bad {
+  color: var(--sh-bad);
+}
+
+.pips {
+  display: flex;
+  flex-shrink: 0;
+  gap: 3px;
+}
+
+.pips .pip {
+  width: 12px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--sh-surface-hover);
+  box-shadow: inset 0 0 0 1px var(--sh-border);
+}
+
+.pips .pip--done {
+  background: var(--sh-ok);
+  box-shadow: none;
+}
+
+.pips .pip--bad {
+  background: var(--sh-bad);
+  box-shadow: none;
+}
+
+.pips .pip--stop {
+  background: var(--sh-neutral);
+  box-shadow: none;
+}
+
+.pips .pip--live {
+  background: var(--sh-info);
+  box-shadow: none;
+  animation: pip-pulse 1.4s ease-in-out infinite;
+}
+
+.cards-pager {
+  display: flex;
+  justify-content: center;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--sh-border);
+}
+
 @media (max-width: 768px) {
-  .search,
-  .range-picker {
+  .history {
+    gap: var(--sh-space-3);
+  }
+
+  /* 工具条：时间分段占满一行，日期 + 筛选一行，搜索 + 操作一行 */
+  .history .page-toolbar,
+  .history .page-toolbar__group {
     width: 100%;
+  }
+
+  .history .page-toolbar {
+    gap: var(--sh-space-2);
+  }
+
+  .history .page-toolbar__group {
+    flex-wrap: nowrap;
+  }
+
+  .history .page-toolbar__group:first-child {
+    flex-wrap: wrap;
+  }
+
+  .seg {
+    display: flex;
+    width: 100%;
+  }
+
+  .seg__btn {
+    flex: 1;
+    height: 28px;
+    padding: 0 4px;
+  }
+
+  .range-picker {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .search {
+    flex: 1;
+    width: auto;
+    min-width: 0;
   }
 
   .filter-grid {
     grid-template-columns: minmax(0, 1fr);
+    width: min(320px, calc(100vw - 48px));
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+
+  .chips {
+    margin-top: 0;
+  }
+
+  /* 指标卡两列，进行中占满最后一行 */
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sh-space-2);
+  }
+
+  .kpi {
+    gap: 4px;
+    padding: 12px 14px;
+  }
+
+  .kpi:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .kpi__value {
+    font-size: 22px;
+  }
+
+  .kpi__foot {
+    font-size: 11px;
+  }
+
+  .panel {
+    padding: 14px;
+  }
+
+  .list__head {
+    padding: 12px 14px 10px;
   }
 }
 </style>
