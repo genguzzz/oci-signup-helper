@@ -1,16 +1,15 @@
 <script setup lang="ts">
-// 设置：代理池 / 通知 / 系统
+// 设置：代理池 / 通知（系统状态已拆到独立的「系统」页）
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NIcon, NTabPane, NTabs } from 'naive-ui'
-import { GitNetworkOutline, NotificationsOutline, PulseOutline } from '@vicons/ionicons5'
+import { GitNetworkOutline, NotificationsOutline } from '@vicons/ionicons5'
 import { useAppState } from '@/composables/useAppState'
 import ProxyPoolPanel from '@/components/settings/ProxyPoolPanel.vue'
 import NotifyPanel from '@/components/settings/NotifyPanel.vue'
-import SystemPanel from '@/components/settings/SystemPanel.vue'
 
-type SettingsTab = 'proxies' | 'notify' | 'system'
-const VALID_TABS: SettingsTab[] = ['proxies', 'notify', 'system']
+type SettingsTab = 'proxies' | 'notify'
+const VALID_TABS: SettingsTab[] = ['proxies', 'notify']
 
 const route = useRoute()
 const router = useRouter()
@@ -20,6 +19,8 @@ function resolveTab(raw: unknown): SettingsTab {
   const s = typeof raw === 'string' ? raw : ''
   return VALID_TABS.includes(s as SettingsTab) ? (s as SettingsTab) : 'proxies'
 }
+
+if (route.query.tab === 'system') router.replace('/system')
 
 const activeTab = ref<SettingsTab>(resolveTab(route.query.tab))
 
@@ -63,15 +64,6 @@ function onTabChange(val: string) {
             </span>
           </template>
           <div class="settings-pane"><NotifyPanel /></div>
-        </NTabPane>
-        <NTabPane name="system">
-          <template #tab>
-            <span class="tab-label">
-              <NIcon :size="15" :component="PulseOutline" />
-              <span>系统</span>
-            </span>
-          </template>
-          <div class="settings-pane"><SystemPanel /></div>
         </NTabPane>
       </NTabs>
     </div>

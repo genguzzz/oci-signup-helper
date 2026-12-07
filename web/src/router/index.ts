@@ -4,6 +4,7 @@ import TasksView from '@/views/TasksView.vue'
 import PresetsView from '@/views/PresetsView.vue'
 import VaultView from '@/views/VaultView.vue'
 import SettingsView from '@/views/SettingsView.vue'
+import SystemView from '@/views/SystemView.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -17,7 +18,7 @@ export const router = createRouter({
     { path: '/addresses', redirect: { path: '/vault', query: { tab: 'addresses' } } },
     { path: '/contacts', redirect: { path: '/vault', query: { tab: 'contacts' } } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '设置' } },
-    { path: '/system', redirect: { path: '/settings', query: { tab: 'system' } } },
+    { path: '/system', name: 'system', component: SystemView, meta: { title: '系统' } },
     { path: '/:pathMatch(.*)*', redirect: '/live' },
   ],
 })

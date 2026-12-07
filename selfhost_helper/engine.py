@@ -38,7 +38,9 @@ from .scheduler import (
     mark_triggered,
     normalize_schedule,
 )
+from ._version import __version__
 from .store import EncryptedStateStore
+from .sysinfo import SystemStatus
 
 log = logging.getLogger("selfhost_helper.engine")
 
@@ -177,6 +179,7 @@ class TaskEngine:
         self.mail_locator = mail_locator
         self._notifier = notifier
         self._browser = browser
+        self._sysinfo = SystemStatus()
         self.proxy_pool: ProxyPool | None = None
         self.notify_hub: NotifyHub | None = None
         self.bus = EventBus()
@@ -334,6 +337,15 @@ class TaskEngine:
             return list(fn())
         snap = self._browser.snapshot()
         return [snap] if isinstance(snap, dict) and snap.get("task_id") else []
+
+    def system_status(self) -> dict[str, Any]:
+        """Process, memory and session status for the 系统 page."""
+        pool = getattr(self, "proxy_pool", None)
+        runner = getattr(pool, "runner", None) if pool is not None else None
+        singbox = runner.status() if runner is not None else None
+        snap = self._sysinfo.snapshot(self._browser_sessions_snapshot(), self._browser_max_concurrent(), singbox)
+        snap["version"] = __version__
+        return snap
 
     # ------------------------------------------------------------ scheduler & queue
 

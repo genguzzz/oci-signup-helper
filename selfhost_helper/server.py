@@ -455,6 +455,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 if path == "/api/settings/notify":
                     self._send_json(200, {"notify": self._hub().public_settings()})
                     return
+                if path == "/api/system":
+                    self._send_json(200, {"system": self.server.engine.system_status()})
+                    return
                 if path == "/api/events":
                     self._send_json(200, {"events": self.server.engine.events()})
                     return

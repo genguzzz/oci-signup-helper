@@ -767,3 +767,23 @@ def test_auto_save_resources_non_duplicate_on_preset_and_task(live_server) -> No
     assert st == 201
     _, e6 = client.json("GET", "/api/emails")
     assert len(e6["emails"]) == 4
+
+
+def test_system_status_requires_auth_and_reports_sessions(live_server) -> None:
+    client = HttpClient(live_server["base"])
+    browser: FakeBrowserManager = live_server["browser"]
+    browser.max_concurrent = 3
+    st, _ = client.json("GET", "/api/system")
+    assert st == 401
+    st, _ = client.json("POST", "/api/login", {"password": "admin-password-5678"})
+    assert st == 200
+    st, res = client.json("GET", "/api/system")
+    assert st == 200
+    system = res["system"]
+    assert system["sessions"]["max"] == 3
+    assert system["sessions"]["active"] == 0
+    assert system["panel"]["pid"] > 0
+    assert isinstance(system["supported"], bool)
+    if system["supported"]:
+        assert any(p["category"] == "panel" for p in system["processes"])
+        assert system["totals"]["pss"] > 0

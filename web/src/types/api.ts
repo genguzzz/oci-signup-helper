@@ -565,3 +565,89 @@ export interface EmailPayload {
   status?: ContactStatus
   notes?: string
 }
+
+// ---- 系统状态（GET /api/system）----
+
+export type ProcessCategory = 'panel' | 'browser' | 'driver' | 'xvfb' | 'vnc' | 'singbox' | 'other'
+
+export interface SystemProcess {
+  pid: number
+  ppid: number
+  name: string
+  category: ProcessCategory
+  role: string
+  display: string
+  state: string
+  threads: number
+  cpu_percent: number | null
+  uptime: number | null
+  rss: number
+  pss: number
+  uss: number
+  swap: number
+  cmd: string
+}
+
+export interface SystemCategory {
+  key: ProcessCategory
+  label: string
+  count: number
+  rss: number
+  pss: number
+  uss: number
+  cpu_percent: number
+}
+
+export interface SystemSessionRow {
+  task_id: string
+  status: string
+  current_stage: string
+  detail: string
+  display: string
+  focused: boolean
+  updated_at: string
+  processes: number
+  pss: number
+  rss: number
+  cpu_percent: number
+}
+
+export interface SystemStatus {
+  collected_at: number
+  supported: boolean
+  version?: string
+  panel: {
+    pid: number
+    python: string
+    threads: number
+    rss?: number
+    pss?: number
+    uss?: number
+    cpu_percent?: number | null
+    uptime?: number | null
+  }
+  sessions: { active: number; max: number; items: SystemSessionRow[] }
+  singbox: { running?: boolean; pid?: number | null; version?: string; [key: string]: unknown } | null
+  host?: {
+    total: number
+    available: number
+    free: number
+    cached: number
+    shmem: number
+    swap_total: number
+    swap_used: number
+    load: number[]
+    cpus: number
+  }
+  container?: {
+    version: number
+    current: number
+    limit: number | null
+    peak: number | null
+    stat: Partial<Record<'anon' | 'file' | 'kernel' | 'shmem' | 'sock' | 'file_mapped' | 'slab', number>>
+  } | null
+  shm?: { total: number; used: number } | null
+  totals?: { processes: number; rss: number; pss: number; uss: number; browsers: number; orphans: number }
+  categories?: SystemCategory[]
+  processes?: SystemProcess[]
+}

@@ -23,6 +23,7 @@ import {
   LogOutOutline,
   MenuOutline,
   MoonOutline,
+  PulseOutline,
   SettingsOutline,
   ShieldCheckmarkOutline,
   SunnyOutline,
@@ -76,6 +77,11 @@ const menuOptions = computed<MenuOption[]>(() => [
     label: '资料库',
     key: '/vault',
     icon: renderIcon(FolderOpenOutline),
+  },
+  {
+    label: '系统',
+    key: '/system',
+    icon: renderIcon(PulseOutline),
   },
   {
     label: '设置',

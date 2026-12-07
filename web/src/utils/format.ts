@@ -295,3 +295,16 @@ export function countryFlag(code?: string | null): string {
   if (!/^[A-Z]{2}$/.test(cc)) return ''
   return String.fromCodePoint(...[...cc].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65))
 }
+
+/** 秒数 → 「3天4时」「5时12分」「42秒」这类紧凑时长。 */
+export function formatUptime(seconds?: number | null): string {
+  if (seconds === undefined || seconds === null || !Number.isFinite(seconds) || seconds < 0) return '—'
+  const s = Math.floor(seconds)
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d > 0) return `${d}天${h}时`
+  if (h > 0) return `${h}时${m}分`
+  if (m > 0) return `${m}分${s % 60}秒`
+  return `${s}秒`
+}

@@ -20,6 +20,7 @@ import type {
   ProxyPoolSnapshot,
   ProxyTestResult,
   ScreenshotMeta,
+  SystemStatus,
   TaskItem,
   TaskPayload,
   TaskRun,
@@ -509,5 +510,11 @@ export const browserApi = {
       method: 'POST',
       body: taskId ? { task_id: taskId } : {},
     })
+  },
+}
+
+export const systemApi = {
+  status() {
+    return apiFetch<{ system: SystemStatus }>('/api/system')
   },
 }

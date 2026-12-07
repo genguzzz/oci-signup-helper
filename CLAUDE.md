@@ -27,6 +27,7 @@ selfhost_helper/
   sub_parser.py        subscription / share-link / Clash / sing-box JSON → sing-box outbounds, dedupe key
   proxy_pool.py        subscriptions + nodes, sing-box child process (one loopback inbound per node), probes
   notify.py            panel-configured Telegram / Bark notifications, per-event switches
+  sysinfo.py           /proc + cgroup reader for the 系统 page: sessions, per-process PSS/RSS/USS, container memory
 web/                   Vue 3 + Naive UI + TypeScript SPA
 tools/live_debug.py    CLI live debugger for attaching to running browser sessions
 deploy/                Dockerfile entrypoint, systemd units, reverse proxy, env template

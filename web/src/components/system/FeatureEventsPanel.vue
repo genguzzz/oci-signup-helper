@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 设置 · 系统：功能开关状态与最近事件
+// 系统页：功能开关状态与最近事件
 import { computed } from 'vue'
 import { NEmpty, NIcon, NTag, NText } from 'naive-ui'
 import { CheckmarkCircleOutline, CloseCircleOutline } from '@vicons/ionicons5'
