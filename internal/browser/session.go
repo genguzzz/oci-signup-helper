@@ -73,7 +73,7 @@ const (
 		"stop this task, then contact the site's support or start again later with a different email, card and exit IP."
 	StopJoinSeconds       = 8.0
 	ForcedStopJoinSeconds = 10.0
-	MaxLogEntries         = 150
+	MaxLogEntries         = 400
 	proxyTZTTL            = 600 * time.Second
 )
 
@@ -513,7 +513,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
 	// Verbose per-action log (every scroll / click / type) to the process log (console), always on;
 	// filter at the log platform if needed.
-	s.human.Debug = func(m string) { browserLog.Debug(fmt.Sprintf("[%s] act %s", short(s.TaskID), m)) }
+	s.human.Debug = func(m string) { s.emit("debug", "act "+m) }
 	if c.Headless {
 		s.human.ViewportWidth, s.human.ViewportHeight = 1280, 900 // the emulated headless viewport
 	}
@@ -690,7 +690,7 @@ func (s *Session) emitShot(level, message, shotID string) { s.emitFull(level, me
 
 func (s *Session) emitFull(level, message string, stage *string, shotID string) {
 	lvl := level
-	if !inList(lvl, []string{"info", "warn", "error", "success"}) {
+	if !inList(lvl, []string{"info", "warn", "error", "success", "debug"}) {
 		lvl = "info"
 	}
 	s.mu.Lock()
@@ -709,7 +709,11 @@ func (s *Session) emitFull(level, message string, stage *string, shotID string) 
 	if shown == "" {
 		shown = "-"
 	}
-	browserLog.Info(fmt.Sprintf("[%s][%s] %s", short(s.TaskID), shown, message))
+	if lvl == "debug" {
+		browserLog.Debug(fmt.Sprintf("[%s][%s] %s", short(s.TaskID), shown, message))
+	} else {
+		browserLog.Info(fmt.Sprintf("[%s][%s] %s", short(s.TaskID), shown, message))
+	}
 	if s.onEvent != nil {
 		func() {
 			defer func() {

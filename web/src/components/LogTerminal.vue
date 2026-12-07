@@ -30,6 +30,7 @@ const levelPills = [
   { label: '全部', value: 'all' },
   { label: '警告', value: 'warn' },
   { label: '错误', value: 'error' },
+  { label: '调试', value: 'debug' },
 ]
 
 const filtered = computed(() =>
@@ -78,6 +79,7 @@ function levelClass(level?: string): string {
   if (lv === 'error') return 'log-lvl--error'
   if (lv === 'warn') return 'log-lvl--warn'
   if (lv === 'success') return 'log-lvl--success'
+  if (lv === 'debug') return 'log-lvl--debug'
   return 'log-lvl--info'
 }
 

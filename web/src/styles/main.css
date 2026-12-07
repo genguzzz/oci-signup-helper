@@ -351,6 +351,10 @@ body,
   color: #f87171;
 }
 
+.log-lvl--debug {
+  color: #94a3b8;
+}
+
 /* Screenshot gallery */
 .screenshot-grid {
   display: grid;
