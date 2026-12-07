@@ -1738,6 +1738,7 @@ class FormSession:
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
                     "--window-size=1280,900",
+                    "--window-position=0,0",  # no window manager on per-session displays
                     "--disable-blink-features=AutomationControlled",
                     "--autoplay-policy=no-user-gesture-required",
                     "--start-maximized",

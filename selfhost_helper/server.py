@@ -46,7 +46,10 @@ WEB_DIST_DIR = _BUNDLE_ROOT / "web" / "dist"
 SAFE_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 WS_KEY_RE = re.compile(r"^[A-Za-z0-9+/=]{16,64}$")
 WS_VERSION_RE = re.compile(r"^\d{1,3}$")
-SESSION_WS_RE = re.compile(r"^/novnc(?:/novnc)?/websockify/([A-Za-z0-9_-]{1,64})$")
+SESSION_WS_RE = re.compile(r"^/novnc(?:/v)?(?:/novnc)?/websockify/([A-Za-z0-9_-]{1,64})$")
+# Session-mode viewer files live under a path no browser has cached: older builds served
+# /novnc/* as immutable, and a stale ui.js from another noVNC version hangs vnc.html.
+SESSION_VIEWER_PREFIX = "/novnc/v/"
 WS_PROTO_RE = re.compile(r"^[A-Za-z0-9_., -]{1,128}$")
 SESSION_ID_RE = re.compile(r"^[0-9a-f]{24}$")
 MAX_SSE_CLIENTS = 32
@@ -1091,7 +1094,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._bridge_session_vnc(ws.group(1))
             return
         root = self.server.cfg.novnc_web_root
-        rel = urllib.parse.unquote(path[len("/novnc"):]).lstrip("/") or "vnc.html"
+        prefix = SESSION_VIEWER_PREFIX if path.startswith(SESSION_VIEWER_PREFIX) else "/novnc/"
+        rel = urllib.parse.unquote(path[len(prefix):]).lstrip("/") or "vnc.html"
         try:
             base = root.resolve(strict=True)
             target = (base / rel).resolve(strict=True)
@@ -1103,7 +1107,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(404, "not found")
             return
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
-        if self.headers.get("If-None-Match") == etag:
+        # A compressing reverse proxy weakens the tag (W/"..."), so compare weakly (RFC 9110 13.1.2).
+        offered = {t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")}
+        if etag in offered or "*" in offered:
             self.send_response(304)
             self._security_headers(allow_novnc=True)
             self.send_header("ETag", etag)

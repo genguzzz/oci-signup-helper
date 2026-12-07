@@ -115,7 +115,8 @@ def main(argv: list[str] | None = None) -> int:
 
         session_mode = cfg.display_mode == "session" and not cfg.browser_headless
         display_pool = DisplayPool(cfg.runtime_dir) if session_mode else None
-        viewer = "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"
+        viewer_page = "/novnc/v/vnc.html" if session_mode else "/novnc/vnc.html"
+        viewer = f"{viewer_page}?autoconnect=1&resize=scale&reconnect=1&reconnect_delay=1000&quality=6&compression=2"
         browser = BrowserManager(
             proxy_url=cfg.browser_proxy_url,
             novnc_url=(

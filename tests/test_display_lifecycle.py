@@ -263,3 +263,59 @@ def test_bridge_rejects_unmasked_or_oversized_client_frames() -> None:
 
 def test_accept_key_matches_rfc6455_example() -> None:
     assert vnc_bridge.accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+
+
+# ------------------------------------------------------------ noVNC static files
+
+
+def test_novnc_static_files_revalidate_with_weak_etags_and_stay_inside_web_root(tmp_path: Path) -> None:
+    from selfhost_helper.config import load_config
+    from selfhost_helper.engine import TaskEngine
+    from selfhost_helper.cards import CardVault
+    from selfhost_helper.resources import ResourceVault
+    from selfhost_helper.server import AssistantHTTPServer
+    from selfhost_helper.store import EncryptedStateStore
+    from test_api_integration import HttpClient
+
+    web = tmp_path / "novnc"
+    (web / "app").mkdir(parents=True)
+    (web / "vnc.html").write_text("<html>vnc</html>")
+    (web / "app" / "ui.js").write_text("export {}")
+    (tmp_path / "secret.txt").write_text("nope")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    cfg = load_config({
+        "SELFHOST_LISTEN": f"127.0.0.1:{port}",
+        "SELFHOST_PASSWORD": "vault-pass-1234",
+        "SELFHOST_ADMIN_PASSWORD": "admin-pass-5678",
+        "SELFHOST_DATA_DIR": str(tmp_path / "data"),
+        "SELFHOST_NOVNC_WEB_ROOT": str(web),
+        "SELFHOST_DISPLAY_MODE": "session",
+        "SELFHOST_BROWSER_HEADLESS": "false",
+    })
+    store = EncryptedStateStore(cfg.data_dir, cfg.vault_password)
+    engine = TaskEngine(cfg, store, CardVault(store), resources=ResourceVault(store))
+    browser = BrowserManager(display_pool=FakePool())  # type: ignore[arg-type]
+    srv = AssistantHTTPServer(cfg, engine, store.session_secret, browser=browser)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        client = HttpClient(f"http://127.0.0.1:{port}")
+        assert client.request("GET", "/novnc/vnc.html")[0] == 401
+        client.json("POST", "/api/login", {"password": "admin-pass-5678"})
+        status, headers, body = client.request("GET", "/novnc/app/ui.js")
+        assert (status, body) == (200, b"export {}")
+        assert headers["content-type"] == "text/javascript"
+        etag = headers["etag"]
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/novnc/app/ui.js", headers={"Cookie": client.cookie, "If-None-Match": f"W/{etag}"})
+        assert conn.getresponse().status == 304
+        conn.close()
+        assert client.request("GET", "/novnc/%2e%2e/secret.txt")[0] == 404
+        assert client.request("GET", "/novnc/v/app/ui.js")[2] == b"export {}"
+        assert client.request("GET", "/novnc/v/%2e%2e/%2e%2e/secret.txt")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
