@@ -97,10 +97,7 @@ function canSkip(status: string): boolean {
       v-for="(stage, idx) in stages"
       :key="stage.id"
       class="stage-row"
-      :class="[
-        `stage-row--${effectiveTone(getStageState(stage.id), stage.id)}`,
-        { 'stage-row--expanded': expandedId === stage.id },
-      ]"
+      :class="`stage-row--${effectiveTone(getStageState(stage.id), stage.id)}`"
     >
       <button type="button" class="stage-row-head" @click="toggleExpand(stage.id)">
         <span
@@ -258,27 +255,27 @@ function canSkip(status: string): boolean {
   border: 1px solid var(--sh-border);
   border-radius: 8px;
   background: var(--sh-surface-subtle);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--sh-dur) var(--sh-ease), background-color var(--sh-dur) var(--sh-ease);
   overflow: hidden;
 }
 
 .stage-row--running {
-  border-color: rgba(59, 130, 246, 0.45);
-  background: rgba(59, 130, 246, 0.06);
+  border-color: color-mix(in srgb, var(--sh-info) 45%, transparent);
+  background: color-mix(in srgb, var(--sh-info) 6%, transparent);
 }
 
 .stage-row--completed {
-  border-color: rgba(16, 185, 129, 0.3);
+  border-color: color-mix(in srgb, var(--sh-ok) 30%, transparent);
 }
 
 .stage-row--blocked {
-  border-color: rgba(245, 158, 11, 0.55);
-  background: rgba(245, 158, 11, 0.07);
+  border-color: color-mix(in srgb, var(--sh-warn) 55%, transparent);
+  background: color-mix(in srgb, var(--sh-warn) 7%, transparent);
 }
 
 .stage-row--failed {
-  border-color: rgba(239, 68, 68, 0.5);
-  background: rgba(239, 68, 68, 0.07);
+  border-color: color-mix(in srgb, var(--sh-bad) 50%, transparent);
+  background: color-mix(in srgb, var(--sh-bad) 7%, transparent);
 }
 
 .stage-row-head {
@@ -314,27 +311,27 @@ function canSkip(status: string): boolean {
 }
 
 .stage-circle--completed {
-  background: rgba(16, 185, 129, 0.15);
-  border-color: rgba(16, 185, 129, 0.5);
-  color: #10b981;
+  background: color-mix(in srgb, var(--sh-ok) 15%, transparent);
+  border-color: color-mix(in srgb, var(--sh-ok) 50%, transparent);
+  color: var(--sh-ok);
 }
 
 .stage-circle--running {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.55);
-  color: #3b82f6;
+  background: color-mix(in srgb, var(--sh-info) 15%, transparent);
+  border-color: color-mix(in srgb, var(--sh-info) 55%, transparent);
+  color: var(--sh-info);
 }
 
 .stage-circle--blocked {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.55);
-  color: #f59e0b;
+  background: color-mix(in srgb, var(--sh-warn) 16%, transparent);
+  border-color: color-mix(in srgb, var(--sh-warn) 55%, transparent);
+  color: var(--sh-warn);
 }
 
 .stage-circle--failed {
-  background: rgba(239, 68, 68, 0.16);
-  border-color: rgba(239, 68, 68, 0.55);
-  color: #ef4444;
+  background: color-mix(in srgb, var(--sh-bad) 16%, transparent);
+  border-color: color-mix(in srgb, var(--sh-bad) 55%, transparent);
+  color: var(--sh-bad);
 }
 
 .stage-label-col {
@@ -371,28 +368,28 @@ function canSkip(status: string): boolean {
 }
 
 .stage-status-chip--completed {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.12);
+  color: var(--sh-ok);
+  background: color-mix(in srgb, var(--sh-ok) 12%, transparent);
 }
 
 .stage-status-chip--running {
-  color: #3b82f6;
-  background: rgba(59, 130, 246, 0.12);
+  color: var(--sh-info);
+  background: color-mix(in srgb, var(--sh-info) 12%, transparent);
 }
 
 .stage-status-chip--blocked {
-  color: #f59e0b;
-  background: rgba(245, 158, 11, 0.14);
+  color: var(--sh-warn);
+  background: var(--sh-warn-soft);
 }
 
 .stage-status-chip--failed {
-  color: #ef4444;
-  background: rgba(239, 68, 68, 0.14);
+  color: var(--sh-bad);
+  background: color-mix(in srgb, var(--sh-bad) 14%, transparent);
 }
 
 .stage-chevron {
   color: var(--sh-text-muted);
-  transition: transform 0.15s ease;
+  transition: transform var(--sh-dur) var(--sh-ease);
   flex-shrink: 0;
 }
 

@@ -14,6 +14,7 @@ backend/
   config.py            listen address, vault key, panel login, mail, proxy, Vision API
   server.py            panel HTTP API, login cookie, SSE log stream, noVNC WebSocket proxy
   engine.py            tasks, presets, schedules, run history, proxy testing
+  run_history.py       run metadata snapshots, light run summaries, capped archive for trimmed / deleted runs
   resources.py         encrypted addresses, phones, emails, multi-group presets
   scheduler.py         manual / once / interval / daily / 5-field cron scheduler
   browser_manager.py   multi-session browser pool (up to 4 concurrent sessions)

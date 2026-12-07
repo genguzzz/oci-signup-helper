@@ -40,6 +40,7 @@ from .scheduler import (
     normalize_schedule,
 )
 from ._version import __version__
+from .run_history import MAX_ARCHIVED_RUNS, archive_summary, merge_history, run_meta, summarize_run
 from .stage_state import settle_stage_states
 from .store import EncryptedStateStore
 from .sysinfo import SystemStatus
@@ -191,6 +192,8 @@ class TaskEngine:
         self._events: list[dict[str, Any]] = []
         self._tasks: dict[str, dict[str, Any]] = {}
         self._custom_proxies: list[dict[str, Any]] = []
+        # Summaries of runs that no longer sit in a task (trimmed or task deleted); newest first.
+        self._run_archive: list[dict[str, Any]] = []
         self._queue: list[str] = []
         # Tasks between "slot reserved" and "browser session registered"; guarded by _lock.
         self._starting: set[str] = set()
@@ -280,6 +283,10 @@ class TaskEngine:
                     "custom": True,
                 })
 
+        self._run_archive = [r for r in raw.get("run_archive") or [] if isinstance(r, dict) and r.get("run_id")][
+            :MAX_ARCHIVED_RUNS
+        ]
+
         if dirty:
             try:
                 self._save_state()
@@ -291,7 +298,15 @@ class TaskEngine:
         self.store.save({
             "tasks": ordered,
             "custom_proxies": self._custom_proxies,
+            "run_archive": self._run_archive,
         })
+
+    def _archive_runs_unlocked(self, task: dict[str, Any], runs: list[Any]) -> None:
+        now = _utc_iso()
+        summaries = [archive_summary(r, task, now) for r in runs if isinstance(r, dict) and r.get("run_id")]
+        if not summaries:
+            return
+        self._run_archive = (summaries + self._run_archive)[:MAX_ARCHIVED_RUNS]
 
     def set_notifier(self, notifier: Callable[[str], None] | None) -> None:
         self._notifier = notifier
@@ -1017,6 +1032,30 @@ class TaskEngine:
                 raise NotFoundError(f"task not found: {task_id}")
             return self._task_view(t)
 
+    def list_run_history(self) -> list[dict[str, Any]]:
+        """Every known run across tasks, live and archived, as light summaries (newest first)."""
+        with self._lock:
+            live = [
+                summarize_run(r, t)
+                for t in self._tasks.values()
+                for r in (t.get("runs") or [])
+                if isinstance(r, dict) and r.get("run_id")
+            ]
+            return merge_history(live, self._run_archive)
+
+    def get_task_run(self, task_id: str, run_id: str) -> dict[str, Any]:
+        with self._lock:
+            t = self._tasks.get(task_id)
+            if not t:
+                raise NotFoundError(f"task not found: {task_id}")
+            for r in t.get("runs") or []:
+                if isinstance(r, dict) and r.get("run_id") == run_id:
+                    out = dict(r)
+                    out["task_id"] = task_id
+                    out["task_name"] = str(t.get("name") or "")
+                    return out
+            raise NotFoundError(f"run not found: {run_id}")
+
     def get_task_runs(self, task_id: str) -> list[dict[str, Any]]:
         with self._lock:
             t = self._tasks.get(task_id)
@@ -1179,7 +1218,9 @@ class TaskEngine:
         if has_browser_sess and self._browser is not None:
             self._browser.stop(task_id=task_id)
         with self._lock:
-            self._tasks.pop(task_id, None)
+            removed = self._tasks.pop(task_id, None)
+            if removed:
+                self._archive_runs_unlocked(removed, list(removed.get("runs") or []))
             self._save_state()
         self._record_event("task_deleted", f"Deleted task {task_id}", task_id)
         self.bus.publish("state", self.bootstrap_snapshot())
@@ -1257,9 +1298,11 @@ class TaskEngine:
                 "error": "",
                 "started_at": now,
                 "finished_at": None,
+                "meta": run_meta(task, card_brand=str(card_secret.get("brand") or "") if card_secret else ""),
             }
             runs = list(task.get("runs") or [])
             runs.insert(0, run_record)
+            self._archive_runs_unlocked(task, runs[MAX_RUNS_PER_TASK:])
             task["runs"] = runs[:MAX_RUNS_PER_TASK]
             task["last_run_id"] = run_id
 
@@ -1670,6 +1713,7 @@ class TaskEngine:
         with self._lock:
             self._queue.clear()
             self._tasks.clear()
+            self._run_archive = []
             self._save_state()
             if include_cards:
                 self.cards.purge_all()

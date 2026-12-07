@@ -301,21 +301,22 @@ const sessionColumns = computed<DataTableColumns<SystemSessionRow>>(() => [
 
 <template>
   <div class="page-container sys-page">
-    <div class="sys-head">
-      <div class="sys-title">
-        <span>系统</span>
-        <NText v-if="status?.version" depth="3" class="mono">v{{ status.version }}</NText>
+    <div class="page-toolbar">
+      <h2 class="section-title">
+        运行状况
+        <small v-if="status?.version" class="mono">v{{ status.version }}</small>
+      </h2>
+      <div class="page-toolbar__group">
+        <NText v-if="collectedAt" depth="3" class="mono head-meta">采集于 {{ collectedAt }}</NText>
+        <span class="auto-toggle">
+          <NSwitch v-model:value="autoRefresh" size="small" />
+          <NText depth="2">每 5 秒刷新</NText>
+        </span>
+        <NButton size="small" secondary :loading="loading" @click="load">
+          <template #icon><NIcon :component="RefreshOutline" /></template>
+          刷新
+        </NButton>
       </div>
-      <div class="spacer" />
-      <NText v-if="collectedAt" depth="3" class="mono head-meta">采集于 {{ collectedAt }}</NText>
-      <span class="auto-toggle">
-        <NSwitch v-model:value="autoRefresh" size="small" />
-        <NText depth="2">每 5 秒刷新</NText>
-      </span>
-      <NButton size="small" secondary :loading="loading" @click="load">
-        <template #icon><NIcon :component="RefreshOutline" /></template>
-        刷新
-      </NButton>
     </div>
 
     <NAlert v-if="error" type="error" :bordered="false" class="sys-alert">{{ error }}</NAlert>
@@ -550,31 +551,11 @@ const sessionColumns = computed<DataTableColumns<SystemSessionRow>>(() => [
 .sys-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sh-space-4);
 }
 
-.sys-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.sys-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 17px;
-  font-weight: 650;
-}
-
-.sys-title :deep(.n-text) {
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.spacer {
-  flex: 1;
+.sys-page .page-toolbar {
+  margin-bottom: 0;
 }
 
 .head-meta {

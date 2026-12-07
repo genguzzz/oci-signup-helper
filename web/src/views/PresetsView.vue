@@ -204,19 +204,18 @@ function handleMenuAction(key: string, preset: PresetItem) {
 
 <template>
   <div class="page-container">
-    <div class="top-toolbar">
-      <div class="toolbar-title">
-        <span>预设</span>
-        <span class="count-pill mono">{{ state.presets.length }}</span>
-      </div>
+    <div class="page-toolbar">
+      <h2 class="section-title">
+        全部预设 <small>{{ state.presets.length }} 个</small>
+      </h2>
 
-      <NSpace :size="8" align="center" wrap>
+      <div class="page-toolbar__group">
         <NInput
           v-model:value="search"
           size="small"
           clearable
           placeholder="搜索预设 / 邮箱 / 区域..."
-          style="width: 220px"
+          class="toolbar-search"
         >
           <template #prefix>
             <NIcon :component="SearchOutline" />
@@ -228,7 +227,7 @@ function handleMenuAction(key: string, preset: PresetItem) {
           </template>
           新建预设
         </NButton>
-      </NSpace>
+      </div>
     </div>
 
     <div v-if="filteredPresets.length === 0" class="sh-panel empty-box">
@@ -359,41 +358,19 @@ function handleMenuAction(key: string, preset: PresetItem) {
 </template>
 
 <style scoped>
-.top-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.toolbar-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.count-pill {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--sh-surface-hover);
-  color: var(--sh-text-muted);
-}
-
-.empty-box {
-  padding: 64px 20px;
-}
-
 .preset-card {
-  padding: 14px 16px;
+  padding: var(--sh-space-4) 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sh-space-3);
+  transition: border-color var(--sh-dur) var(--sh-ease), box-shadow var(--sh-dur) var(--sh-ease),
+    transform var(--sh-dur) var(--sh-ease);
+}
+
+.preset-card:hover {
+  border-color: var(--sh-border-strong);
+  box-shadow: var(--sh-shadow-2);
+  transform: translateY(-1px);
 }
 
 .preset-head {

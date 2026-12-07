@@ -21,6 +21,7 @@ import type {
   ProxyItem,
   ProxyPoolSnapshot,
   ProxyTestResult,
+  RunSummary,
   ScreenshotMeta,
   SystemStatus,
   CacheTrimResult,
@@ -125,9 +126,6 @@ export const bootstrapApi = {
 }
 
 export const tasksApi = {
-  list() {
-    return apiFetch<{ tasks: TaskItem[] }>('/api/tasks')
-  },
   create(payload: TaskPayload) {
     return apiFetch<{ task: TaskItem; state?: Partial<BootstrapData> }>('/api/tasks', {
       method: 'POST',
@@ -235,10 +233,16 @@ export const tasksApi = {
   },
 }
 
-export const presetsApi = {
+export const runsApi = {
   list() {
-    return apiFetch<{ presets: PresetItem[] }>('/api/presets')
+    return apiFetch<{ runs: RunSummary[] }>('/api/runs')
   },
+  get(taskId: string, runId: string) {
+    return apiFetch<TaskRun>(`/api/tasks/${encodeURIComponent(taskId)}/runs/${encodeURIComponent(runId)}`)
+  },
+}
+
+export const presetsApi = {
   create(payload: PresetPayload) {
     return apiFetch<{ preset: PresetItem; state?: Partial<BootstrapData> }>('/api/presets', {
       method: 'POST',
@@ -275,9 +279,6 @@ export const presetsApi = {
 }
 
 export const cardsApi = {
-  list() {
-    return apiFetch<{ cards: CardItem[] }>('/api/cards')
-  },
   create(payload: CardPayload) {
     return apiFetch<{ card: CardItem; cards: CardItem[] }>('/api/cards', {
       method: 'POST',
@@ -305,9 +306,6 @@ export const cardsApi = {
 }
 
 export const addressesApi = {
-  list() {
-    return apiFetch<{ addresses: AddressItem[] }>('/api/addresses')
-  },
   create(payload: AddressPayload) {
     return apiFetch<{ address: AddressItem; state?: Partial<BootstrapData> }>('/api/addresses', {
       method: 'POST',
@@ -329,9 +327,6 @@ export const addressesApi = {
 }
 
 export const phonesApi = {
-  list() {
-    return apiFetch<{ phones: PhoneItem[] }>('/api/phones')
-  },
   create(payload: PhonePayload) {
     return apiFetch<{ phone: PhoneItem; state?: Partial<BootstrapData> }>('/api/phones', {
       method: 'POST',
@@ -353,9 +348,6 @@ export const phonesApi = {
 }
 
 export const emailsApi = {
-  list() {
-    return apiFetch<{ emails: EmailItem[] }>('/api/emails')
-  },
   create(payload: EmailPayload) {
     return apiFetch<{ email: EmailItem; state?: Partial<BootstrapData> }>('/api/emails', {
       method: 'POST',
@@ -383,9 +375,6 @@ export const emailsApi = {
 }
 
 export const proxiesApi = {
-  list() {
-    return apiFetch<{ proxies: ProxyItem[] }>('/api/proxies')
-  },
   create(payload: { label: string; url: string }) {
     return apiFetch<{ proxy: ProxyItem; proxies: ProxyItem[] }>('/api/proxies', {
       method: 'POST',
@@ -407,9 +396,6 @@ export const proxiesApi = {
 }
 
 export const proxyPoolApi = {
-  get() {
-    return apiFetch<{ pool: ProxyPoolSnapshot }>('/api/proxy-pool')
-  },
   log() {
     return apiFetch<{ log: string }>('/api/proxy-pool/log')
   },
@@ -479,9 +465,6 @@ export const proxyPoolApi = {
 }
 
 export const notifyApi = {
-  get() {
-    return apiFetch<{ notify: NotifySettings }>('/api/settings/notify')
-  },
   update(payload: NotifyUpdatePayload) {
     return apiFetch<{ notify: NotifySettings }>('/api/settings/notify', { method: 'PUT', body: payload })
   },
@@ -494,9 +477,6 @@ export const notifyApi = {
 }
 
 export const solverApi = {
-  get() {
-    return apiFetch<{ solver: SolverSettings }>('/api/settings/solver')
-  },
   update(payload: SolverUpdatePayload) {
     return apiFetch<{ solver: SolverSettings }>('/api/settings/solver', { method: 'PUT', body: payload })
   },

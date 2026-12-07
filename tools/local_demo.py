@@ -42,6 +42,7 @@ from backend.config import load_config
 from backend.mcp_captcha import CaptchaBridge
 from backend.solver_settings import SolverSettings
 from backend.engine import TaskEngine
+from backend.run_history import address_label
 from backend.resources import ResourceVault
 from backend.server import AssistantHTTPServer
 from backend.store import EncryptedStateStore
@@ -1161,6 +1162,86 @@ def seed_mock_data(engine: TaskEngine, browser: SimulatedBrowserManager) -> None
         proxy_url="socks5://127.0.0.1:10820",
         focus=False,
     )
+    _seed_run_history(engine, [t_blocked, t_daily, t_interval])
+
+
+def _seed_run_history(engine: TaskEngine, tasks: list[dict[str, Any]]) -> None:
+    """Fill the history page with ~120 archived runs over the past 30 days (deterministic)."""
+    import random
+
+    rng = random.Random(20261207)
+    deleted = [
+        {"id": "deleted-a1", "name": "Frankfurt Trial", "country": "Germany", "home_region": "Germany Central (Frankfurt)", "proxy": "", "email": "lena.k@nodeseek.org", "address": "Hauptstrasse 12, Frankfurt, Hessen"},
+        {"id": "deleted-b2", "name": "Seoul Retry", "country": "South Korea", "home_region": "South Korea Central (Seoul)", "proxy": "http://127.0.0.1:10809", "email": "minjun.p@nodeseek.org", "address": "21 Sejong-daero, Seoul, Seoul"},
+    ]
+    owners = [
+        {
+            "id": t["id"],
+            "name": t["name"],
+            "country": t["profile"].get("country", ""),
+            "home_region": t["profile"].get("home_region", ""),
+            "proxy": "socks5://127.0.0.1:10808" if i != 2 else "",
+            "email": t["profile"].get("email", ""),
+            "address": address_label(t["profile"]),
+        }
+        for i, t in enumerate(tasks)
+    ] + deleted
+    failure_stages = ["stage1_captcha", "stage1_captcha", "stage1_email", "stage2_address", "stage3_payment", "stage3_payment"]
+    errors = {
+        "stage1_captcha": "hCaptcha image challenge was not accepted after 2 automated rounds",
+        "stage1_email": "Verification mail did not arrive within 10 minutes",
+        "stage2_address": "Continue stayed disabled: postal code rejected",
+        "stage3_payment": "Payment frame returned #ps-error-close-button (card declined)",
+    }
+    now = datetime.now(timezone.utc)
+    rows: list[dict[str, Any]] = []
+    for i in range(120):
+        owner = rng.choice(owners)
+        started = now - timedelta(days=rng.uniform(0.2, 30), minutes=rng.uniform(0, 600))
+        roll = rng.random()
+        if roll < 0.42:
+            status, stop_at = "completed", len(STAGES)
+        elif roll < 0.8:
+            status, stop_at = "failed", STAGES.index(rng.choice(failure_stages))
+        else:
+            status, stop_at = "stopped", rng.randint(0, len(STAGES) - 1)
+        stage_ms = {s: rng.randint(4_000, 95_000) for s in STAGES[:stop_at]}
+        if stop_at < len(STAGES):
+            stage_ms[STAGES[stop_at]] = rng.randint(8_000, 160_000)
+        total_ms = sum(stage_ms.values()) + rng.randint(2_000, 9_000)
+        current = STAGES[min(stop_at, len(STAGES) - 1)]
+        rows.append({
+            "run_id": f"run-demo-arch-{i:03d}",
+            "task_id": owner["id"],
+            "task_name": owner["name"],
+            "task_exists": False,
+            "trigger": rng.choice(["manual", "manual", "scheduled", "scheduled", "retry"]),
+            "start_stage": "stage1_basic",
+            "status": status,
+            "current_stage": current,
+            "completed_stages": list(STAGES[:stop_at]),
+            "blocker_stage": current if status == "failed" else "",
+            "error": errors.get(current, "Session ended unexpectedly") if status == "failed" else "",
+            "result_summary": "All 7 stages completed cleanly" if status == "completed" else "",
+            "started_at": started.isoformat().replace("+00:00", "Z"),
+            "finished_at": (started + timedelta(milliseconds=total_ms)).isoformat().replace("+00:00", "Z"),
+            "duration_ms": total_ms,
+            "stage_ms": stage_ms,
+            "log_count": rng.randint(20, 150),
+            "screenshot_count": rng.randint(0, 6),
+            "preset_id": "",
+            "country": owner["country"],
+            "home_region": owner["home_region"],
+            "email": owner["email"],
+            "address": owner["address"],
+            "account_type": "Individual",
+            "proxy": owner["proxy"],
+            "card_brand": rng.choice(["visa", "mastercard", "amex"]),
+        })
+    rows.sort(key=lambda r: r["started_at"], reverse=True)
+    with engine._lock:
+        engine._run_archive = rows
+        engine._save_state()
 
 
 def main() -> int:

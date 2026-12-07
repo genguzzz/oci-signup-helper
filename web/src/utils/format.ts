@@ -149,31 +149,6 @@ export function filterLogs(
   })
 }
 
-export function groupStagesByPhase(stages: StageMeta[]): Array<{
-  phase: number
-  title: string
-  items: StageMeta[]
-}> {
-  const phaseTitles: Record<number, string> = {
-    1: '阶段 1 · 身份与验证',
-    2: '阶段 2 · 账号与账单地址',
-    3: '阶段 3 · 支付卡与最终提交',
-  }
-  const map = new Map<number, StageMeta[]>()
-  for (const s of stages) {
-    const p = s.phase || 1
-    if (!map.has(p)) map.set(p, [])
-    map.get(p)!.push(s)
-  }
-  return Array.from(map.entries())
-    .sort((a, b) => a[0] - b[0])
-    .map(([phase, items]) => ({
-      phase,
-      title: phaseTitles[phase] || `阶段 ${phase}`,
-      items,
-    }))
-}
-
 export function cleanPhoneDigits(raw: string): string {
   return (raw || '').replace(/\D/g, '')
 }

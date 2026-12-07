@@ -5,7 +5,6 @@ import {
   formatDuration,
   formatRelativeTime,
   formatScheduleSummary,
-  groupStagesByPhase,
   isActiveSessionStatus,
   isBlockedStatus,
   shortProxyLabel,
@@ -93,18 +92,7 @@ describe('filterLogs', () => {
   })
 })
 
-describe('groupStagesByPhase & helpers', () => {
-  it('groups stages by phase in ascending order', () => {
-    const stages: StageMeta[] = [
-      { id: 'stage3_payment', phase: 3, label: 'Pay', zh_label: '支付' },
-      { id: 'stage1_basic', phase: 1, label: 'Basic', zh_label: '基础' },
-      { id: 'stage2_account', phase: 2, label: 'Account', zh_label: '账号' },
-    ]
-    const grouped = groupStagesByPhase(stages)
-    expect(grouped.map((g) => g.phase)).toEqual([1, 2, 3])
-    expect(grouped[0].items[0].id).toBe('stage1_basic')
-  })
-
+describe('helpers', () => {
   it('strips non-digits from phone numbers', () => {
     expect(cleanPhoneDigits('+1 (415) 555-0199')).toBe('14155550199')
   })

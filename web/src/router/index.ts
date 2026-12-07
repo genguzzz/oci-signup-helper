@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import LiveView from '@/views/LiveView.vue'
 import TasksView from '@/views/TasksView.vue'
+import HistoryView from '@/views/HistoryView.vue'
 import PresetsView from '@/views/PresetsView.vue'
 import VaultView from '@/views/VaultView.vue'
 import SettingsView from '@/views/SettingsView.vue'
@@ -12,6 +13,7 @@ export const router = createRouter({
     { path: '/', redirect: '/live' },
     { path: '/live', name: 'live', component: LiveView, meta: { title: '控制台' } },
     { path: '/tasks', name: 'tasks', component: TasksView, meta: { title: '任务' } },
+    { path: '/history', name: 'history', component: HistoryView, meta: { title: '执行记录' } },
     { path: '/presets', name: 'presets', component: PresetsView, meta: { title: '预设' } },
     { path: '/vault', name: 'vault', component: VaultView, meta: { title: '资料库' } },
     { path: '/cards', redirect: { path: '/vault', query: { tab: 'cards' } } },

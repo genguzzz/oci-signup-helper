@@ -197,7 +197,7 @@ async function handleBulkImport() {
           size="small"
           clearable
           placeholder="搜索持卡人 / 末四位 / 备注..."
-          style="width: 230px"
+          class="toolbar-search"
         >
           <template #prefix>
             <NIcon :component="SearchOutline" />
@@ -230,7 +230,7 @@ async function handleBulkImport() {
     <NEmpty
       v-if="filteredCards.length === 0"
       description="暂无支付卡"
-      style="padding: 48px 0"
+      class="empty-box"
     />
 
     <div v-else class="card-grid-3">
@@ -238,7 +238,7 @@ async function handleBulkImport() {
         <div class="vault-card-head">
           <div class="vault-card-title">
             <NIcon :size="16" :component="CardOutline" />
-            <span class="mono" style="font-weight: 700; font-size: 14px">
+            <span class="mono vault-card-title__text">
               {{ card.masked || `•••• ${card.last4}` }}
             </span>
           </div>
@@ -381,38 +381,6 @@ async function handleBulkImport() {
 </template>
 
 <style scoped>
-.sub-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.vault-card {
-  border: 1px solid var(--sh-border);
-  border-radius: 9px;
-  padding: 12px 14px;
-  background: var(--sh-surface-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.vault-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.vault-card-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
 .vault-card-body {
   display: flex;
   flex-direction: column;
@@ -435,11 +403,4 @@ async function handleBulkImport() {
   white-space: nowrap;
 }
 
-.vault-card-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  padding-top: 6px;
-  border-top: 1px solid var(--sh-border);
-}
 </style>

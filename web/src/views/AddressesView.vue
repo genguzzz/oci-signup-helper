@@ -173,7 +173,7 @@ async function handleDelete(addr: AddressItem) {
         size="small"
         clearable
         placeholder="搜索标签 / 城市 / 邮编..."
-        style="width: 230px"
+        class="toolbar-search"
       >
         <template #prefix>
           <NIcon :component="SearchOutline" />
@@ -191,7 +191,7 @@ async function handleDelete(addr: AddressItem) {
     <NEmpty
       v-if="filteredAddresses.length === 0"
       description="暂无账单地址"
-      style="padding: 48px 0"
+      class="empty-box"
     />
 
     <div v-else class="card-grid-3">
@@ -199,7 +199,7 @@ async function handleDelete(addr: AddressItem) {
         <div class="vault-card-head">
           <div class="vault-card-title">
             <NIcon :size="15" :component="LocationOutline" />
-            <span style="font-weight: 600; font-size: 13.5px">{{ addr.label }}</span>
+            <span class="vault-card-title__text">{{ addr.label }}</span>
           </div>
           <NTag size="tiny" type="info" :bordered="false">{{ addr.country }}</NTag>
         </div>
@@ -304,38 +304,6 @@ async function handleDelete(addr: AddressItem) {
 </template>
 
 <style scoped>
-.sub-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.vault-card {
-  border: 1px solid var(--sh-border);
-  border-radius: 9px;
-  padding: 12px 14px;
-  background: var(--sh-surface-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.vault-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.vault-card-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .addr-lines {
   font-size: 12.5px;
   display: flex;
@@ -353,11 +321,4 @@ async function handleDelete(addr: AddressItem) {
   margin-top: 3px;
 }
 
-.vault-card-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  padding-top: 6px;
-  border-top: 1px solid var(--sh-border);
-}
 </style>

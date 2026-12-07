@@ -107,7 +107,7 @@ const contactsCount = computed(() => state.emails.length + state.phones.length)
 
 <style scoped>
 .vault-shell {
-  padding: 6px 18px 18px;
+  padding: var(--sh-space-1) var(--sh-space-5) var(--sh-space-5);
 }
 
 .tab-label {

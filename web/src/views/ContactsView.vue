@@ -571,7 +571,7 @@ async function deletePhone(item: PhoneItem) {
 }
 
 .check-inline {
-  color: #10b981;
+  color: var(--sh-ok);
 }
 
 .compact-actions {

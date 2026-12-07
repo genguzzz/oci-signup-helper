@@ -27,6 +27,7 @@ import {
   SettingsOutline,
   ShieldCheckmarkOutline,
   SunnyOutline,
+  TimeOutline,
 } from '@vicons/ionicons5'
 import { useAppState } from '@/composables/useAppState'
 import { useTheme } from '@/composables/useTheme'
@@ -60,38 +61,37 @@ function renderIcon(icon: typeof DesktopOutline) {
   return () => h(NIcon, null, { default: () => h(icon) })
 }
 
-const menuOptions = computed<MenuOption[]>(() => [
+// 按用途分三组：运行、资料、平台
+const menuOptions: MenuOption[] = [
   {
-    label: '控制台',
-    key: '/live',
-    icon: renderIcon(DesktopOutline),
+    type: 'group',
+    label: '运行',
+    key: 'g-run',
+    children: [
+      { label: '控制台', key: '/live', icon: renderIcon(DesktopOutline) },
+      { label: '任务', key: '/tasks', icon: renderIcon(ListOutline) },
+      { label: '执行记录', key: '/history', icon: renderIcon(TimeOutline) },
+    ],
   },
   {
-    label: '任务',
-    key: '/tasks',
-    icon: renderIcon(ListOutline),
+    type: 'group',
+    label: '资料',
+    key: 'g-data',
+    children: [
+      { label: '预设', key: '/presets', icon: renderIcon(LayersOutline) },
+      { label: '资料库', key: '/vault', icon: renderIcon(FolderOpenOutline) },
+    ],
   },
   {
-    label: '预设',
-    key: '/presets',
-    icon: renderIcon(LayersOutline),
+    type: 'group',
+    label: '平台',
+    key: 'g-platform',
+    children: [
+      { label: '系统', key: '/system', icon: renderIcon(PulseOutline) },
+      { label: '设置', key: '/settings', icon: renderIcon(SettingsOutline) },
+    ],
   },
-  {
-    label: '资料库',
-    key: '/vault',
-    icon: renderIcon(FolderOpenOutline),
-  },
-  {
-    label: '系统',
-    key: '/system',
-    icon: renderIcon(PulseOutline),
-  },
-  {
-    label: '设置',
-    key: '/settings',
-    icon: renderIcon(SettingsOutline),
-  },
-])
+]
 
 const activeKey = computed(() => {
   if (route.path.startsWith('/vault')) return '/vault'
@@ -136,7 +136,7 @@ function handleMenuSelect(key: string) {
       :collapsed-width="60"
       :width="196"
       :collapsed="collapsed"
-      show-trigger="bar"
+      show-trigger="arrow-circle"
       :content-style="SIDER_CONTENT_STYLE"
       @collapse="collapsed = true"
       @expand="collapsed = false"
@@ -238,7 +238,7 @@ function handleMenuSelect(key: string) {
         </NSpace>
       </NLayoutHeader>
 
-      <NLayoutContent style="min-height: calc(100vh - 52px)">
+      <NLayoutContent class="app-content">
         <slot />
       </NLayoutContent>
     </NLayout>
@@ -250,12 +250,11 @@ function handleMenuSelect(key: string) {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 52px;
-  padding: 0 16px;
+  height: var(--sh-header-h);
+  padding: 0 18px;
   cursor: pointer;
   user-select: none;
-  border-bottom: 1px solid var(--sh-border);
-  margin-bottom: 6px;
+  margin-bottom: var(--sh-space-1);
 }
 
 .brand-bar--collapsed {
@@ -266,8 +265,9 @@ function handleMenuSelect(key: string) {
 .brand-icon {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #10b981, #059669);
+  border-radius: 9px;
+  background: linear-gradient(140deg, #34d399, #059669);
+  box-shadow: 0 4px 12px -4px rgba(16, 185, 129, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.25);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -280,9 +280,14 @@ function handleMenuSelect(key: string) {
   letter-spacing: -0.01em;
 }
 
+.app-content {
+  min-height: calc(100vh - var(--sh-header-h));
+}
+
 .app-header {
-  height: 52px;
-  padding: 0 16px;
+  height: var(--sh-header-h);
+  padding: 0 var(--sh-space-6) 0 var(--sh-space-5);
+  backdrop-filter: saturate(1.4) blur(10px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -311,7 +316,8 @@ function handleMenuSelect(key: string) {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--sh-dur) var(--sh-ease), background-color var(--sh-dur) var(--sh-ease),
+    color var(--sh-dur) var(--sh-ease);
 }
 
 .session-badge:hover {
@@ -320,15 +326,15 @@ function handleMenuSelect(key: string) {
 }
 
 .session-badge--active {
-  border-color: rgba(16, 185, 129, 0.35);
-  background: rgba(16, 185, 129, 0.1);
-  color: #10b981;
+  border-color: transparent;
+  background: var(--sh-ok-soft);
+  color: var(--sh-ok);
 }
 
 .session-badge--warn {
-  border-color: rgba(245, 158, 11, 0.4);
-  background: rgba(245, 158, 11, 0.1);
-  color: #f59e0b;
+  border-color: transparent;
+  background: var(--sh-warn-soft);
+  color: var(--sh-warn);
 }
 
 .session-cap {

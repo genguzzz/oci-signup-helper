@@ -48,7 +48,11 @@ onBeforeUnmount(() => {
           </div>
           <LoginView v-else-if="!state.authenticated" />
           <AppShell v-else>
-            <RouterView />
+            <RouterView v-slot="{ Component, route }">
+              <Transition name="page" mode="out-in">
+                <component :is="Component" :key="route.path" />
+              </Transition>
+            </RouterView>
           </AppShell>
         </NMessageProvider>
       </NNotificationProvider>

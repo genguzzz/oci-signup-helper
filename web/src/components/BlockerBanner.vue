@@ -58,7 +58,7 @@ const isErrorTone = computed(() => ['failed', 'error'].includes(props.status))
     <div class="blocker-left">
       <NIcon
         :size="15"
-        :color="isErrorTone ? '#ef4444' : '#f59e0b'"
+        :color="isErrorTone ? 'var(--sh-bad)' : 'var(--sh-warn)'"
         :component="AlertCircleOutline"
         style="flex-shrink: 0"
       />
@@ -146,13 +146,13 @@ const isErrorTone = computed(() => ['failed', 'error'].includes(props.status))
 }
 
 .blocker-strip--warn {
-  background: rgba(245, 158, 11, 0.09);
-  border-bottom-color: rgba(245, 158, 11, 0.25);
+  background: color-mix(in srgb, var(--sh-warn) 9%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--sh-warn) 25%, transparent);
 }
 
 .blocker-strip--err {
-  background: rgba(239, 68, 68, 0.09);
-  border-bottom-color: rgba(239, 68, 68, 0.25);
+  background: color-mix(in srgb, var(--sh-bad) 9%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--sh-bad) 25%, transparent);
 }
 
 .blocker-left {
@@ -168,14 +168,14 @@ const isErrorTone = computed(() => ['failed', 'error'].includes(props.status))
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(245, 158, 11, 0.16);
-  color: #f59e0b;
+  background: color-mix(in srgb, var(--sh-warn) 16%, transparent);
+  color: var(--sh-warn);
   flex-shrink: 0;
 }
 
 .blocker-strip--err .blocker-stage-pill {
-  background: rgba(239, 68, 68, 0.16);
-  color: #ef4444;
+  background: color-mix(in srgb, var(--sh-bad) 16%, transparent);
+  color: var(--sh-bad);
 }
 
 .blocker-code-pill {
@@ -183,10 +183,10 @@ const isErrorTone = computed(() => ['failed', 'error'].includes(props.status))
   font-weight: 800;
   padding: 1px 8px;
   border-radius: 5px;
-  background: #dc2626;
+  background: var(--sh-bad);
   color: #ffffff;
   letter-spacing: 0.04em;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--sh-bad) 45%, transparent);
   flex-shrink: 0;
 }
 

@@ -792,9 +792,7 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
         <div class="rail-logs-wrap">
           <LogTerminal
             :logs="currentLogs"
-            :stages="state.stages"
             height="100%"
-            compact
             @open-screenshot="openShotById"
           />
         </div>
@@ -854,7 +852,7 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: all 0.14s ease;
+  transition: all var(--sh-dur-fast) var(--sh-ease);
 }
 
 .session-pill:hover {
@@ -863,7 +861,7 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
 }
 
 .session-pill--active {
-  border-color: rgba(16, 185, 129, 0.55);
+  border-color: color-mix(in srgb, var(--sh-ok) 55%, transparent);
   background: var(--sh-accent-soft);
   color: var(--sh-text);
 }
@@ -934,7 +932,7 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.14s ease;
+  transition: all var(--sh-dur-fast) var(--sh-ease);
 }
 
 .seg-btn:hover {
@@ -944,7 +942,7 @@ function openBlockerShot(url: string, screenshotId?: string | null) {
 .seg-btn--active {
   background: var(--sh-surface);
   color: var(--sh-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--sh-shadow-1);
 }
 
 .hero-meta {

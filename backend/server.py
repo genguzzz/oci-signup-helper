@@ -421,6 +421,14 @@ class RequestHandler(BaseHTTPRequestHandler):
                     if len(parts) == 2 and parts[1] == "runs":
                         self._send_json(200, {"runs": self.server.engine.get_task_runs(parts[0])})
                         return
+                    if len(parts) == 3 and parts[1] == "runs":
+                        self._send_json(200, self.server.engine.get_task_run(parts[0], parts[2]))
+                        return
+
+                # ---- Aggregated run history ----
+                if path == "/api/runs":
+                    self._send_json(200, {"runs": self.server.engine.list_run_history()})
+                    return
 
                 # ---- Presets ----
                 if path == "/api/presets":

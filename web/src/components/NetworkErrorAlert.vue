@@ -25,7 +25,7 @@ const severityClass = computed(() => {
   if (code === '481' || code.startsWith('CSDM') || code === 'ABC' || code === '520') {
     return 'net-alert--critical'
   }
-  return 'net-alert--high'
+  return ''
 })
 </script>
 
@@ -81,15 +81,15 @@ const severityClass = computed(() => {
 .net-alert {
   flex-shrink: 0;
   padding: 9px 14px;
-  border-bottom: 2px solid rgba(239, 68, 68, 0.55);
-  background: linear-gradient(90deg, rgba(220, 38, 38, 0.18) 0%, rgba(239, 68, 68, 0.08) 100%);
-  box-shadow: inset 3px 0 0 #ef4444;
+  border-bottom: 2px solid color-mix(in srgb, var(--sh-bad) 55%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sh-bad) 18%, transparent) 0%, color-mix(in srgb, var(--sh-bad) 8%, transparent) 100%);
+  box-shadow: inset 3px 0 0 var(--sh-bad);
 }
 
 .net-alert--critical {
-  border-bottom-color: #ef4444;
-  background: linear-gradient(90deg, rgba(220, 38, 38, 0.24) 0%, rgba(234, 88, 12, 0.12) 100%);
-  box-shadow: inset 4px 0 0 #ef4444;
+  border-bottom-color: var(--sh-bad);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sh-bad) 24%, transparent) 0%, rgba(234, 88, 12, 0.12) 100%);
+  box-shadow: inset 4px 0 0 var(--sh-bad);
 }
 
 .net-alert-main {
@@ -113,12 +113,12 @@ const severityClass = computed(() => {
   gap: 6px;
   padding: 3px 10px;
   border-radius: 6px;
-  background: #dc2626;
+  background: var(--sh-bad);
   color: #fff;
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.3), 0 2px 8px rgba(220, 38, 38, 0.4);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sh-bad) 30%, transparent), 0 2px 8px color-mix(in srgb, var(--sh-bad) 40%, transparent);
   flex-shrink: 0;
 }
 
@@ -147,7 +147,7 @@ const severityClass = computed(() => {
 .net-alert-title {
   font-size: 12.5px;
   font-weight: 700;
-  color: #fca5a5;
+  color: var(--sh-bad);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -171,7 +171,7 @@ const severityClass = computed(() => {
 
 .net-alert-hint {
   font-size: 11.5px;
-  color: #fcd34d;
+  color: var(--sh-warn);
   font-weight: 500;
 }
 
@@ -179,9 +179,9 @@ const severityClass = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid rgba(239, 68, 68, 0.45);
-  background: rgba(239, 68, 68, 0.14);
-  color: #fca5a5;
+  border: 1px solid color-mix(in srgb, var(--sh-bad) 45%, transparent);
+  background: color-mix(in srgb, var(--sh-bad) 14%, transparent);
+  color: var(--sh-bad);
   border-radius: 6px;
   padding: 3px 8px;
   font-size: 11px;
@@ -191,13 +191,13 @@ const severityClass = computed(() => {
 }
 
 .net-history-btn:hover {
-  background: rgba(239, 68, 68, 0.24);
+  background: color-mix(in srgb, var(--sh-bad) 24%, transparent);
 }
 
 .net-history-list {
   margin-top: 8px;
   padding-top: 7px;
-  border-top: 1px dashed rgba(239, 68, 68, 0.35);
+  border-top: 1px dashed color-mix(in srgb, var(--sh-bad) 35%, transparent);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -215,14 +215,14 @@ const severityClass = computed(() => {
 .net-mini-code {
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(220, 38, 38, 0.85);
+  background: color-mix(in srgb, var(--sh-bad) 85%, transparent);
   color: #fff;
   font-weight: 700;
   flex-shrink: 0;
 }
 
 .net-mini-http {
-  color: #f87171;
+  color: var(--sh-bad);
   font-weight: 600;
   flex-shrink: 0;
 }

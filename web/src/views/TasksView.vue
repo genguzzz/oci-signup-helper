@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NCheckbox,
@@ -52,6 +52,7 @@ import RunHistoryDrawer from '@/components/RunHistoryDrawer.vue'
 import ScheduleFields from '@/components/ScheduleFields.vue'
 
 const router = useRouter()
+const route = useRoute()
 const message = useMessage()
 const dialog = useDialog()
 const {
@@ -65,7 +66,8 @@ const {
 } = useAppState()
 
 const statusTab = ref('all')
-const search = ref('')
+// 执行记录页「打开任务」会带上 ?q=任务名
+const search = ref(String(route.query.q || ''))
 const editorOpen = ref(false)
 const editingTask = ref<TaskItem | null>(null)
 const historyOpen = ref(false)
@@ -435,7 +437,7 @@ function handleRowMenu(key: string, task: TaskItem) {
       </NEmpty>
     </div>
 
-    <div v-else class="row-list">
+    <TransitionGroup v-else name="list" tag="div" class="row-list">
       <div v-for="task in filteredTasks" :key="task.id" class="row-list-item task-item">
         <div class="task-main">
           <!-- Line 1: Name + Status + Stage/Blocker + Schedule pill -->
@@ -543,7 +545,7 @@ function handleRowMenu(key: string, task: TaskItem) {
           </NDropdown>
         </div>
       </div>
-    </div>
+    </TransitionGroup>
 
     <!-- Drawers -->
     <TaskEditorDrawer v-model:show="editorOpen" :task="editingTask" />
@@ -658,7 +660,7 @@ function handleRowMenu(key: string, task: TaskItem) {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: all var(--sh-dur-fast) var(--sh-ease);
 }
 
 .filter-pill:hover {
@@ -667,7 +669,7 @@ function handleRowMenu(key: string, task: TaskItem) {
 }
 
 .filter-pill--active {
-  border-color: rgba(16, 185, 129, 0.5);
+  border-color: color-mix(in srgb, var(--sh-ok) 50%, transparent);
   background: var(--sh-accent-soft);
   color: var(--sh-text);
 }
@@ -714,10 +716,10 @@ function handleRowMenu(key: string, task: TaskItem) {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #f59e0b;
+  color: var(--sh-warn);
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(245, 158, 11, 0.12);
+  background: color-mix(in srgb, var(--sh-warn) 12%, transparent);
 }
 
 .sched-inline {
@@ -734,7 +736,7 @@ function handleRowMenu(key: string, task: TaskItem) {
 }
 
 .sched-label--on {
-  color: #10b981;
+  color: var(--sh-ok);
   font-weight: 500;
 }
 

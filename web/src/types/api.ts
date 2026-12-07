@@ -182,6 +182,9 @@ export interface TaskSchedule {
 
 export interface TaskRun {
   run_id: string
+  task_id?: string
+  task_name?: string
+  trigger?: string
   status: string
   started_at?: string | null
   finished_at?: string | null
@@ -193,6 +196,39 @@ export interface TaskRun {
   error: string
   logs: LogEntry[]
   screenshots: ScreenshotMeta[]
+}
+
+/** Light row from GET /api/runs: one run across all tasks, live or archived. */
+export interface RunSummary {
+  run_id: string
+  task_id: string
+  task_name: string
+  /** false when the full record (logs, screenshots) is gone: task deleted or run trimmed */
+  task_exists: boolean
+  trigger: string
+  start_stage: string
+  status: string
+  current_stage: string
+  completed_stages: string[]
+  blocker_stage: string
+  error: string
+  result_summary: string
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  stage_ms: Record<string, number>
+  log_count: number
+  screenshot_count: number
+  preset_id: string
+  country: string
+  home_region: string
+  /** 收验证邮件的邮箱（小写） */
+  email: string
+  /** 账单地址：街道、城市、州省 */
+  address: string
+  account_type: string
+  proxy: string
+  card_brand: string
 }
 
 export interface TaskItem {

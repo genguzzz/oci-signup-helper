@@ -333,12 +333,6 @@ export function useAppState() {
     return state.tasks.find((t) => t.id === selectedTaskId.value) ?? state.tasks[0] ?? null
   })
 
-  const isBrowserBusy = computed<boolean>(() => {
-    if (activeSessionCount.value > 0) return true
-    const st = state.browser?.status || 'idle'
-    return isActiveSessionStatus(st)
-  })
-
   /** Human name for a proxy URL: the pool node / preset label, else the short ":port" form. */
   function proxyDisplayName(url?: string | null): string {
     const raw = (url || '').trim()
@@ -357,14 +351,11 @@ export function useAppState() {
     activeSessionCount,
     maxConcurrentSessions,
     isAtSessionLimit,
-    activeTask,
     selectedTask,
-    isBrowserBusy,
     getSessionForTask,
     focusBrowserSession,
     loadBootstrap,
     applyStatePatch,
-    startStream,
     stopStream,
     login,
     logout,

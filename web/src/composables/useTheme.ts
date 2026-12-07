@@ -43,121 +43,144 @@ const sharedCommon = {
     "ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
 }
 
+interface ThemeInk {
+  body: string
+  surface: string
+  modal: string
+  popover: string
+  input: string
+  chrome: string
+  border: string
+  borderSubtle: string
+  text1: string
+  text2: string
+  text3: string
+  hover: string
+  accentText: string
+  accentSoft: string
+  accentSoftHover: string
+  tableHeader: string
+}
+
+const DARK_INK: ThemeInk = {
+  body: '#0a0e15',
+  surface: '#111722',
+  modal: '#141b28',
+  popover: '#182131',
+  input: '#0d131d',
+  chrome: '#0d121b',
+  border: 'rgba(255, 255, 255, 0.075)',
+  borderSubtle: 'rgba(255, 255, 255, 0.05)',
+  text1: '#eef2f7',
+  text2: '#cbd5e1',
+  text3: '#94a3b8',
+  hover: 'rgba(255, 255, 255, 0.05)',
+  accentText: '#34d399',
+  accentSoft: 'rgba(16, 185, 129, 0.14)',
+  accentSoftHover: 'rgba(16, 185, 129, 0.2)',
+  tableHeader: '#131a26',
+}
+
+const LIGHT_INK: ThemeInk = {
+  body: '#f5f7fa',
+  surface: '#ffffff',
+  modal: '#ffffff',
+  popover: '#ffffff',
+  input: '#ffffff',
+  chrome: '#ffffff',
+  border: '#e5e9f0',
+  borderSubtle: '#eef1f5',
+  text1: '#0f172a',
+  text2: '#334155',
+  text3: '#5b6b80',
+  hover: 'rgba(15, 23, 42, 0.04)',
+  accentText: '#059669',
+  accentSoft: 'rgba(16, 185, 129, 0.1)',
+  accentSoftHover: 'rgba(16, 185, 129, 0.14)',
+  tableHeader: '#f8fafc',
+}
+
+/** 两套主题只换墨色，组件形状（圆角、内边距、字重）共用一份 */
+function buildOverrides(ink: ThemeInk, dark: boolean): GlobalThemeOverrides {
+  return {
+    common: {
+      ...sharedCommon,
+      ...(dark ? { primaryColorHover: '#34d399', primaryColorPressed: '#059669' } : {}),
+      bodyColor: ink.body,
+      cardColor: ink.surface,
+      modalColor: ink.modal,
+      popoverColor: ink.popover,
+      tableColor: ink.surface,
+      inputColor: ink.input,
+      borderColor: ink.border,
+      dividerColor: ink.borderSubtle,
+      textColorBase: ink.text1,
+      textColor1: ink.text1,
+      textColor2: ink.text2,
+      textColor3: ink.text3,
+      hoverColor: ink.hover,
+    },
+    Layout: {
+      color: ink.body,
+      siderColor: ink.chrome,
+      headerColor: ink.chrome,
+      siderBorderColor: ink.border,
+      headerBorderColor: ink.border,
+    },
+    Card: {
+      color: ink.surface,
+      borderColor: ink.border,
+      borderRadius: '10px',
+      paddingSmall: '14px 16px',
+      paddingMedium: '18px 20px',
+      titleFontSizeSmall: '14px',
+      titleFontWeight: '600',
+    },
+    Menu: {
+      itemHeight: '38px',
+      itemBorderRadius: '8px',
+      itemColorActive: ink.accentSoft,
+      itemColorActiveHover: ink.accentSoftHover,
+      itemColorActiveCollapsed: ink.accentSoft,
+      itemTextColorActive: ink.accentText,
+      itemTextColorActiveHover: ink.accentText,
+      itemIconColorActive: ink.accentText,
+      itemIconColorActiveHover: ink.accentText,
+      itemIconColorCollapsedActive: ink.accentText,
+      groupTextColor: ink.text3,
+    },
+    Button: {
+      borderRadiusSmall: '7px',
+      borderRadiusMedium: '8px',
+      fontWeight: '500',
+    },
+    Tag: {
+      borderRadius: '6px',
+    },
+    DataTable: {
+      thColor: ink.tableHeader,
+      thFontWeight: '500',
+      thTextColor: ink.text3,
+      borderColor: ink.borderSubtle,
+      tdColorHover: ink.hover,
+      borderRadius: '10px',
+    },
+    Drawer: {
+      color: ink.surface,
+      headerBorderBottom: `1px solid ${ink.border}`,
+      footerBorderTop: `1px solid ${ink.border}`,
+    },
+    Tabs: {
+      tabBorderRadius: '7px',
+    },
+  }
+}
+
 export function useTheme() {
   const naiveTheme = computed(() => (isDark.value ? darkTheme : null))
 
   const themeOverrides = computed<GlobalThemeOverrides>(() =>
-    isDark.value
-      ? {
-          common: {
-            ...sharedCommon,
-            primaryColorHover: '#34d399',
-            primaryColorPressed: '#059669',
-            bodyColor: '#0b0f17',
-            cardColor: '#111827',
-            modalColor: '#131c2e',
-            popoverColor: '#162033',
-            tableColor: '#111827',
-            inputColor: '#0e1524',
-            borderColor: 'rgba(255, 255, 255, 0.08)',
-            dividerColor: 'rgba(255, 255, 255, 0.08)',
-            textColorBase: '#f1f5f9',
-            textColor1: '#f1f5f9',
-            textColor2: '#cbd5e1',
-            textColor3: '#94a3b8',
-            hoverColor: 'rgba(255, 255, 255, 0.05)',
-          },
-          Layout: {
-            color: '#0b0f17',
-            siderColor: '#0e1420',
-            headerColor: '#0e1420',
-            siderBorderColor: 'rgba(255, 255, 255, 0.08)',
-            headerBorderColor: 'rgba(255, 255, 255, 0.08)',
-          },
-          Card: {
-            color: '#111827',
-            borderColor: 'rgba(255, 255, 255, 0.08)',
-            borderRadius: '10px',
-            paddingSmall: '12px 14px',
-            paddingMedium: '16px 18px',
-          },
-          Menu: {
-            itemBorderRadius: '8px',
-            itemColorActive: 'rgba(16, 185, 129, 0.14)',
-            itemColorActiveHover: 'rgba(16, 185, 129, 0.2)',
-            itemTextColorActive: '#34d399',
-            itemTextColorActiveHover: '#34d399',
-            itemIconColorActive: '#34d399',
-            itemIconColorActiveHover: '#34d399',
-          },
-          Button: {
-            borderRadiusSmall: '7px',
-            borderRadiusMedium: '8px',
-            fontWeight: '500',
-          },
-          Drawer: {
-            color: '#111827',
-            headerBorderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-            footerBorderTop: '1px solid rgba(255, 255, 255, 0.08)',
-          },
-          Tabs: {
-            tabBorderRadius: '7px',
-          },
-        }
-      : {
-          common: {
-            ...sharedCommon,
-            bodyColor: '#f8fafc',
-            cardColor: '#ffffff',
-            modalColor: '#ffffff',
-            popoverColor: '#ffffff',
-            tableColor: '#ffffff',
-            inputColor: '#ffffff',
-            borderColor: '#e2e8f0',
-            dividerColor: '#e2e8f0',
-            textColorBase: '#0f172a',
-            textColor1: '#0f172a',
-            textColor2: '#334155',
-            textColor3: '#64748b',
-            hoverColor: 'rgba(15, 23, 42, 0.04)',
-          },
-          Layout: {
-            color: '#f8fafc',
-            siderColor: '#ffffff',
-            headerColor: '#ffffff',
-            siderBorderColor: '#e2e8f0',
-            headerBorderColor: '#e2e8f0',
-          },
-          Card: {
-            color: '#ffffff',
-            borderColor: '#e2e8f0',
-            borderRadius: '10px',
-            paddingSmall: '12px 14px',
-            paddingMedium: '16px 18px',
-          },
-          Menu: {
-            itemBorderRadius: '8px',
-            itemColorActive: 'rgba(16, 185, 129, 0.1)',
-            itemColorActiveHover: 'rgba(16, 185, 129, 0.14)',
-            itemTextColorActive: '#059669',
-            itemTextColorActiveHover: '#059669',
-            itemIconColorActive: '#059669',
-            itemIconColorActiveHover: '#059669',
-          },
-          Button: {
-            borderRadiusSmall: '7px',
-            borderRadiusMedium: '8px',
-            fontWeight: '500',
-          },
-          Drawer: {
-            color: '#ffffff',
-            headerBorderBottom: '1px solid #e2e8f0',
-            footerBorderTop: '1px solid #e2e8f0',
-          },
-          Tabs: {
-            tabBorderRadius: '7px',
-          },
-        },
+    isDark.value ? buildOverrides(DARK_INK, true) : buildOverrides(LIGHT_INK, false),
   )
 
   function toggleTheme() {

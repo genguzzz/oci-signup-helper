@@ -2,19 +2,16 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { NButton, NIcon, NInput, NTooltip, useMessage } from 'naive-ui'
 import { ArrowDownOutline, CameraOutline, CopyOutline, SearchOutline } from '@vicons/ionicons5'
-import type { LogEntry, StageMeta } from '@/types/api'
+import type { LogEntry } from '@/types/api'
 import { filterLogs, formatTime } from '@/utils/format'
 
 const props = withDefaults(
   defineProps<{
     logs: LogEntry[]
-    stages: StageMeta[]
     height?: string
-    compact?: boolean
   }>(),
   {
     height: '100%',
-    compact: false,
   },
 )
 

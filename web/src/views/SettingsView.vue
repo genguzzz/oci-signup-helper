@@ -83,7 +83,7 @@ function onTabChange(val: string) {
 
 <style scoped>
 .settings-shell {
-  padding: 6px 18px 18px;
+  padding: var(--sh-space-1) var(--sh-space-5) var(--sh-space-5);
 }
 
 .tab-label {
