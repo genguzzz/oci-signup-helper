@@ -23,7 +23,10 @@ export const router = createRouter({
   ],
 })
 
+/** 浏览器标签页标题用项目名 */
+const APP_NAME = 'OCI Signup Helper'
+
 router.afterEach((to) => {
-  const title = to.meta?.title ? `${String(to.meta.title)} · Selfhost Helper` : 'Selfhost Helper'
+  const title = to.meta?.title ? `${String(to.meta.title)} · ${APP_NAME}` : APP_NAME
   document.title = title
 })
