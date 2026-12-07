@@ -585,7 +585,7 @@ class ProxyPool:
     def _http_fetch(url: str) -> tuple[str, dict[str, str]]:
         req = urllib.request.Request(url, headers={"User-Agent": SUB_USER_AGENT, "Accept": "*/*"})  # noqa: S310
         try:
-            with urllib.request.urlopen(req, timeout=SUB_FETCH_TIMEOUT) as resp:  # noqa: S310 - http(s) only
+            with urllib.request.urlopen(req, timeout=SUB_FETCH_TIMEOUT) as resp:  # noqa: S310  # nosec B310 - http(s) only
                 body = resp.read(MAX_SUB_BYTES + 1)
                 headers = {k.lower(): v for k, v in resp.headers.items()}
         except urllib.error.HTTPError as exc:
