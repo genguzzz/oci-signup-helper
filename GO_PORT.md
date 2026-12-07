@@ -23,6 +23,9 @@ internal/server          server.py, novnc_assets.py (SPA served from web/dist, e
 internal/browser         browser_manager.py, browser_engine.py, human_input.py,      [B]
                          display_pool.py, cloakbrowser_kernel.py, net_errors.py,
                          live_debugger.py, mail_locator.py
+  internal/browser/dom    page/frame/locator interfaces + playwright-go adapter (no JS eval)   [B]
+  internal/browser/human  human_input.py (separate package: internal/captcha uses it)        [B]
+  internal/browser/dom/domtest  FakePage/FakeTarget/FakeLocator test doubles                 [B]
 internal/captcha         captcha_solver.py, captcha_agent.py, mcp_captcha.py,         [B]
                          solver_settings.py
 ```
@@ -44,6 +47,11 @@ internal/captcha         captcha_solver.py, captcha_agent.py, mcp_captcha.py,   
   starting with the pure logic: store round-trip and Python compatibility, tag/run-history
   helpers, scheduler cron, sub_parser, net_errors, captcha placeholder/tile logic, stage flow
   with fake pages. `go test ./...` and `go vet ./...` must pass.
+
+Browser driver: `SELFHOST_PW_DRIVER_DIR` is a driver directory (`<dir>/node`, `<dir>/package/cli.js`,
+e.g. the patchright wheel's `driver/`). A driver of the same Playwright major.minor as playwright-go
+but another patch release is accepted through a generated overlay (see internal/browser/launcher.go).
+Use `browser.DefaultManagerOptions()` when wiring the manager.
 
 ## Toolchain
 

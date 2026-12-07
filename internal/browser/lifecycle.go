@@ -1,0 +1,738 @@
+package browser
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
+)
+
+func isAlnumRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsNumber(r)
+}
+
+// run is the session goroutine body (_run).
+func (s *Session) run() {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if _, ok := r.(sessionStopped); ok {
+			s.mu.Lock()
+			idle := s.idleReleased
+			s.mu.Unlock()
+			if idle {
+				minutes := max(1, int(s.operatorIdle.Seconds())/60)
+				s.set(func(st *browserState) {
+					st.status = "stopped"
+					st.detail = fmt.Sprintf("Released after %d min without operator activity", minutes)
+				})
+				s.emit("warn", fmt.Sprintf("Browser and display released after %d min without operator activity", minutes))
+			} else {
+				s.set(func(st *browserState) { st.status = "stopped"; st.detail = "Session stopped by operator" })
+				s.emit("info", "Browser session stopped cleanly")
+			}
+			return
+		}
+		err := panicErr(r)
+		if s.stopEv.IsSet() {
+			// Expected: stop() tore the display down under a stuck browser call.
+			s.set(func(st *browserState) {
+				st.status = "stopped"
+				st.detail = "Session stopped by operator (browser force-closed)"
+			})
+			s.emit("warn", "Browser force-closed during stop: "+runeTrunc(err.Error(), 160))
+			return
+		}
+		browserLog.Error("Browser session crashed", "err", err)
+		msg := runeTrunc(err.Error(), 300)
+		if msg == "" {
+			msg = fmt.Sprintf("%T", r)
+		}
+		s.set(func(st *browserState) {
+			st.status = "error"
+			st.err = msg
+			st.detail = "Browser launch/session error: " + runeTrunc(msg, 140)
+		})
+		s.emit("error", "Browser session terminated with error: "+runeTrunc(msg, 240))
+	}()
+	s.drive()
+}
+
+func (s *Session) stageHandler(stageID string) func(dom.Page) {
+	switch stageID {
+	case "stage1_basic":
+		return s.stage1Basic
+	case "stage1_email":
+		return s.stage1Email
+	case "stage2_account":
+		return s.stage2Account
+	case "stage2_address":
+		return s.stage2Address
+	case "stage3_payment":
+		return s.stage3Payment
+	case "stage3_submit":
+		return s.stage3Submit
+	}
+	panic(fmt.Errorf("unknown stage %s", stageID))
+}
+
+// isStageManuallyCompleted is a best-effort check that the operator finished the stage in noVNC.
+func (s *Session) isStageManuallyCompleted(page dom.Page, stageID string) (done bool) {
+	if page == nil {
+		return false
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if isControl(r) {
+				panic(r)
+			}
+			done = false
+		}
+	}()
+	switch stageID {
+	case "stage1_basic":
+		// The operator solved hCaptcha and clicked Verify in the live view.
+		if v, _ := s.getStageOutput("stage1_basic")["verify_email_clicked"].(bool); v {
+			return true
+		}
+		if tokenLength(page) <= 20 {
+			return false
+		}
+		dis, err := page.Locator(SelVerifyButton).First().IsDisabled(1500)
+		return err == nil && dis
+	case "stage1_email":
+		return dom.Count(page.Locator("input[name='password']")) > 0
+	case "stage2_account":
+		return dom.Count(page.Locator("#address1")) > 0
+	case "stage2_address":
+		return dom.Count(page.Locator("button:has-text('Add payment verification method')")) > 0
+	case "stage3_payment":
+		btn := page.Locator("#startMyTrialBtn").First()
+		return dom.Count(btn) > 0 && dom.Visible(btn)
+	}
+	return false
+}
+
+// consumePreStageAction handles queued pause / skip / retry before Stages[idx]; -1 = none.
+func (s *Session) consumePreStageAction(idx int) int {
+	stageID := Stages[idx]
+	s.mu.Lock()
+	if s.explicitlySkipped[stageID] {
+		delete(s.explicitlySkipped, stageID)
+		s.mu.Unlock()
+		return idx + 1
+	}
+	p := s.pending
+	if p != nil {
+		s.pending = nil
+		s.controlEv.Clear()
+	}
+	s.mu.Unlock()
+	if p == nil {
+		return -1
+	}
+	switch p.kind {
+	case "retry":
+		return slices.Index(Stages, p.stage)
+	case "skip":
+		s.markStageSkipped(p.stage, "Skipped by operator")
+		if p.stage == stageID {
+			return idx + 1
+		}
+		s.mu.Lock()
+		s.explicitlySkipped[p.stage] = true
+		s.mu.Unlock()
+	}
+	return -1
+}
+
+func (s *Session) handleRedirect(r *stageRedirect, current string, idx int) int {
+	switch r.action {
+	case "retry":
+		target := r.target
+		if target == "" {
+			target = current
+		}
+		s.emitStage("info", fmt.Sprintf("Interrupted '%s' to retry '%s'", current, target), current, "")
+		return slices.Index(Stages, target)
+	case "skip":
+		target := r.target
+		if target == "" {
+			target = current
+		}
+		s.markStageSkipped(target, "Skipped by operator")
+		if target == current {
+			return idx + 1
+		}
+		s.mu.Lock()
+		s.explicitlySkipped[target] = true
+		s.mu.Unlock()
+	}
+	return idx
+}
+
+// waitForOperator is the interactive wait while paused or awaiting a person. A session nobody
+// touches for operatorIdle (control actions, debug actions, or live-view input) is released.
+func (s *Session) waitForOperator(page dom.Page, idx int, stageID string) int {
+	s.NoteOperatorActivity()
+	for !s.stopEv.IsSet() {
+		s.commands.Serve(100 * time.Millisecond)
+		if s.stopEv.IsSet() {
+			panic(sessionStopped{})
+		}
+		if s.operatorIdle > 0 && s.operatorIdleFor() > s.operatorIdle {
+			s.mu.Lock()
+			s.idleReleased = true
+			s.mu.Unlock()
+			panic(sessionStopped{})
+		}
+		var a *pendingAction
+		s.mu.Lock()
+		if s.pending != nil {
+			a = s.pending
+			s.pending = nil
+			s.controlEv.Clear()
+		} else if stageID == "stage1_email" && s.manualLink != "" {
+			a = &pendingAction{kind: "resume"}
+		}
+		s.mu.Unlock()
+		if a == nil {
+			continue
+		}
+		switch a.kind {
+		case "resume":
+			s.mu.Lock()
+			s.state.blocker = nil
+			s.state.stageStates[stageID]["blocker"] = nil
+			s.state.status = "running"
+			s.state.updatedAt = utcISO()
+			s.mu.Unlock()
+			if a.advance {
+				if s.isStageManuallyCompleted(page, stageID) {
+					s.finishStageCompleted(stageID, 0, "Completed manually by operator")
+				} else {
+					s.markStageSkipped(stageID, "Skipped via resume(advance=True)")
+				}
+				return idx + 1
+			}
+			s.emitStage("info", fmt.Sprintf("Resuming stage '%s'", stageID), stageID, "")
+			return idx
+		case "retry":
+			target := a.stage
+			if target == "" {
+				target = stageID
+			}
+			s.mu.Lock()
+			s.state.blocker = nil
+			s.state.stageStates[stageID]["blocker"] = nil
+			s.state.stageStates[target]["blocker"] = nil
+			s.state.status = "running"
+			s.state.updatedAt = utcISO()
+			s.mu.Unlock()
+			s.emitStage("info", fmt.Sprintf("Jumping to retry stage '%s'", target), target, "")
+			return slices.Index(Stages, target)
+		case "skip":
+			target := a.stage
+			if target == "" {
+				target = stageID
+			}
+			s.markStageSkipped(target, "Skipped by operator")
+			if target == stageID {
+				s.mu.Lock()
+				s.state.blocker = nil
+				s.state.status = "running"
+				s.state.updatedAt = utcISO()
+				s.mu.Unlock()
+				return idx + 1
+			}
+			s.mu.Lock()
+			s.explicitlySkipped[target] = true
+			s.mu.Unlock()
+		}
+	}
+	panic(sessionStopped{})
+}
+
+// keepAliveLoop keeps the browser open after the last stage; returns a stage index when the
+// operator triggers a retry, or -1.
+func (s *Session) keepAliveLoop() int {
+	s.mu.Lock()
+	if s.state.status == "running" {
+		s.state.status = "completed"
+		if s.state.detail == "" {
+			s.state.detail = "All stages completed"
+		}
+		s.state.updatedAt = utcISO()
+	}
+	status := s.state.status
+	s.mu.Unlock()
+	s.notifyState()
+	if s.keepAlive <= 0 {
+		return -1
+	}
+	s.emit("info", fmt.Sprintf("Workflow finished (status=%s); keeping browser alive for %ds", status, int(s.keepAlive.Seconds())))
+	end := time.Now().Add(s.keepAlive)
+	for time.Now().Before(end) && !s.stopEv.IsSet() {
+		s.commands.Serve(150 * time.Millisecond)
+		var a *pendingAction
+		s.mu.Lock()
+		if s.pending != nil {
+			a = s.pending
+			s.pending = nil
+			s.controlEv.Clear()
+		}
+		s.mu.Unlock()
+		if a == nil {
+			continue
+		}
+		switch {
+		case a.kind == "retry":
+			target := a.stage
+			if target == "" {
+				target = Stages[len(Stages)-1]
+			}
+			s.mu.Lock()
+			s.state.blocker = nil
+			s.state.err = ""
+			s.state.status = "running"
+			s.state.updatedAt = utcISO()
+			s.mu.Unlock()
+			s.emitStage("info", fmt.Sprintf("Retrying stage '%s' from keep-alive state", target), target, "")
+			return slices.Index(Stages, target)
+		case a.kind == "resume" && !a.advance && inList(s.Status(), []string{"awaiting_human", "failed", "paused"}):
+			s.mu.Lock()
+			s.state.blocker = nil
+			s.state.status = "running"
+			s.state.updatedAt = utcISO()
+			s.mu.Unlock()
+			return len(Stages) - 1
+		}
+	}
+	return -1
+}
+
+func (s *Session) latestNetworkError(stageID string) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if stageID != "" {
+		for i := len(s.state.networkErrors) - 1; i >= 0; i-- {
+			if s.state.networkErrors[i]["stage"] == stageID {
+				return copyMap(s.state.networkErrors[i])
+			}
+		}
+	}
+	if n := len(s.state.networkErrors); n > 0 {
+		return copyMap(s.state.networkErrors[n-1])
+	}
+	return nil
+}
+
+// onRequestFinished observes completed requests (the body is already buffered).
+func (s *Session) onRequestFinished(resourceType string, resp dom.Response) {
+	defer func() { _ = recover() }()
+	rt := strings.ToLower(resourceType)
+	if rt != "" && !inList(rt, []string{"xhr", "fetch", "document", "other"}) {
+		return
+	}
+	if resp == nil {
+		return
+	}
+	s.onNetworkResponse(resp)
+}
+
+func (s *Session) onNetworkResponse(resp dom.Response) {
+	defer func() { _ = recover() }()
+	u := resp.URL()
+	status := resp.Status()
+	if status < 200 || status == 204 || (status >= 300 && status < 400) {
+		return
+	}
+	headers := resp.Headers()
+	ctype, clen := "", ""
+	for k, v := range headers {
+		switch strings.ToLower(k) {
+		case "content-type":
+			ctype = v
+		case "content-length":
+			clen = strings.TrimSpace(v)
+		}
+	}
+	ctLow := strings.ToLower(ctype)
+	for _, skip := range []string{"text/event-stream", "multipart/", "application/octet-stream"} {
+		if strings.Contains(ctLow, skip) {
+			return
+		}
+	}
+	if !ShouldInspectResponse(u, status, ctype) {
+		return
+	}
+	body := ""
+	n, err := strconv.Atoi(clen)
+	tooLarge := err == nil && clen != "" && isAllDigits(clen) && n > 524_288
+	if !tooLarge {
+		if t, err := resp.Text(); err == nil {
+			body = runeTrunc(t, 32768)
+		}
+	}
+	s.mu.Lock()
+	cur := s.state.currentStage
+	s.mu.Unlock()
+	parsed := ParseNetworkError(u, status, ctype, body, cur)
+	if parsed == nil {
+		return
+	}
+	s.recordNetworkError(parsed, cur)
+}
+
+func isAllDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func (s *Session) recordNetworkError(parsed map[string]any, curStage string) {
+	key := [3]string{fmt.Sprint(parsed["code"]), fmt.Sprint(parsed["endpoint"]), curStage}
+	now := time.Now()
+	s.mu.Lock()
+	if prev, ok := s.netErrDedup[key]; ok && now.Sub(prev) < 4*time.Second {
+		s.mu.Unlock()
+		return
+	}
+	s.netErrDedup[key] = now
+	if len(s.netErrDedup) > 128 {
+		for k, v := range s.netErrDedup {
+			if now.Sub(v) >= 60*time.Second {
+				delete(s.netErrDedup, k)
+			}
+		}
+	}
+	s.state.networkErrors = append(s.state.networkErrors, copyMap(parsed))
+	if len(s.state.networkErrors) > 25 {
+		s.state.networkErrors = s.state.networkErrors[len(s.state.networkErrors)-25:]
+	}
+	if st, ok := s.state.stageStates[curStage]; curStage != "" && ok {
+		out := asMap(st["output"])
+		if out == nil {
+			out = map[string]any{}
+			st["output"] = out
+		}
+		var errs []any
+		if prev, ok := out["network_errors"].([]any); ok {
+			errs = append(errs, prev...)
+		}
+		errs = append(errs, copyMap(parsed))
+		if len(errs) > 10 {
+			errs = errs[len(errs)-10:]
+		}
+		out["network_errors"] = errs
+		out["latest_error_code"] = parsed["code"]
+	}
+	s.mu.Unlock()
+	s.emitStage("error", fmt.Sprintf("[NET-ERR %v] HTTP %v %v — %v: %v", parsed["code"], parsed["http_status"],
+		parsed["endpoint"], parsed["title"], parsed["message"]), curStage, "")
+}
+
+// drive owns the session's display for exactly the lifetime of its browser.
+func (s *Session) drive() {
+	var disp Display
+	if s.displayPool != nil {
+		d, err := s.displayPool.Acquire(s.TaskID)
+		must(err)
+		disp = d
+		s.setDisplay(d)
+		s.display = d.Name()
+		s.set(func(st *browserState) { st.display = d.Name() })
+	}
+	defer func() {
+		if disp != nil && s.displayPool != nil {
+			s.displayPool.Release(s.TaskID, disp)
+		}
+		s.setDisplay(nil)
+	}()
+	s.driveBrowser()
+}
+
+// resolveTimezone aligns the browser timezone to the profile value, the exit IP, or the
+// country default.
+func (s *Session) resolveTimezone(country, fallback string) string {
+	if explicit := strings.TrimSpace(s.prof("timezone_id")); explicit != "" && validTZRE.MatchString(explicit) {
+		return explicit
+	}
+	// Only probe the live exit IP when launching a real browser (keeps tests hermetic).
+	if s.isRealLauncher() && s.probeExitIP != nil {
+		key := s.ProxyURL
+		if key == "" {
+			key = "__direct__"
+		}
+		now := time.Now()
+		cached, hit := "", false
+		proxyTZMu.Lock()
+		if e, ok := proxyTZCache[key]; ok && now.Sub(e.at) < proxyTZTTL {
+			cached, hit = e.tz, true
+		}
+		proxyTZMu.Unlock()
+		if !hit {
+			cached = ""
+			func() {
+				defer func() { _ = recover() }()
+				info := s.probeExitIP(s.ProxyURL, 4)
+				if ok, _ := info["ok"].(bool); ok {
+					cand := strings.TrimSpace(fmt.Sprint(info["timezone"]))
+					if validTZRE.MatchString(cand) {
+						cached = cand
+					}
+				}
+			}()
+			proxyTZMu.Lock()
+			proxyTZCache[key] = tzEntry{at: now, tz: cached}
+			if len(proxyTZCache) > 64 {
+				oldestK, oldestT := "", time.Time{}
+				for k, e := range proxyTZCache {
+					if oldestK == "" || e.at.Before(oldestT) {
+						oldestK, oldestT = k, e.at
+					}
+				}
+				delete(proxyTZCache, oldestK)
+			}
+			proxyTZMu.Unlock()
+		}
+		if cached != "" {
+			s.emit("info", "Aligned browser timezone to exit IP: "+cached)
+			return cached
+		}
+	}
+	return fallback
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func environMap() map[string]string {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if i := strings.IndexByte(kv, '='); i > 0 {
+			env[kv[:i]] = kv[i+1:]
+		}
+	}
+	return env
+}
+
+func (s *Session) driveBrowser() {
+	s.set(func(st *browserState) { st.status = "starting"; st.detail = "Launching Chromium browser" })
+	proxyShown := s.ProxyURL
+	if proxyShown == "" {
+		proxyShown = "direct"
+	}
+	dispShown := s.display
+	if dispShown == "" {
+		dispShown = "headless"
+	}
+	s.emit("info", fmt.Sprintf("Launching Chromium (proxy=%s, display=%s, start_stage=%s)", proxyShown, dispShown, s.StartStage))
+
+	country := s.prof("country")
+	if country == "" {
+		country = "United States"
+	}
+	locale, tzDefault := s.countryDefaults(country)
+	if l := s.prof("locale"); l != "" {
+		locale = l
+	}
+	tz := s.resolveTimezone(country, tzDefault)
+
+	opts := LaunchOptions{
+		Headless: s.headless,
+		Args: []string{
+			"--no-sandbox",
+			"--disable-dev-shm-usage",
+			fmt.Sprintf("--window-size=%d,%d", ScreenWidth, ScreenHeight),
+			"--window-position=0,0", // no window manager on per-session displays
+			"--disable-blink-features=AutomationControlled",
+			"--autoplay-policy=no-user-gesture-required",
+			"--start-maximized",
+			"--webrtc-ip-handling-policy=disable_non_proxied_udp",
+			"--force-webrtc-ip-handling-policy",
+		},
+	}
+	usedCloak := false
+	if s.browserKernel == "cloakbrowser" && s.isRealLauncher() {
+		if bin := EnsureCloakBrowserBinary(s.dataDir, CloakOptions{}); bin != "" {
+			stealth, ignore, seed := CloakBrowserLaunchOptions(0)
+			opts.ExecutablePath = bin
+			for _, a := range stealth {
+				if !inList(a, opts.Args) {
+					opts.Args = append(opts.Args, a)
+				}
+			}
+			opts.IgnoreDefaultArgs = ignore
+			usedCloak = true
+			s.emit("info", fmt.Sprintf("Using CloakBrowser stealth Chromium kernel (%s, seed=%d)", baseName(dirName(bin)), seed))
+		} else {
+			s.emit("warn", "CloakBrowser kernel unavailable; falling back to default Chromium")
+		}
+	}
+	if !usedCloak {
+		if p := strings.TrimSpace(os.Getenv("SELFHOST_CHROMIUM_PATH")); p != "" && fileExists(p) {
+			opts.ExecutablePath = p
+		} else if fileExists("/usr/bin/chromium") {
+			opts.ExecutablePath = "/usr/bin/chromium"
+		}
+	}
+	if s.ProxyURL != "" {
+		opts.ProxyServer = s.ProxyURL
+	}
+	env := environMap()
+	if s.display != "" && !s.headless {
+		env["DISPLAY"] = s.display
+	}
+	opts.Env = env
+
+	browser, err := s.launcher.Launch(opts)
+	must(err)
+	s.pageMu.Lock()
+	s.browser = browser
+	s.pageMu.Unlock()
+	defer func() {
+		s.setPage(nil)
+		_ = try(func() { _ = browser.Close() })
+		s.pageMu.Lock()
+		s.browser = nil
+		s.pageMu.Unlock()
+	}()
+
+	// Never hardcode a user agent: CloakBrowser (or Chromium) sends its own consistent UA and
+	// client hints. Headed mode uses no viewport, so CDP device-metrics emulation is never used.
+	co := ContextOptions{Locale: locale, TimezoneID: tz}
+	if s.headless {
+		co.ViewportWidth, co.ViewportHeight = 1280, 900
+	} else {
+		co.NoViewport = true
+	}
+	ctx, err := browser.NewContext(co)
+	must(err)
+	page, err := ctx.NewPage()
+	must(err)
+	s.setPage(page)
+	if src, ok := page.(dom.RequestFinishedSource); ok {
+		src.OnRequestFinished(s.onRequestFinished)
+	}
+
+	idx := slices.Index(Stages, s.StartStage)
+	for !s.stopEv.IsSet() {
+		if idx >= len(Stages) {
+			if r := s.keepAliveLoop(); r >= 0 {
+				idx = r
+				continue
+			}
+			break
+		}
+		stageID := Stages[idx]
+		if pre := s.consumePreStageAction(idx); pre >= 0 {
+			idx = pre
+			continue
+		}
+		handler := s.stageHandler(stageID)
+		startedAt := time.Now()
+		s.beginStage(stageID, utcISO())
+
+		sig := s.runStage(page, stageID, handler)
+		durationMs := int(time.Since(startedAt).Milliseconds())
+		switch sv := sig.(type) {
+		case nil:
+			if !(stageID == "stage3_submit" && s.Status() == "failed") {
+				s.finishStageCompleted(stageID, durationMs, "")
+			}
+			// Explicit site rejection on the final submit marks the stage failed inside the handler.
+			idx++
+		case sessionStopped:
+			panic(sv)
+		case *stageRedirect:
+			idx = s.handleRedirect(sv, stageID, idx)
+		case *stageInterrupted:
+			shot := s.captureMilestone("paused", "Paused during "+stageID, stageID)
+			blocker := map[string]any{
+				"stage": stageID, "reason": sv.reason,
+				"hint":          "Click Resume to retry this stage, Skip to advance, or choose another stage to retry.",
+				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": utcISO(),
+			}
+			s.markStagePaused(stageID, durationMs, blocker)
+			s.emitStage("warn", fmt.Sprintf("Stage '%s' paused: %s", stageID, sv.reason), stageID, shotID(shot))
+			idx = s.waitForOperator(page, idx, stageID)
+		case *stageBlocked:
+			shot := s.captureMilestone("blocked", "Blocked in "+stageID+": "+runeTrunc(sv.reason, 80), stageID)
+			hint := sv.hint
+			if hint == "" {
+				hint = "Inspect the live browser view (noVNC), resolve the issue, then Resume or Skip."
+			}
+			blocker := map[string]any{
+				"stage": stageID, "reason": sv.reason, "hint": hint,
+				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": utcISO(),
+			}
+			if net := s.latestNetworkError(stageID); net != nil {
+				code := fmt.Sprint(net["code"])
+				blocker["error_code"] = net["code"]
+				blocker["network_error"] = net
+				if !strings.Contains(sv.reason, code) {
+					blocker["reason"] = "[" + code + "] " + sv.reason
+				}
+				if sv.hint == "" {
+					blocker["hint"] = net["hint"]
+				}
+			}
+			s.markStageBlocked(stageID, durationMs, blocker, false, "", "")
+			s.emitStage("warn", fmt.Sprintf("Stage '%s' blocked: %s", stageID, sv.reason), stageID, shotID(shot))
+			idx = s.waitForOperator(page, idx, stageID)
+		default:
+			err := panicErr(sig)
+			msg := runeTrunc(err.Error(), 300)
+			if msg == "" {
+				msg = fmt.Sprintf("%T", sig)
+			}
+			browserLog.Warn(fmt.Sprintf("Stage '%s' raised unexpected error: %s", stageID, msg))
+			shot := s.captureMilestone("error", "Error in "+stageID+": "+runeTrunc(msg, 80), stageID)
+			blocker := map[string]any{
+				"stage": stageID, "reason": msg,
+				"hint":          "Inspect the screenshot or noVNC view, then Retry this stage, Skip it, or Stop.",
+				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": utcISO(),
+			}
+			s.markStageBlocked(stageID, durationMs, blocker, true, msg, "")
+			s.emitStage("error", fmt.Sprintf("Stage '%s' failed: %s", stageID, msg), stageID, shotID(shot))
+			idx = s.waitForOperator(page, idx, stageID)
+		}
+	}
+}
+
+// runStage runs one stage and returns the escaping signal or error (nil on success).
+func (s *Session) runStage(page dom.Page, stageID string, handler func(dom.Page)) (sig any) {
+	defer func() {
+		if r := recover(); r != nil {
+			sig = r
+		}
+	}()
+	s.checkControl()
+	s.validateStagePrerequisites(page, stageID)
+	handler(page)
+	return nil
+}
+
+func dirName(p string) string {
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[:i]
+	}
+	return "."
+}
+
+func baseName(p string) string {
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[i+1:]
+	}
+	return p
+}
