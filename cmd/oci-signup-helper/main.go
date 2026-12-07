@@ -172,13 +172,10 @@ func panelMain(argv []string) int {
 	eng.SetNotifyHub(hubAdapter{hub})
 	secrets.add(hub.Secrets)
 
-	singboxBin := proxypool.ResolveSingboxBinary(cfg.SingboxBin, cfg.DataDir)
-	if singboxBin == "" {
-		logRoot.Info("sing-box not found; subscription nodes are stored but not served")
-	}
-	var runner proxypool.Runner
-	if singboxBin != "" {
-		runner = proxypool.NewSingBoxRunner(singboxBin, filepath.Join(cfg.RuntimeDir, "singbox"))
+	// sing-box is embedded (build tags in proxypool.BuildTags); SELFHOST_SINGBOX_BIN is unused.
+	runner := proxypool.NewSingBoxRunner()
+	if !proxypool.TagsEnabled {
+		logRoot.Warn("built without -tags " + proxypool.BuildTags + "; Hysteria2, TUIC and REALITY/uTLS nodes will be rejected by sing-box")
 	}
 	pool, err := proxypool.NewProxyPool(st, runner, proxypool.Options{
 		PortBase: cfg.SingboxPortBase,

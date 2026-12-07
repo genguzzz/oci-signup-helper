@@ -18,7 +18,7 @@
 //
 //	var runner proxypool.Runner // nil when no sing-box binary was found
 //	if bin := proxypool.ResolveSingboxBinary(cfg.SingboxBin, cfg.DataDir); bin != "" {
-//		runner = proxypool.NewSingBoxRunner(bin, filepath.Join(cfg.RuntimeDir, "singbox"))
+//		runner = proxypool.NewSingBoxRunner() // embedded sing-box
 //	}
 //	pool, err := proxypool.NewProxyPool(st, runner, proxypool.Options{
 //		PortBase: cfg.SingboxPortBase,
