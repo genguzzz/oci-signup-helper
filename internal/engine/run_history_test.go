@@ -9,9 +9,9 @@ import (
 func TestProxyLabel(t *testing.T) {
 	for in, want := range map[string]string{
 		"socks5://user:secret@127.0.0.1:10808/x?y=1": "socks5://127.0.0.1:10808",
-		"http://[::1]:8080": "http://[::1]:8080",
-		"":                  "",
-		"not a url":         "",
+		"http://[::1]:8080":                          "http://[::1]:8080",
+		"":                                           "",
+		"not a url":                                  "",
 	} {
 		if got := ProxyLabel(in); got != want {
 			t.Errorf("ProxyLabel(%q)=%q want %q", in, got, want)
@@ -24,8 +24,8 @@ func TestSummarizeRun(t *testing.T) {
 	run := M{
 		"run_id": "r1", "status": "failed",
 		"started_at": "2026-12-01T10:00:00Z", "finished_at": "2026-12-01T10:01:30Z",
-		"logs":        []any{M{"message": "a"}, M{"message": "b"}},
-		"screenshots": []any{M{"id": "s"}},
+		"logs":         []any{M{"message": "a"}, M{"message": "b"}},
+		"screenshots":  []any{M{"id": "s"}},
 		"stage_states": M{"stage1_basic": M{"duration_ms": 1200.0}, "stage1_captcha": M{"duration_ms": nil}},
 		"blocker":      M{"stage": "stage1_captcha", "reason": "x"},
 		"error":        strings.Repeat("e", 400),

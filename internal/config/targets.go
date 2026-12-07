@@ -28,7 +28,9 @@ func SiteMailFrom() string { return targetEnv("SITE_MAIL_FROM", "oracle") }
 func SiteDoneHost() string { return strings.ToLower(targetEnv("SITE_DONE_HOST", "cloud.oracle.com")) }
 
 // SitePaymentHost is the host of the payment dialog iframe.
-func SitePaymentHost() string { return strings.ToLower(targetEnv("SITE_PAYMENT_HOST", "shop.oracle.com")) }
+func SitePaymentHost() string {
+	return strings.ToLower(targetEnv("SITE_PAYMENT_HOST", "shop.oracle.com"))
+}
 func SiteAgreementLabel() string {
 	return targetEnv("SITE_AGREEMENT_LABEL", "Oracle Cloud Services Agreement")
 }

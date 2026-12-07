@@ -29,8 +29,8 @@ func (f *fakeCards) ListCards() []M {
 	}
 	return out
 }
-func (f *fakeCards) MarkUsed(string)  {}
-func (f *fakeCards) PurgeAll() error  { f.cards = map[string]M{}; return nil }
+func (f *fakeCards) MarkUsed(string) {}
+func (f *fakeCards) PurgeAll() error { f.cards = map[string]M{}; return nil }
 
 type fakeResources struct {
 	presets map[string]M
@@ -50,29 +50,29 @@ func (f *fakeResources) AddPreset(d M, _ func(string) bool, _ string) (M, error)
 func (f *fakeResources) UpdatePreset(id string, d M, _ func(string) bool, _ string) (M, error) {
 	return d, nil
 }
-func (f *fakeResources) ClonePreset(id string) (M, error)    { return nil, nil }
-func (f *fakeResources) DeletePreset(id string) error        { return nil }
-func (f *fakeResources) ListAddresses() []M                   { return nil }
-func (f *fakeResources) AddAddress(d M) (M, error)            { return d, nil }
-func (f *fakeResources) UpdateAddress(string, M) (M, error)   { return nil, nil }
-func (f *fakeResources) DeleteAddress(string) error           { return nil }
+func (f *fakeResources) ClonePreset(id string) (M, error)   { return nil, nil }
+func (f *fakeResources) DeletePreset(id string) error       { return nil }
+func (f *fakeResources) ListAddresses() []M                 { return nil }
+func (f *fakeResources) AddAddress(d M) (M, error)          { return d, nil }
+func (f *fakeResources) UpdateAddress(string, M) (M, error) { return nil, nil }
+func (f *fakeResources) DeleteAddress(string) error         { return nil }
 func (f *fakeResources) FindOrCreateAddress(d M) (M, error) {
 	f.addrs = append(f.addrs, S(d["address_line1"]))
 	return M{"id": "a1"}, nil
 }
-func (f *fakeResources) ListPhones() []M                    { return nil }
-func (f *fakeResources) AddPhone(d M) (M, error)            { return d, nil }
-func (f *fakeResources) UpdatePhone(string, M) (M, error)   { return nil, nil }
-func (f *fakeResources) DeletePhone(string) error           { return nil }
+func (f *fakeResources) ListPhones() []M                  { return nil }
+func (f *fakeResources) AddPhone(d M) (M, error)          { return d, nil }
+func (f *fakeResources) UpdatePhone(string, M) (M, error) { return nil, nil }
+func (f *fakeResources) DeletePhone(string) error         { return nil }
 func (f *fakeResources) FindOrCreatePhone(n, _ string) (M, error) {
 	f.phones = append(f.phones, n)
 	return M{"id": "p1"}, nil
 }
-func (f *fakeResources) ListEmails() []M                    { return nil }
-func (f *fakeResources) GetEmail(string) M                  { return nil }
-func (f *fakeResources) AddEmail(d M) (M, error)            { return d, nil }
-func (f *fakeResources) UpdateEmail(string, M) (M, error)   { return nil, nil }
-func (f *fakeResources) DeleteEmail(string) error           { return nil }
+func (f *fakeResources) ListEmails() []M                  { return nil }
+func (f *fakeResources) GetEmail(string) M                { return nil }
+func (f *fakeResources) AddEmail(d M) (M, error)          { return d, nil }
+func (f *fakeResources) UpdateEmail(string, M) (M, error) { return nil, nil }
+func (f *fakeResources) DeleteEmail(string) error         { return nil }
 func (f *fakeResources) FindOrCreateEmail(a, _ string) (M, error) {
 	f.emails = append(f.emails, a)
 	return M{"id": "e1"}, nil
@@ -114,7 +114,7 @@ func samplePayload(name, email, phone, street, proxy string) M {
 			"country": "United States", "account_type": "Individual", "first_name": "Alex",
 			"last_name": "Rivera", "email": email, "password": "Str0ng!Password#2026",
 			"account_name": "acct-" + strings.ToLower(strings.ReplaceAll(name, " ", "-")),
-			"home_region": "US West (San Jose)", "address_line1": street, "city": "San Jose",
+			"home_region":  "US West (San Jose)", "address_line1": street, "city": "San Jose",
 			"state_province": "California", "postal_code": "95113", "phone": phone,
 		},
 	}
@@ -339,12 +339,12 @@ func TestStageControlsAndLinks(t *testing.T) {
 		t.Fatal(err, meta)
 	}
 	for url, want := range map[string]string{
-		"http://signup.oraclecloud.com/x":    "verification link must be a valid https URL without credentials",
-		"https://u:p@oraclecloud.com/x":      "verification link must be a valid https URL without credentials",
-		"https://127.0.0.1/x":                "verification link cannot target loopback hosts",
-		"https://10.0.0.1/x":                 "verification link cannot target private or internal IPs",
-		"https://evil.example.com/x":         "verification link host must belong to oraclecloud.com",
-		"https://a b":                        "please provide a valid https verification link",
+		"http://signup.oraclecloud.com/x": "verification link must be a valid https URL without credentials",
+		"https://u:p@oraclecloud.com/x":   "verification link must be a valid https URL without credentials",
+		"https://127.0.0.1/x":             "verification link cannot target loopback hosts",
+		"https://10.0.0.1/x":              "verification link cannot target private or internal IPs",
+		"https://evil.example.com/x":      "verification link host must belong to oraclecloud.com",
+		"https://a b":                     "please provide a valid https verification link",
 	} {
 		if _, err := eng.OpenTaskLink(tid, url); err == nil || err.Error() != want {
 			t.Errorf("%s: %v", url, err)

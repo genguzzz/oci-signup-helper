@@ -15,9 +15,9 @@ import (
 )
 
 var (
-	LocalHosts           = map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true}
-	DockerInternalHosts  = map[string]bool{"host.docker.internal": true, "gateway.docker.internal": true}
-	AllowedTelegramHosts = map[string]bool{"api.telegram.org": true}
+	LocalHosts            = map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true}
+	DockerInternalHosts   = map[string]bool{"host.docker.internal": true, "gateway.docker.internal": true}
+	AllowedTelegramHosts  = map[string]bool{"api.telegram.org": true}
 	ValidCaptchaProviders = map[string]bool{"auto": true, "openai": true, "anthropic": true}
 )
 
@@ -106,8 +106,10 @@ func Defaults() Config {
 func (c *Config) CaptchaSolverConfigured() bool {
 	return c.CaptchaAPIBase != "" && c.CaptchaAPIKey != "" && c.CaptchaModel != ""
 }
-func (c *Config) CaptchaSolverActive() bool { return c.CaptchaSolveEnabled && c.CaptchaSolverConfigured() }
-func (c *Config) MailhubEnabled() bool      { return c.MailhubURL != "" && c.MailhubToken != "" }
+func (c *Config) CaptchaSolverActive() bool {
+	return c.CaptchaSolveEnabled && c.CaptchaSolverConfigured()
+}
+func (c *Config) MailhubEnabled() bool { return c.MailhubURL != "" && c.MailhubToken != "" }
 func (c *Config) TelegramEnabled() bool {
 	return c.TelegramBotToken != "" && c.TelegramAllowedChatID != ""
 }

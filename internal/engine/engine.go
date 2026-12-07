@@ -357,12 +357,12 @@ func (e *Engine) archiveRunsUnlocked(task M, runs []any) {
 	}
 }
 
-func (e *Engine) SetNotifier(n func(string))                        { e.notifier = n }
-func (e *Engine) SetProxyPool(p ProxyPool)                          { e.ProxyPool = p }
-func (e *Engine) SetSolverSettings(s browserapi.SolverSettings)     { e.SolverSettings = s }
-func (e *Engine) SetNotifyHub(h NotifyHub)                          { e.NotifyHub = h }
-func (e *Engine) SetBrowser(b browserapi.Manager)                   { e.browser = b }
-func (e *Engine) Browser() browserapi.Manager                       { return e.browser }
+func (e *Engine) SetNotifier(n func(string))                    { e.notifier = n }
+func (e *Engine) SetProxyPool(p ProxyPool)                      { e.ProxyPool = p }
+func (e *Engine) SetSolverSettings(s browserapi.SolverSettings) { e.SolverSettings = s }
+func (e *Engine) SetNotifyHub(h NotifyHub)                      { e.NotifyHub = h }
+func (e *Engine) SetBrowser(b browserapi.Manager)               { e.browser = b }
+func (e *Engine) Browser() browserapi.Manager                   { return e.browser }
 
 // ------------------------------------------------------------ browser helpers
 

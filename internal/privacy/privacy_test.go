@@ -40,7 +40,7 @@ func TestRedact(t *testing.T) {
 
 func TestRedactEdge(t *testing.T) {
 	for in, want := range map[string]string{
-		"a 4111111111111111111111 b":         "a 4111111111111111111111 b",
+		"a 4111111111111111111111 b":        "a 4111111111111111111111 b",
 		"4111111111111111 5555555555554444": "[REDACTED_CARD] [REDACTED_CARD]",
 	} {
 		if got := RedactText(in); got != want {

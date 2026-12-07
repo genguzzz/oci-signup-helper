@@ -55,8 +55,10 @@ func IsPrivate(a netip.Addr) bool {
 }
 
 // IsLoopback / IsLinkLocal mirror the Python properties.
-func IsLoopback(a netip.Addr) bool  { return a.WithZone("").Unmap().IsLoopback() }
-func IsLinkLocal(a netip.Addr) bool { return a.WithZone("").IsLinkLocalUnicast() || (a.Is4() && a.IsLinkLocalUnicast()) }
+func IsLoopback(a netip.Addr) bool { return a.WithZone("").Unmap().IsLoopback() }
+func IsLinkLocal(a netip.Addr) bool {
+	return a.WithZone("").IsLinkLocalUnicast() || (a.Is4() && a.IsLinkLocalUnicast())
+}
 
 var reservedNets = mustPrefixes(
 	"240.0.0.0/4",

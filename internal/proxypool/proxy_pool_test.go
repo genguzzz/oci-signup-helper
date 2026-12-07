@@ -73,8 +73,8 @@ type fakeRunner struct {
 	log     string
 }
 
-func (r *fakeRunner) Available() bool  { return true }
-func (r *fakeRunner) LogPath() string  { return r.log }
+func (r *fakeRunner) Available() bool { return true }
+func (r *fakeRunner) LogPath() string { return r.log }
 func (r *fakeRunner) Status() map[string]any {
 	return map[string]any{"available": true, "running": r.running, "version": "1.14.8", "error": ""}
 }
@@ -164,7 +164,7 @@ func TestDuplicates(t *testing.T) {
 	}
 	p2 := newPool(t, makeStore(t), nil, Options{})
 	link := ss("d.example.com", "dup")
-	r := must(p2.ImportText(link+"\n"+link))
+	r := must(p2.ImportText(link + "\n" + link))
 	if toInt(r["added"]) != 1 || toInt(r["duplicates"]) != 1 || len(p2.ListNodes()) != 1 {
 		t.Fatal(r)
 	}
@@ -283,7 +283,7 @@ func TestDeleteSubscriptionRemovesItsNodes(t *testing.T) {
 func TestDisablingNodesUpdatesRunnerConfig(t *testing.T) {
 	r := newRunner(t)
 	p := newPool(t, makeStore(t), r, Options{})
-	must(p.ImportText(ss("a.example.com", "A")+"\n"+ss("b.example.com", "B")))
+	must(p.ImportText(ss("a.example.com", "A") + "\n" + ss("b.example.com", "B")))
 	nodes := byPort(p.ListNodes())
 	before := len(r.applied[len(r.applied)-1]["inbounds"].([]any))
 	must(p.UpdateNode(nodes[0]["id"].(string), map[string]any{"enabled": false}))
@@ -304,7 +304,7 @@ func TestDisablingNodesUpdatesRunnerConfig(t *testing.T) {
 func TestProxyEntriesAndPersistence(t *testing.T) {
 	st := makeStore(t)
 	p := newPool(t, st, nil, Options{})
-	must(p.ImportText(ss("a.example.com", "A")+"\n"+ss("b.example.com", "B")))
+	must(p.ImportText(ss("a.example.com", "A") + "\n" + ss("b.example.com", "B")))
 	e := p.ProxyEntries()[0]
 	if !strings.HasPrefix(e["id"].(string), "pool-") || e["source"] != "pool" || !strings.HasPrefix(e["url"].(string), "http://127.0.0.1:") {
 		t.Fatal(e)
@@ -392,7 +392,7 @@ func TestRefreshDueRespectsAutoUpdateHours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := must(p.RefreshDueAt(updated.Add(2*time.Hour)))
+	got := must(p.RefreshDueAt(updated.Add(2 * time.Hour)))
 	if !reflect.DeepEqual(got, []string{views["due"]["id"].(string)}) || !reflect.DeepEqual(f.calls, []string{due}) {
 		t.Fatal(got, f.calls)
 	}

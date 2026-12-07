@@ -250,9 +250,9 @@ func (f *fakeBrowser) ActiveTaskIDs() []string {
 	return out
 }
 
-func (f *fakeBrowser) ActiveCount() int    { return len(f.ActiveTaskIDs()) }
-func (f *fakeBrowser) MaxConcurrent() int  { return f.max }
-func (f *fakeBrowser) CanStartMore() bool  { return f.ActiveCount() < f.max }
+func (f *fakeBrowser) ActiveCount() int   { return len(f.ActiveTaskIDs()) }
+func (f *fakeBrowser) MaxConcurrent() int { return f.max }
+func (f *fakeBrowser) CanStartMore() bool { return f.ActiveCount() < f.max }
 func (f *fakeBrowser) HasSession(id string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -260,6 +260,6 @@ func (f *fakeBrowser) HasSession(id string) bool {
 	return ok && s.Status != "idle" && s.Status != "closed" && s.Status != "stopped"
 }
 func (f *fakeBrowser) VNCDisplay(string) (string, int, bool) { return "", 0, false }
-func (f *fakeBrowser) Shutdown()                              {}
+func (f *fakeBrowser) Shutdown()                             {}
 
 var _ browserapi.Manager = (*fakeBrowser)(nil)

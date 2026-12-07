@@ -21,11 +21,13 @@ var (
 	nonDigitRE = regexp.MustCompile(`\D`)
 )
 
-func cleanPhoneDigits(raw string) string { return nonDigitRE.ReplaceAllString(strings.TrimSpace(raw), "") }
+func cleanPhoneDigits(raw string) string {
+	return nonDigitRE.ReplaceAllString(strings.TrimSpace(raw), "")
+}
 
 type sanitized struct {
 	name, cardID, proxyURL, presetID string
-	profile, options, schedule      M
+	profile, options, schedule       M
 }
 
 // scheduleErr converts scheduler errors into the error the server maps (ScheduleError is a 400).
