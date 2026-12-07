@@ -57,3 +57,26 @@ func IsPrivate(a netip.Addr) bool {
 // IsLoopback / IsLinkLocal mirror the Python properties.
 func IsLoopback(a netip.Addr) bool  { return a.WithZone("").Unmap().IsLoopback() }
 func IsLinkLocal(a netip.Addr) bool { return a.WithZone("").IsLinkLocalUnicast() || (a.Is4() && a.IsLinkLocalUnicast()) }
+
+var reservedNets = mustPrefixes(
+	"240.0.0.0/4",
+	"::/8", "100::/8", "200::/7", "400::/6", "800::/5", "1000::/4", "4000::/3", "6000::/3",
+	"8000::/3", "a000::/3", "c000::/3", "e000::/4", "f000::/5", "f800::/6", "fe00::/9",
+)
+
+// IsReserved mirrors ipaddress is_reserved.
+func IsReserved(a netip.Addr) bool {
+	a = a.WithZone("")
+	if a.Is4In6() {
+		a = a.Unmap()
+	}
+	for _, p := range reservedNets {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsMulticast mirrors ipaddress is_multicast.
+func IsMulticast(a netip.Addr) bool { return a.WithZone("").IsMulticast() }
