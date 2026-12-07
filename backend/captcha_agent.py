@@ -381,7 +381,9 @@ class CaptchaSolver:
                 raise RuntimeError("No active browser page is bound to the captcha bridge")
             if cs.token_length(page) > 20:
                 return {"already_solved": True}
-            frame = cs.find_open_challenge_frame(page) or cs.find_challenge_frame(page)
+            # Only the visibly open board counts: a hidden or stale challenge iframe has no tiles
+            # and would make every remaining round read as "no tiles visible".
+            frame = cs.find_open_challenge_frame(page)
             if frame is None or not cs.is_frame_attached(frame):
                 if cs.token_length(page) > 20:
                     return {"already_solved": True}
@@ -396,7 +398,7 @@ class CaptchaSolver:
             page = self.bridge.page
             if page is None:
                 raise RuntimeError("No active browser page is bound to the captcha bridge")
-            frame = cs.find_open_challenge_frame(page) or cs.find_challenge_frame(page)
+            frame = cs.find_open_challenge_frame(page)
             if frame is None or not cs.is_frame_attached(frame):
                 token = cs.token_length(page)
                 return {"accepted": token > 20, "token_length": token, "challenge_gone": True}
@@ -421,13 +423,22 @@ class CaptchaSolver:
 
         client, max_rounds = self.client, self.max_rounds
         rounds: list[dict[str, Any]] = []
+        empty_rounds = 0
         for n in range(1, max_rounds + 1):
+            if self.bridge.cancelled.is_set():
+                return {"solved": False, "cancelled": True, "rounds": rounds}
             self.bridge.attempt = n
             board = self._read_board(n)
             if board.get("already_solved"):
                 self.bridge.solved.set()
                 emit("info", "hCaptcha already cleared")
                 return {"solved": True, "rounds": rounds}
+            if board.get("missing_frame"):
+                # The board closed without a token (hCaptcha resets it after too many misses).
+                # Hand back so the caller clicks the checkbox again instead of spending rounds.
+                emit("warn", f"Round {n}/{max_rounds}: challenge closed without a token")
+                rounds.append({"round": n, "error": "challenge closed"})
+                return {"solved": False, "closed": True, "rounds": rounds}
 
             challenge: cs.Challenge | None = board.get("challenge")
             if challenge is None or not challenge.tiles:
@@ -441,7 +452,11 @@ class CaptchaSolver:
                 if challenge is None or not challenge.tiles:
                     emit("warn", f"Round {n}/{max_rounds}: no challenge tiles visible")
                     rounds.append({"round": n, "error": "no tiles visible"})
+                    empty_rounds += 1
+                    if empty_rounds >= 2:
+                        return {"solved": False, "closed": True, "rounds": rounds}
                     continue
+            empty_rounds = 0
 
             if challenge.blank_tiles * 2 > len(challenge.tiles):
                 # Answering a board of loading placeholders submits a wrong (empty) answer and
@@ -462,6 +477,8 @@ class CaptchaSolver:
                 f"Vision solver ({client.provider}/{client.model}) round {n}/{max_rounds}: "
                 f"{challenge.prompt!r} ({len(challenge.tiles)} tiles, {len(challenge.examples)} examples)",
             )
+            if self.bridge.cancelled.is_set():
+                return {"solved": False, "cancelled": True, "rounds": rounds}
             try:
                 decision = client.select_tiles(challenge)
             except VisionApiError as exc:

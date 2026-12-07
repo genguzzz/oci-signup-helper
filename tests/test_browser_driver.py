@@ -21,7 +21,13 @@ from typing import Any
 import pytest
 
 from backend import captcha_solver as cs
-from backend.browser_engine import STAGES, FormSession
+from backend.browser_engine import (
+    SEL_COUNTRY_CONTROL,
+    SEL_COUNTRY_VALUE,
+    SEL_REACT_SELECT_OPTION,
+    STAGES,
+    FormSession,
+)
 from backend.browser_manager import BrowserManager
 
 PNG_1X1 = (
@@ -159,6 +165,8 @@ class FakeTarget:
             return len(self.tiles_pressed) if "frame=challenge" in self.url else 0
         if selector in self.visible:
             return 1
+        if selector == SEL_COUNTRY_VALUE:
+            return 1 if self.values.get(SEL_COUNTRY_VALUE) else 0
         # Match wildcard selectors for dropdown options & controls
         for v in self.visible:
             if selector == v:
@@ -231,6 +239,8 @@ class FakeTarget:
             return self.challenge_prompt
         if selector == "body":
             return self.body_text
+        if selector == SEL_COUNTRY_VALUE:
+            return self.values.get(SEL_COUNTRY_VALUE, "")
         return ""
 
 
@@ -280,8 +290,8 @@ class FakePage(FakeTarget):
         else:
             # Stage 1 Identity page
             self.visible = {
-                ".css-1jztdf2",
-                ".css-tnxfa6-option",
+                SEL_COUNTRY_CONTROL,
+                SEL_REACT_SELECT_OPTION,
                 "[class*='-option']",
                 "#firstName",
                 "#lastName",
@@ -298,6 +308,8 @@ class FakePage(FakeTarget):
 
     def click_selector(self, selector: str, idx: int) -> None:
         super().click_selector(selector, idx)
+        if selector == SEL_REACT_SELECT_OPTION and SEL_COUNTRY_CONTROL in self.visible:
+            self.values[SEL_COUNTRY_VALUE] = "United States"
         if selector == "button:has-text('Continue')" and "input[name='password']" in self.visible:
             # Transition to Address page
             self.visible = {
@@ -859,3 +871,31 @@ def test_payment_cc_button_inside_iframe_and_site_error_detection(tmp_path: Path
     assert snap["stage_states"]["stage1_email"]["output"]["has_verification_link"] is True
     assert snap["stage_states"]["stage3_payment"]["output"]["payment_verified"] is True
     session.stop()
+
+
+def test_country_selection_failure_blocks_stage_instead_of_continuing() -> None:
+    from backend.browser_engine import _StageBlocked
+
+    page = FakePage()
+    real_goto = page.goto
+
+    def goto_without_option(url: str, **kwargs: Any) -> None:
+        real_goto(url, **kwargs)
+        page.visible.discard(SEL_REACT_SELECT_OPTION)  # the menu never shows the wanted option
+
+    page.goto = goto_without_option  # type: ignore[method-assign]
+    page.goto("https://example.test/signup")
+    session = FormSession("country", SAMPLE_PROFILE, wait_scale=0.01)
+
+    assert session._select_country(page, "United States", attempts=2) is False
+    with pytest.raises(_StageBlocked):
+        session._stage1_basic(page)
+
+
+def test_country_selection_confirms_the_shown_value() -> None:
+    page = FakePage()
+    page.goto("https://example.test/signup")
+    session = FormSession("country-ok", SAMPLE_PROFILE, wait_scale=0.01)
+
+    assert session._select_country(page, "United States") is True
+    assert session._stage1_form_issues(page) == ["first_name", "last_name", "email"]

@@ -50,9 +50,16 @@ _PROXY_TZ_LOCK = threading.Lock()
 _PROXY_TZ_CACHE: dict[str, tuple[float, str]] = {}
 
 TRAP_FIELD_MARKER = "_signup_"
+# Each attempt clicks the checkbox afresh; a board hCaptcha closed after misses costs one attempt.
+CAPTCHA_ATTEMPTS = 3
 
-SEL_COUNTRY_CONTROL = ".css-1jztdf2"
-SEL_COUNTRY_OPTION = ".css-tnxfa6-option"
+# The site styles its react-select widgets with emotion, so class names such as ``css-yk16xz``
+# change with every site deploy and the focused option gets a different class from the others.
+# Select by react-select's stable ids and class suffixes instead.
+SEL_COUNTRY_INPUT = "input[id^='react-select-'][id$='-input'][aria-describedby='country-info-msg']"
+SEL_COUNTRY_CONTROL = f"[class*='-control']:has({SEL_COUNTRY_INPUT})"
+SEL_COUNTRY_VALUE = f"{SEL_COUNTRY_CONTROL} [class*='-singleValue']"
+SEL_REACT_SELECT_OPTION = "[id^='react-select-'][id*='-option-']"
 SEL_FIRST_NAME = "#firstName"
 SEL_LAST_NAME = "#lastName"
 SEL_ALTERNATE_NAME = "#alternateName"
@@ -2062,27 +2069,11 @@ class FormSession:
             self._emit("info", "Signup page loaded", screenshot_id=shot_open["id"])
 
         country = (self.profile.get("country") or "United States").strip()
-        try:
-            ctrl = page.locator(SEL_COUNTRY_CONTROL).first
-            try:
-                self._human.click_locator(page, ctrl, timeout=10_000)
-            except Exception:
-                self._human.click_locator(page, ctrl, timeout=15_000, force=True)
-            self._wait(1200)
-            opt = page.locator(f"{SEL_COUNTRY_OPTION}:text-is('{country}')").first
-            if opt.count() == 0:
-                opt = page.locator(f"{SEL_COUNTRY_OPTION}:has-text('{country}')").first
-            if opt.count() == 0:
-                self._human.type_text(page, None, country, base_delay_ms=70)
-                self._wait(1000)
-                opt = page.locator(f"[class*='-option']:text-is('{country}')").first
-                if opt.count() == 0:
-                    opt = page.locator(f"[class*='-option']:has-text('{country}')").first
-            self._human.click_locator(page, opt, timeout=15_000)
-            self._wait(800)
-            self._emit("info", f"Selected country/territory: {country}")
-        except Exception as exc:
-            self._emit("warn", f"Country selection warning: {str(exc)[:140]}")
+        if not self._select_country(page, country):
+            raise _StageBlocked(
+                f"Could not select country/territory '{country}'",
+                "Pick the country in noVNC, then click Resume. The site may have changed its country list.",
+            )
 
         filled: list[str] = []
         first = (self.profile.get("first_name") or "").strip()
@@ -2100,6 +2091,12 @@ class FormSession:
             self._emit("warn", "Email address is missing or invalid")
 
         self._set(filled_fields=filled)
+        missing = [f for f in ("first_name", "last_name", "email") if f not in filled]
+        if missing:
+            raise _StageBlocked(
+                f"Stage 1 fields not filled: {', '.join(missing)}",
+                "Fill them in noVNC (or fix the task), then click Resume.",
+            )
         self._verify_traps_empty(page)
         self._wait(2000)
 
@@ -2122,6 +2119,92 @@ class FormSession:
                 "form_filled": bool(email and EMAIL_RE.match(email)),
             },
         )
+
+    def _country_value(self, page: Any) -> str:
+        try:
+            loc = page.locator(SEL_COUNTRY_VALUE).first
+            if loc.count() == 0:
+                return ""
+            return (loc.inner_text(timeout=2000) or "").strip()
+        except Exception:
+            return ""
+
+    def _select_country(self, page: Any, country: str, *, attempts: int = 3) -> bool:
+        """Open the country menu, click the option whose text is exactly ``country``, and confirm
+        the control now shows it. Returns False only after every attempt failed."""
+        if self._country_value(page) == country:
+            self._emit("info", f"Country/territory already set: {country}")
+            return True
+        last_err = ""
+        for attempt in range(1, attempts + 1):
+            self._check_control()
+            try:
+                ctrl = page.locator(SEL_COUNTRY_CONTROL).first
+                ctrl.wait_for(state="visible", timeout=20_000)
+                self._human.click_locator(page, ctrl, timeout=10_000)
+                options = page.locator(SEL_REACT_SELECT_OPTION)
+                options.first.wait_for(state="visible", timeout=8_000)
+                opt = options.filter(has_text=re.compile(rf"^\s*{re.escape(country)}\s*$")).first
+                if opt.count() == 0:
+                    raise RuntimeError(f"no option named '{country}' among {options.count()} options")
+                opt.scroll_into_view_if_needed(timeout=5_000)
+                self._human.click_locator(page, opt, timeout=8_000)
+                self._wait(600)
+                shown = self._country_value(page)
+                if shown == country:
+                    self._emit("info", f"Selected country/territory: {country}")
+                    return True
+                last_err = f"control shows '{shown or 'nothing'}' after clicking"
+            except _StageBlocked:
+                raise
+            except Exception as exc:
+                last_err = str(exc).splitlines()[0][:160]
+            self._emit("warn", f"Country selection attempt {attempt}/{attempts} failed: {last_err}")
+            try:
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+            self._wait(800 * attempt)
+        return False
+
+    def _stage1_form_issues(self, page: Any) -> list[str]:
+        """Names of Stage 1 inputs that are empty, which keeps the Verify button disabled."""
+        issues: list[str] = []
+        if not self._country_value(page):
+            issues.append("country")
+        for sel, name in ((SEL_FIRST_NAME, "first_name"), (SEL_LAST_NAME, "last_name"), (SEL_EMAIL, "email")):
+            try:
+                if not (page.locator(sel).first.input_value(timeout=2000) or "").strip():
+                    issues.append(name)
+            except Exception:
+                issues.append(name)
+        return issues
+
+    def _repair_stage1_form(self, page: Any, issues: list[str]) -> None:
+        if "country" in issues:
+            self._select_country(page, (self.profile.get("country") or "United States").strip())
+        fields = {
+            "first_name": (SEL_FIRST_NAME, "First Name", (self.profile.get("first_name") or "").strip()),
+            "last_name": (SEL_LAST_NAME, "Last Name", (self.profile.get("last_name") or "").strip()),
+            "email": (SEL_EMAIL, "Email", (self.profile.get("email") or "").strip().lower()),
+        }
+        for name in issues:
+            if name in fields and fields[name][2]:
+                sel, label, value = fields[name]
+                self._typ(page, sel, value, label, delay=75)
+
+    def _wait_verify_enabled(self, page: Any, timeout_s: float) -> bool:
+        deadline = time.monotonic() + timeout_s * max(0.05, self._wait_scale)
+        while True:
+            try:
+                if page.locator(SEL_VERIFY_BUTTON).first.is_enabled(timeout=1500):
+                    return True
+            except Exception:
+                pass
+            if time.monotonic() >= deadline:
+                return False
+            self._check_control()
+            self._wait(500)
 
     def _verify_traps_empty(self, page: Any) -> None:
         try:
@@ -2193,18 +2276,18 @@ class FormSession:
                 )
 
             solved = False
-            for attempt in range(1, 3):
+            for attempt in range(1, CAPTCHA_ATTEMPTS + 1):
                 self._check_control()
-                self._emit("info", f"Starting automated hCaptcha solve attempt {attempt}/2")
+                self._emit("info", f"Starting automated hCaptcha solve attempt {attempt}/{CAPTCHA_ATTEMPTS}")
                 if self._solve_with_agent(page):
                     solved = True
                     break
-                if attempt < 2:
+                if attempt < CAPTCHA_ATTEMPTS:
                     self._wait(1500)
 
             if not solved and not self._captcha_cleared(page):
                 raise _StageBlocked(
-                    "Automated hCaptcha solver did not pass after 2 attempts",
+                    f"Automated hCaptcha solver did not pass after {CAPTCHA_ATTEMPTS} attempts",
                     "Complete the hCaptcha challenge manually in noVNC, then click Resume.",
                 )
 
@@ -2221,6 +2304,24 @@ class FormSession:
         )
 
         self._set(detail="Stage 1: Clicking Verify my email (#verifyMyEmail)")
+        if not self._wait_verify_enabled(page, 5.0):
+            # The token is there but the form is not valid yet: say which field, fix it once.
+            issues = self._stage1_form_issues(page)
+            if issues:
+                self._emit("warn", f"Verify my email is disabled; empty fields: {', '.join(issues)}. Refilling them")
+                self._repair_stage1_form(page, issues)
+            if not self._wait_verify_enabled(page, 10.0) and cs.token_length(page) <= 20 and auto_captcha:
+                self._emit("warn", "hCaptcha token is gone (expired or reset); solving it again")
+                self._solve_with_agent(page)
+            if not self._wait_verify_enabled(page, 10.0):
+                issues = self._stage1_form_issues(page)
+                if cs.token_length(page) <= 20:
+                    reason = "hCaptcha token expired before Verify my email could be clicked"
+                elif issues:
+                    reason = f"Verify my email stays disabled; empty fields: {', '.join(issues)}"
+                else:
+                    reason = "Verify my email stays disabled although the form looks complete"
+                raise _StageBlocked(reason, "Check the form in noVNC, then click Retry stage1_captcha or Resume.")
         self._verify_ts_ms = int(time.time() * 1000) - 5000
         self._human.pause(280, 700)
         self._human.click_locator(page, page.locator(SEL_VERIFY_BUTTON).first, timeout=15_000)
@@ -2348,10 +2449,18 @@ class FormSession:
                 daemon=True,
             )
             worker.start()
-            while worker.is_alive():
-                self._check_control()
-                self._bridge.commands.serve(idle=0.12)
-                self._commands.serve(idle=0.05)
+            try:
+                while worker.is_alive():
+                    self._check_control()
+                    self._bridge.commands.serve(idle=0.12)
+                    self._commands.serve(idle=0.05)
+            except BaseException:
+                # Stop / pause / stage jump: tell the solver thread to give up before its next
+                # Vision API call instead of letting it run against a dead page.
+                cancelled = getattr(self._bridge, "cancelled", None)
+                if cancelled is not None:
+                    cancelled.set()
+                raise
             worker.join(timeout=5)
         finally:
             _CAPTCHA_SOLVER_LOCK.release()

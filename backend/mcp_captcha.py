@@ -76,6 +76,9 @@ class CaptchaBridge:
         self.last_submit: dict[str, Any] = {}
         self.solved = threading.Event()
         self.failed = threading.Event()
+        # Set by the browser thread when the session stops or pauses mid-solve, so the solver
+        # thread does not keep calling the Vision API for a page nobody drives any more.
+        self.cancelled = threading.Event()
         self.log: list[str] = []
 
     def bind(self, page: Any) -> None:
@@ -85,6 +88,7 @@ class CaptchaBridge:
             self.last_submit = {}
             self.solved.clear()
             self.failed.clear()
+            self.cancelled.clear()
             self.log = []
 
     def note(self, message: str, *, log_it: bool = True) -> None:

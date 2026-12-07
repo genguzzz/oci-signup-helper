@@ -118,24 +118,33 @@ def find_challenge_frame(page: Any) -> Any | None:
 
 
 def find_open_challenge_frame(page: Any) -> Any | None:
-    """Return the hCaptcha challenge frame only if it is visibly open on screen."""
+    """Return the hCaptcha challenge frame that is visibly open on screen, or None.
+
+    After a solved or reset board the page can hold more than one ``frame=challenge`` iframe.
+    Prefer the visible one that shows tiles, so the solver reads the board the person sees.
+    """
     if page is None:
         return None
     try:
         frames = list(page.frames)
     except Exception:
         return None
+    first_open = None
     for frame in frames:
         try:
-            if (
+            if not (
                 is_frame_attached(frame)
                 and CHALLENGE_FRAME_MARK in (frame.url or "")
                 and is_challenge_visible(frame)
             ):
+                continue
+            if tile_count(frame) > 0:
                 return frame
+            if first_open is None:
+                first_open = frame
         except Exception:
             continue
-    return None
+    return first_open
 
 
 def tile_count(frame: Any) -> int:

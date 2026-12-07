@@ -324,3 +324,29 @@ def test_capture_images_falls_back_per_tile_and_keeps_positions() -> None:
     assert shots[2] == b""
     assert calls.count("element") == 1
     assert cs.capture_images(frame, []) == []
+
+
+def test_solver_hands_back_when_board_closes_without_token(monkeypatch: Any) -> None:
+    loaded = cs.Challenge(prompt="loaded", tiles=[b"x"] * 9, blank_tiles=0, grid="3x3")
+    bridge, vision, _counts = _patch_solver_board(monkeypatch, [loaded])
+    monkeypatch.setattr(cs, "find_open_challenge_frame", lambda page: None)
+    solver = CaptchaSolver(bridge, vision, max_rounds=5)  # type: ignore[arg-type]
+
+    outcome = _drive_solver(solver, bridge)
+
+    assert outcome["solved"] is False
+    assert outcome["closed"] is True
+    assert len(outcome["rounds"]) == 1
+    assert vision.calls == 0
+
+
+def test_solver_stops_before_vision_call_when_cancelled(monkeypatch: Any) -> None:
+    loaded = cs.Challenge(prompt="loaded", tiles=[b"x"] * 9, blank_tiles=0, grid="3x3")
+    bridge, vision, _counts = _patch_solver_board(monkeypatch, [loaded])
+    bridge.cancelled.set()
+    solver = CaptchaSolver(bridge, vision, max_rounds=5)  # type: ignore[arg-type]
+
+    outcome = _drive_solver(solver, bridge)
+
+    assert outcome.get("cancelled") is True
+    assert vision.calls == 0
