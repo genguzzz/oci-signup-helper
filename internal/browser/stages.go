@@ -314,6 +314,9 @@ func pressKey(page dom.Page, key string) {
 // selCountryMenu is the open country menu; its box is the visible part of the scrolling list.
 const selCountryMenu = "[class*='-menu']:has([id^='react-select-'][id*='-option-'])"
 
+// selOpenMenu is any open react-select menu (state/province, home region).
+const selOpenMenu = "[class*='-menu']:has([class*='-option'])"
+
 // selectCountry opens the country menu, clicks the option whose text is exactly country, and
 // confirms the control shows it. False only after every attempt failed.
 func (s *Session) selectCountry(page dom.Page, country string, attempts int) bool {
@@ -337,7 +340,7 @@ func (s *Session) selectCountry(page dom.Page, country string, attempts int) boo
 			}
 			// Wheel through the open menu to the option, as a person would.
 			s.human.ScrollIntoViewWithin(page, opt, page.Locator(selCountryMenu).First())
-			must(s.human.ClickLocator(page, opt, clickOpts(8_000)))
+			must(s.human.ClickLocator(page, opt, human.ClickOpts{Timeout: 8_000, NoScroll: true}))
 			s.wait(600)
 			shown := s.countryValue(page)
 			if shown == country {
@@ -914,7 +917,9 @@ func (s *Session) stage2Account(page dom.Page) {
 			if dom.Count(opt) == 0 {
 				opt = page.Locator("[class*='-option']").First()
 			}
-			must(s.human.ClickLocator(page, opt, clickOpts(8000)))
+			// Scroll inside the open menu only: react-select closes its menu when the page scrolls.
+			s.human.ScrollIntoViewWithin(page, opt, page.Locator(selOpenMenu).First())
+			must(s.human.ClickLocator(page, opt, human.ClickOpts{Timeout: 8000, NoScroll: true}))
 			s.emit("info", fmt.Sprintf("Selected home region: %s (query=%s)", region, q))
 		}); err != nil {
 			s.emit("warn", "Home region selection failed: "+runeTrunc(err.Error(), 140))
@@ -1006,7 +1011,10 @@ func (s *Session) stage2Address(page dom.Page) {
 				s.wait(500)
 				must(s.human.TypeText(page, nil, stateName, human.TypeOpts{BaseDelayMs: 75}))
 				s.wait(1200)
-				must(s.human.ClickLocator(page, page.Locator(fmt.Sprintf("[class*='-option']:has-text('%s')", stateName)).First(), clickOpts(6000)))
+				opt := page.Locator(fmt.Sprintf("[class*='-option']:has-text('%s')", stateName)).First()
+				// Scroll inside the open menu only: react-select closes its menu when the page scrolls.
+				s.human.ScrollIntoViewWithin(page, opt, page.Locator(selOpenMenu).First())
+				must(s.human.ClickLocator(page, opt, human.ClickOpts{Timeout: 6000, NoScroll: true}))
 				s.emit("info", "Selected state/province: "+stateName)
 				return
 			}

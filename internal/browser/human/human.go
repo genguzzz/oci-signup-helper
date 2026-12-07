@@ -356,6 +356,8 @@ type ClickOpts struct {
 	Timeout     float64 // ms, default 10000
 	Force       bool
 	NoWaitAfter bool
+	// NoScroll skips the wheel scroll before the click (the caller already scrolled a container).
+	NoScroll bool
 }
 
 // ClickLocator clicks loc after moving along a curved path to a non-center interior point.
@@ -367,7 +369,9 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 	if timeout <= 0 {
 		timeout = 10_000
 	}
-	h.ScrollIntoView(page, loc)
+	if !o.NoScroll {
+		h.ScrollIntoView(page, loc)
+	}
 
 	box, err := loc.BoundingBox(math.Min(timeout, 2500))
 	if err != nil {
@@ -444,7 +448,8 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 			return // not laid out; Playwright's own actionability handles it
 		}
 		// Visible band: the viewport with a margin, narrowed to the container when there is one.
-		top, bottom, left, right := 70.0, vh-70, 40.0, vw-40
+		// Already fully on screen: leave the page alone (scrolling also closes open dropdowns).
+		top, bottom, left, right := 10.0, vh-10, 10.0, vw-10
 		if container != nil {
 			if cb, err := container.BoundingBox(1500); err == nil && cb != nil && cb.Height > 0 {
 				top, bottom = math.Max(top, cb.Y+4), math.Min(bottom, cb.Y+cb.Height-4)

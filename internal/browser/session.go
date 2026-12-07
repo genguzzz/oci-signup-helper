@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	mrand "math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1419,6 +1420,52 @@ func typedValueMatches(loc dom.Locator, value string) bool {
 var forIDRE = regexp.MustCompile(`^[A-Za-z0-9_:.-]+$`)
 
 // labelCheckbox returns the checkbox a label wraps or points at via for=, or nil.
+// clickCheckboxLikeAPerson clicks the checkbox square when it is visible, otherwise the label
+// text to the left of the label's first link, and never a link: agreement labels embed links to
+// the terms, and a click on one opens the document in a new tab. Returns what it clicked
+// ("box" / "label") or "" when there was nothing safe to click.
+func (s *Session) clickCheckboxLikeAPerson(target dom.Target, labelLoc, box dom.Locator) string {
+	page := s.pageOr(target)
+	if box != nil {
+		s.human.ScrollIntoView(page, box)
+		if b, err := box.BoundingBox(2000); err == nil && b != nil && b.Width >= 6 && b.Height >= 6 {
+			s.human.Pause(120, 300)
+			if s.human.ClickPoint(page, b.X+b.Width/2, b.Y+b.Height/2, math.Min(2, b.Width/4)) == nil {
+				return "box"
+			}
+		}
+	}
+	s.human.ScrollIntoView(page, labelLoc)
+	lb, err := labelLoc.BoundingBox(2000)
+	if err != nil || lb == nil {
+		// No layout information (test doubles): a plain label click.
+		if s.human.ClickLocator(page, labelLoc, human.ClickOpts{Timeout: 5000}) != nil {
+			return ""
+		}
+		return "label"
+	}
+	if lb.Width < 20 {
+		return ""
+	}
+	// First text line of the label, left part, stopping short of the first link on that line.
+	y := lb.Y + math.Min(10, lb.Height/2)
+	left, right := lb.X+4, lb.X+lb.Width*0.25
+	links := labelLoc.Locator("a")
+	if n, err := links.Count(); err == nil && n > 0 {
+		if ab, err := links.First().BoundingBox(1500); err == nil && ab != nil && ab.Y <= y && ab.Y+ab.Height >= y {
+			right = math.Min(right, ab.X-6)
+		}
+	}
+	if right-left < 12 {
+		return ""
+	}
+	s.human.Pause(120, 300)
+	if s.human.ClickPoint(page, left+mrand.Float64()*(right-left), y, 1) != nil {
+		return ""
+	}
+	return "label"
+}
+
 func labelCheckbox(target dom.Target, labelLoc dom.Locator) dom.Locator {
 	inner := labelLoc.Locator("input[type='checkbox']")
 	if n, err := inner.Count(); err == nil && n > 0 {
@@ -1492,10 +1539,13 @@ func (s *Session) tickBox(target dom.Target, labelSelectors []string, label stri
 				done = true
 				return
 			}
-			must(s.human.ClickLocator(s.pageOr(target), loc, human.ClickOpts{Timeout: 5000}))
+			how := s.clickCheckboxLikeAPerson(target, loc, own)
+			if how == "" {
+				return // nothing safe to click; the native fallback below sets it
+			}
 			s.wait(300)
 			if dom.Count(checkboxLoc) == 0 || anyChecked(checkboxLoc) {
-				s.emit("info", "Checked "+label+" via label")
+				s.emit("info", "Checked "+label+" via "+how)
 				done = true
 			}
 		})
