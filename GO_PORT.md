@@ -47,4 +47,18 @@ internal/captcha         captcha_solver.py, captcha_agent.py, mcp_captcha.py,   
 
 ## Toolchain
 
-Go: `/opt/go-new/go/bin` (go1.27). Build: `go build ./...`; test: `go test ./...`.
+Go: `/opt/go-new/go/bin` (go1.27).
+
+sing-box is embedded as a library (`github.com/sagernet/sing-box` v1.14.8, see
+`internal/proxypool/singbox_embed.go`); there is no sing-box child process and no config file on
+disk. Its QUIC (Hysteria2, TUIC) and uTLS (REALITY, fingerprints) support needs build tags, so
+always build, vet and test with them (`proxypool.BuildTags`; the binary logs a warning when built
+without them):
+
+```
+go build -trimpath -tags with_quic,with_utls -o bin/oci-signup-helper ./cmd/oci-signup-helper
+go vet  -tags with_quic,with_utls ./...
+go test -tags with_quic,with_utls ./...
+```
+
+`make build|vet|test` runs the same commands (`TAGS` and `VERSION` are overridable).
