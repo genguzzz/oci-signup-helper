@@ -3,7 +3,8 @@ name: docker
 # Runtime image ghcr.io/<owner>/oci-signup-helper:latest (modeled on genguzzz/sbpanel).
 # It holds NO application code: the entrypoint downloads the latest verified release binary
 # on container start (SELFHOST_VERSION pins one). Thus code releases do NOT rebuild Docker —
-# only changes to Dockerfile, deploy/docker-entrypoint.sh, or manual dispatch trigger a build.
+# only changes to Dockerfile, deploy/docker-entrypoint.sh, pw-driver-version.txt (the browser
+# driver baked into the image), or manual dispatch trigger a build.
 
 on:
   push:
@@ -11,6 +12,7 @@ on:
     paths:
       - "Dockerfile"
       - "deploy/docker-entrypoint.sh"
+      - "pw-driver-version.txt"
       - ".github/workflows/docker.yml"
   workflow_dispatch:
 

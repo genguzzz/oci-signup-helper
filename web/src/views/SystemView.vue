@@ -38,7 +38,6 @@ const CATEGORY_COLORS: Record<ProcessCategory, string> = {
   driver: '#8b5cf6',
   xvfb: '#f59e0b',
   vnc: '#ec4899',
-  singbox: '#06b6d4',
   other: '#94a3b8',
 }
 const DOT_STYLE = { width: '8px', height: '8px', borderRadius: '2px', flex: 'none', display: 'inline-block' }

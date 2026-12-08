@@ -2,16 +2,18 @@
 """Repository security & invariant gate (runs locally in pre-commit and in CI).
 
 Checks:
-  1. Zero JS evaluation (.evaluate / add_init_script / add_script_tag) in automation modules
-  2. Banned dangerous Python primitives (exec, eval, shell=True, pickle, unverified SSL)
+  1. Zero JS evaluation (Evaluate / EvaluateHandle / AddInitScript / ExposeFunction / AddScriptTag)
+     in the Go browser-automation packages; only the opt-in debug eval package is allowlisted
+  2. Banned dangerous Go primitives (TLS verification disabled, shell -c command execution)
   3. Frontend XSS / tabnabbing invariants (no v-html, rel="noopener" on target="_blank")
   4. Leaked secrets / private keys in tracked or staged files
+
+Standard library only, so the pre-commit hook needs nothing but python3.
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
 import re
 import subprocess
 import sys
@@ -19,19 +21,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-AUTOMATION_ZERO_EVAL_FILES = (
-    "backend/browser_engine.py",
-    "backend/captcha_solver.py",
-    "backend/human_input.py",
+# Directories (scanned recursively, *.go incl. tests; nested entries are listed so their
+# existence is asserted too) that drive the live browser and must never
+# run page JavaScript. Every listed path must exist: a rename must update this list, not silently
+# drop the check.
+AUTOMATION_ZERO_EVAL_DIRS = (
+    "internal/browser",
+    "internal/browser/human",
+    "internal/browser/dom",
+    "internal/captcha",
 )
 
-BANNED_AUTOMATION_CALLS = (
-    ".evaluate(",
-    ".evaluate_handle(",
-    ".add_init_script(",
-    ".add_script_tag(",
-    "eval_on_selector",
-)
+# Opt-in debug eval (the live debugger's eval_js); never imported by automation paths.
+ZERO_EVAL_ALLOWLIST = ("internal/browser/dom/debugeval/",)
+
+BANNED_AUTOMATION_CALLS = re.compile(r"\b(Evaluate|EvaluateHandle|AddInitScript|ExposeFunction|AddScriptTag|EvalOnSelector(?:All)?)\(")
+
+# Dangerous Go primitives in non-test sources.
+BANNED_GO_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("tls-bypass", re.compile(r"InsecureSkipVerify\s*:\s*true")),
+    ("shell-injection", re.compile(r"exec\.Command(?:Context)?\([^)]*\"(?:/bin/)?(?:ba)?sh\"\s*,\s*\"-c\"")),
+]
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Private Key Header", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
@@ -45,7 +55,6 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # Files where synthetic secret patterns are intentionally tested or detected
 SECRET_SCAN_IGNORE = {
     "scripts/security_gate.py",
-    "scripts/pr_review_bot.py",
 }
 
 
@@ -64,50 +73,36 @@ def _git_files(staged: bool) -> list[Path]:
 
 
 def _check_zero_eval(errors: list[str]) -> None:
-    for rel in AUTOMATION_ZERO_EVAL_FILES:
-        p = ROOT / rel
-        if not p.is_file():
+    seen: set[Path] = set()
+    for rel_dir in AUTOMATION_ZERO_EVAL_DIRS:
+        d = ROOT / rel_dir
+        if not d.is_dir():
+            errors.append(f"[zero-eval] listed automation path {rel_dir}/ does not exist (update AUTOMATION_ZERO_EVAL_DIRS)")
             continue
-        text = p.read_text(encoding="utf-8", errors="ignore")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            stripped = line.strip()
-            if stripped.startswith("#"):
+        for p in sorted(d.rglob("*.go")):
+            rel = p.relative_to(ROOT).as_posix()
+            if p in seen or rel.startswith(ZERO_EVAL_ALLOWLIST):
                 continue
-            for banned in BANNED_AUTOMATION_CALLS:
-                if banned in line:
-                    errors.append(f"[zero-eval] {rel}:{lineno} uses prohibited browser JS call `{banned}`")
+            seen.add(p)
+            for lineno, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if line.strip().startswith("//"):
+                    continue
+                m = BANNED_AUTOMATION_CALLS.search(line)
+                if m:
+                    errors.append(f"[zero-eval] {rel}:{lineno} uses prohibited browser JS call `{m.group(1)}(`")
 
 
-def _check_python_ast(files: list[Path], errors: list[str]) -> None:
+def _check_go(files: list[Path], errors: list[str]) -> None:
     for p in files:
-        if p.suffix != ".py":
-            continue
         rel = p.relative_to(ROOT).as_posix()
-        if rel.startswith("tests/") or rel in ("scripts/security_gate.py", "scripts/pr_review_bot.py"):
+        if p.suffix != ".go" or rel.endswith("_test.go"):
             continue
-        src = p.read_text(encoding="utf-8", errors="ignore")
-        try:
-            tree = ast.parse(src, filename=rel)
-        except SyntaxError as exc:
-            errors.append(f"[syntax] {rel}:{exc.lineno} SyntaxError: {exc.msg}")
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                # Ban bare exec() / eval()
-                if isinstance(node.func, ast.Name) and node.func.id in ("exec", "eval"):
-                    errors.append(f"[unsafe-exec] {rel}:{node.lineno} calls `{node.func.id}()`")
-                # Ban subprocess(..., shell=True)
-                for kw in node.keywords:
-                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                        errors.append(f"[shell-injection] {rel}:{node.lineno} passes `shell=True`")
-                    if kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
-                        errors.append(f"[tls-bypass] {rel}:{node.lineno} disables TLS verification (`verify=False`)")
-                # Ban pickle.load / pickle.loads / _create_unverified_context
-                if isinstance(node.func, ast.Attribute):
-                    if node.func.attr in ("loads", "load") and isinstance(node.func.value, ast.Name) and node.func.value.id == "pickle":
-                        errors.append(f"[unsafe-deser] {rel}:{node.lineno} uses `pickle.{node.func.attr}()`")
-                    if node.func.attr == "_create_unverified_context":
-                        errors.append(f"[tls-bypass] {rel}:{node.lineno} uses `_create_unverified_context`")
+        for lineno, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if line.strip().startswith("//"):
+                continue
+            for label, pat in BANNED_GO_PATTERNS:
+                if pat.search(line):
+                    errors.append(f"[{label}] {rel}:{lineno} matches a banned Go primitive")
 
 
 def _check_frontend(files: list[Path], errors: list[str]) -> None:
@@ -152,7 +147,7 @@ def main() -> int:
     errors: list[str] = []
 
     _check_zero_eval(errors)
-    _check_python_ast(files, errors)
+    _check_go(files, errors)
     _check_frontend(files, errors)
     _check_secrets(files, errors)
 

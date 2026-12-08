@@ -15,44 +15,42 @@ concurrency:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
-  security-invariants:
-    name: Security Invariants & Regression Suite
+  go-security:
+    name: Zero-Eval Gate, Static Analysis & govulncheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: go.sum
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
 
-      - name: Install test deps
-        run: pip install -r requirements-dev.txt
-
-      - name: Run repository security invariants gate
+      # Standard library only: zero page-JS in browser automation, banned Go primitives,
+      # frontend XSS invariants, secret patterns.
+      - name: Repository security invariants gate
         run: python scripts/security_gate.py
 
-      - name: Run security regression tests
-        run: python -m pytest -v tests/test_security.py
+      # Correctness checks only (SA*). SA1019 (deprecated playwright-go APIs the adapter still
+      # needs) and SA6005 (EqualFold style) are excluded; style checks (ST*) are not run because
+      # error texts intentionally mirror the former Python messages.
+      - name: staticcheck (SA checks)
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@latest
+          staticcheck -tags "$(tr -d '\n' < build-tags.txt)" -checks 'SA*,-SA1019,-SA6005' ./...
 
-  sast-bandit:
-    name: Python SAST (Bandit)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Bandit
-        run: pip install "bandit[toml]>=1.7.9"
-
-      - name: Scan Python sources for Medium/High security issues
-        run: bandit -c pyproject.toml -r backend tools -ll -ii
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck -tags "$(tr -d '\n' < build-tags.txt)" ./...
 
   secret-scan:
     name: Secret Scan (Gitleaks)
@@ -68,19 +66,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   sca-dependencies:
-    name: Dependency Vulnerability Audit (SCA)
+    name: Frontend Dependency Audit (npm audit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-
-      - name: Audit Python runtime dependencies (pip-audit)
-        run: |
-          pip install "pip-audit>=2.7.3"
-          pip-audit -r requirements.txt
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:

@@ -2,13 +2,17 @@
 * @genguzzz
 
 # Security-critical modules require explicit owner review
-/backend/server.py @genguzzz
-/backend/store.py @genguzzz
-/backend/cards.py @genguzzz
-/backend/resources.py @genguzzz
-/backend/live_debugger.py @genguzzz
-/backend/config.py @genguzzz
-/backend/privacy.py @genguzzz
+/internal/server/ @genguzzz
+/internal/store/ @genguzzz
+/internal/cards/ @genguzzz
+/internal/resources/ @genguzzz
+/internal/config/ @genguzzz
+/internal/privacy/ @genguzzz
+/internal/browser/debugcli/ @genguzzz
+/internal/browser/debug.go @genguzzz
+/internal/browser/dom/debugeval/ @genguzzz
+/go.mod @genguzzz
+/go.sum @genguzzz
 /Dockerfile @genguzzz
 /deploy/ @genguzzz
 /.github/ @genguzzz

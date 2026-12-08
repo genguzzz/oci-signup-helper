@@ -1,11 +1,15 @@
 version: 2
 updates:
-  - package-ecosystem: "pip"
+  - package-ecosystem: "gomod"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-    labels: ["dependencies", "python"]
+    labels: ["dependencies", "go"]
+    ignore:
+      # Must share major.minor with the patchright driver in pw-driver-version.txt; bump both together.
+      - dependency-name: "github.com/playwright-community/playwright-go"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "chore(deps)"
 

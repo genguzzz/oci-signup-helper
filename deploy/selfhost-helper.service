@@ -8,14 +8,17 @@ Type=simple
 User=selfhost
 Group=selfhost
 EnvironmentFile=/etc/selfhost-helper/assist.env
-ExecStart=/opt/selfhost-helper/venv/bin/python -m backend
-WorkingDirectory=/opt/selfhost-helper/app
+# Single static binary (release archive or scripts/deploy_go.sh --build-only output).
+ExecStart=/opt/selfhost-helper/bin/oci-signup-helper
+WorkingDirectory=/var/lib/selfhost
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
+# SELFHOST_DATA_DIR: vault, cards, runs, screenshots, the browser driver (pw-driver/) and TMPDIR.
 ReadWritePaths=/var/lib/selfhost /tmp
+Environment=SELFHOST_DATA_DIR=/var/lib/selfhost
 PrivateTmp=false
 Environment=HOME=/var/lib/selfhost
 Environment=TMPDIR=/var/lib/selfhost/tmp

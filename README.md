@@ -89,7 +89,6 @@ The `CAPTCHA_*` values are only defaults: **Settings → 验证码求解** edits
 | `CAPTCHA_MAX_ROUNDS` | `5` | Max hCaptcha challenge boards/retries per solve cycle |
 | `SELFHOST_BROWSER_PROXY_URL` | `socks5://127.0.0.1:10808` | Default per-task browser proxy (empty for direct) |
 | `SELFHOST_PROXY_PRESETS` | *(generic defaults)* | Optional custom presets: `Label=url;Label2=url2` or JSON array |
-| `SELFHOST_SINGBOX_BIN` | *(PATH, then `<data>/bin/sing-box`)* | sing-box binary for the proxy pool (bundled in the Docker image) |
 | `SELFHOST_SINGBOX_PORT_BASE` | `21000` | First loopback port for proxy-pool inbounds; each node keeps its port across restarts |
 | `SELFHOST_DISPLAY_MODE` | `session` when Xvnc (or Xvfb + x11vnc) and noVNC are installed | `session`: each browser session gets a private Xvnc display (Xvfb + x11vnc when Xvnc is missing) on unix sockets, bridged by the panel at `/novnc/websockify/<task>` (no VNC ports, no shared display). `shared`: legacy single display below |
 | `SELFHOST_OPERATOR_IDLE_MINUTES` | `30` | Release a session waiting for the operator after this long without control actions or keyboard/mouse input in the live view (`0` disables) |
@@ -125,7 +124,7 @@ docker exec oci-signup-helper oci-signup-helper debug sessions
 ## Security & Governance
 
 - See [`SECURITY.md`](SECURITY.md) for the full threat model, vulnerability reporting process, and CI security gates (CodeQL, the secret gate, `npm audit`, Trivy, and Go tests).
-- See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) for coding standards, git hooks, Conventional Commits, and pull request review bot rules.
+- See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) for coding standards, git hooks, and Conventional Commits.
 
 ---
 

@@ -648,7 +648,7 @@ export interface EmailPayload {
 
 // ---- 系统状态（GET /api/system）----
 
-export type ProcessCategory = 'panel' | 'browser' | 'driver' | 'xvfb' | 'vnc' | 'singbox' | 'other'
+export type ProcessCategory = 'panel' | 'browser' | 'driver' | 'xvfb' | 'vnc' | 'other'
 
 export interface SystemProcess {
   pid: number
