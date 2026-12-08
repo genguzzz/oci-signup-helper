@@ -28,6 +28,7 @@ const (
 	PollInterval     = 2 * time.Second
 	PingInterval     = 30 * time.Second
 	ClientIdleWindow = 75 * time.Second // the browser answers our pings; silence this long = gone
+	VNCWriteTimeout  = 5 * time.Second
 
 	OpCont   = 0x0
 	OpText   = 0x1
@@ -209,7 +210,7 @@ func Relay(client net.Conn, reader *bufio.Reader, vnc net.Conn, onInput func(), 
 			if len(payload) > 0 && (payload[0] == RFBKeyEvent || payload[0] == RFBPointerEvent) && onInput != nil {
 				onInput()
 			}
-			_ = vnc.SetWriteDeadline(time.Time{})
+			_ = vnc.SetWriteDeadline(time.Now().Add(VNCWriteTimeout)) // a wedged VNC server must not hang the bridge
 			if _, err := vnc.Write(payload); err != nil {
 				break
 			}
