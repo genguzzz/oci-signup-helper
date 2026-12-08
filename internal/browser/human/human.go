@@ -547,6 +547,10 @@ func (h *Input) TypeText(page dom.Page, loc dom.Locator, value string, o TypeOpt
 			}
 		}
 	}
+	if h.Debug != nil {
+		// Length and mode only: the value may be a password or card number.
+		h.Debug(fmt.Sprintf("type: %d chars mode=%s field=%t", len([]rune(value)), mode, loc != nil))
+	}
 	delays := KeystrokeDelaysMs(value, base, mode)
 	kb := keyboardOf(page)
 	typer, hasType := kb.(dom.KeyTyper)

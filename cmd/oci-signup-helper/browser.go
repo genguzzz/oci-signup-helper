@@ -105,6 +105,8 @@ func newBrowserManager(cfg *config.Config, st *store.Store, eng *engine.Engine) 
 	o.DataDir = cfg.DataDir
 	o.ScreenshotsDir = filepath.Join(cfg.DataDir, "screenshots")
 	o.OnState = eng.OnBrowserState
+	// Debug action lines go to the live view (SSE) only, never through the persisting listener.
+	o.OnLiveState = func(st browserapi.State) { eng.Bus.Publish("browser", browserapi.StateMap(st)) }
 	o.Bridge = bridge
 	o.Solver = solver
 	if mailLocator != nil {

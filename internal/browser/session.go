@@ -346,6 +346,10 @@ type SessionConfig struct {
 	// ProbeExitIP looks up the exit IP through proxyURL ("" = direct); returns
 	// proxy_pool.probe_proxy's dict (keys ok, timezone, ...).
 	ProbeExitIP func(proxyURL string, timeoutSeconds int) map[string]any
+
+	// OnLiveState receives snapshots for the live view only (debug action lines): the listener
+	// must publish them without persisting. Nil = debug lines ride on the next OnState.
+	OnLiveState browserapi.StateListener
 }
 
 // DefaultSessionConfig returns the Python FormSession defaults.
@@ -377,6 +381,7 @@ type Session struct {
 	screenshotPath string
 	onEvent        func(level, message string)
 	onState        browserapi.StateListener
+	onLiveState    browserapi.StateListener
 	bridge         CaptchaBridge
 	solver         CaptchaSolver
 	mail           browserapi.MailLocator
@@ -449,6 +454,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 		screenshotPath:    c.ScreenshotPath,
 		onEvent:           c.OnEvent,
 		onState:           c.OnState,
+		onLiveState:       c.OnLiveState,
 		bridge:            c.Bridge,
 		solver:            c.Solver,
 		mail:              c.Mail,
@@ -513,6 +519,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
 	// Verbose per-action log (every scroll / click / type) to the process log (console), always on;
 	// filter at the log platform if needed.
+	// Debug lines reach the panel's live view but never trigger a state save on their own.
 	s.human.Debug = func(m string) { s.emit("debug", "act "+m) }
 	if c.Headless {
 		s.human.ViewportWidth, s.human.ViewportHeight = 1280, 900 // the emulated headless viewport
@@ -724,7 +731,27 @@ func (s *Session) emitFull(level, message string, stage *string, shotID string) 
 			s.onEvent(lvl, message)
 		}()
 	}
+	if lvl == "debug" {
+		// Per-action debug lines are frequent: publish them to the live view only. A full state
+		// notification persists the task (encrypted save), which is far too costly per click.
+		s.notifyLive()
+		return
+	}
 	s.notifyState()
+}
+
+// notifyLive pushes a snapshot to the live-only listener (no persistence).
+func (s *Session) notifyLive() {
+	if s.onLiveState == nil {
+		return
+	}
+	snap := s.Snapshot()
+	defer func() {
+		if r := recover(); r != nil {
+			browserLog.Debug("on_live_state callback failed", "err", r)
+		}
+	}()
+	s.onLiveState(snap)
 }
 
 // set applies fn to the state under the lock (Python _set(**kw)).
