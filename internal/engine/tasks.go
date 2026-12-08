@@ -12,6 +12,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/scheduler"
 )
 
@@ -36,9 +37,9 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	}
 	var presetID string
 	if v, ok := raw["preset_id"]; ok {
-		presetID = Str(v)
+		presetID = jsonval.String(v)
 	} else if existing != nil {
-		presetID = S(existing["preset_id"])
+		presetID = jsonval.String(existing["preset_id"])
 	}
 	presetID = strings.TrimSpace(presetID)
 
@@ -65,10 +66,10 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	profile := M{}
 	for _, key := range ProfileFields {
 		var val string
-		if v, ok := srcProfile[key]; ok && v != nil && (existing != nil || presetDefaults == nil || strings.TrimSpace(Str(v)) != "") {
-			val = strings.TrimSpace(Str(v))
+		if v, ok := srcProfile[key]; ok && v != nil && (existing != nil || presetDefaults == nil || strings.TrimSpace(jsonval.String(v)) != "") {
+			val = strings.TrimSpace(jsonval.String(v))
 		} else {
-			val = strings.TrimSpace(S(prevProfile[key]))
+			val = strings.TrimSpace(jsonval.String(prevProfile[key]))
 		}
 		profile[key] = val
 	}
@@ -93,7 +94,7 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	// (see internal/browser buildFingerprint). An explicit value still wins.
 	var missing []string
 	for _, k := range RequiredFields {
-		if !Truthy(profile[k]) {
+		if !jsonval.Bool(profile[k]) {
 			missing = append(missing, k)
 		}
 	}
@@ -111,11 +112,11 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	var cardID string
 	switch {
 	case has(raw, "card_id"):
-		cardID = strings.TrimSpace(S(raw["card_id"]))
+		cardID = strings.TrimSpace(jsonval.String(raw["card_id"]))
 	case existing != nil:
-		cardID = strings.TrimSpace(S(existing["card_id"]))
+		cardID = strings.TrimSpace(jsonval.String(existing["card_id"]))
 	case presetDefaults != nil:
-		cardID = strings.TrimSpace(S(presetDefaults["card_id"]))
+		cardID = strings.TrimSpace(jsonval.String(presetDefaults["card_id"]))
 	}
 	if cardID != "" && e.Cards.GetPublic(cardID) == nil {
 		return nil, &ValidationError{"selected payment card does not exist: " + cardID}
@@ -124,15 +125,15 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	var proxyURL string
 	switch {
 	case has(raw, "proxy_url"):
-		u, err := config.ValidateLoopbackProxyURL(S(raw["proxy_url"]), true, e.Cfg.AllowNonLocal)
+		u, err := config.ValidateLoopbackProxyURL(jsonval.String(raw["proxy_url"]), true, e.Cfg.AllowNonLocal)
 		if err != nil {
 			return nil, &ValidationError{err.Error()}
 		}
 		proxyURL = u
 	case existing != nil:
-		proxyURL = S(existing["proxy_url"])
+		proxyURL = jsonval.String(existing["proxy_url"])
 	case presetDefaults != nil:
-		proxyURL = S(presetDefaults["proxy_url"])
+		proxyURL = jsonval.String(presetDefaults["proxy_url"])
 	default:
 		proxyURL = e.Cfg.BrowserProxyURL
 	}
@@ -159,7 +160,7 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 		if sv, ok := srcOpts[k]; ok {
 			v = sv
 		}
-		options[k] = Truthy(v)
+		options[k] = jsonval.Bool(v)
 	}
 
 	var schedule M
@@ -181,17 +182,17 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 
 	var name string
 	switch {
-	case has(raw, "name") && strings.TrimSpace(S(raw["name"])) != "":
-		name = strings.TrimSpace(Str(raw["name"]))
-	case existing != nil && strings.TrimSpace(S(existing["name"])) != "":
-		name = strings.TrimSpace(Str(existing["name"]))
-	case presetDefaults != nil && strings.TrimSpace(S(presetDefaults["name"])) != "":
-		name = strings.TrimSpace(Str(presetDefaults["name"]))
+	case has(raw, "name") && strings.TrimSpace(jsonval.String(raw["name"])) != "":
+		name = strings.TrimSpace(jsonval.String(raw["name"]))
+	case existing != nil && strings.TrimSpace(jsonval.String(existing["name"])) != "":
+		name = strings.TrimSpace(jsonval.String(existing["name"]))
+	case presetDefaults != nil && strings.TrimSpace(jsonval.String(presetDefaults["name"])) != "":
+		name = strings.TrimSpace(jsonval.String(presetDefaults["name"]))
 	default:
 		name = fmt.Sprintf("%s (%s)", profile["account_name"], profile["home_region"])
 	}
 	return &sanitized{
-		name: truncRunes(name, 100), profile: profile, cardID: cardID, proxyURL: proxyURL,
+		name: jsonval.TruncRunes(name, 100), profile: profile, cardID: cardID, proxyURL: proxyURL,
 		options: options, presetID: presetID, schedule: schedule,
 	}, nil
 }
@@ -205,7 +206,7 @@ func copyList(v any) []any {
 
 func (e *Engine) taskView(task M) M {
 	out := CopyMap(task)
-	cid := S(out["card_id"])
+	cid := jsonval.String(out["card_id"])
 	out["card_summary"] = e.cardSummary(cid)
 	out["profile"] = CopyMap(AsMap(task["profile"]))
 	out["options"] = CopyMap(AsMap(task["options"]))
@@ -224,7 +225,7 @@ func (e *Engine) taskView(task M) M {
 	out["tags"] = tagsAny(NormalizeTags(task["tags"]))
 	brand := ""
 	if c, ok := out["card_summary"].(M); ok {
-		brand = S(c["brand"])
+		brand = jsonval.String(c["brand"])
 	}
 	facets := RunMeta(task, brand)
 	f := M{}
@@ -240,7 +241,9 @@ func (e *Engine) ListTasks() ([]M, error) {
 	defer e.mu.Unlock()
 	ordered := e.tasksInOrderUnlocked()
 	// Newest first; equal created_at keeps the id order (Python: stable sort, reverse=True).
-	sort.SliceStable(ordered, func(i, j int) bool { return S(ordered[i]["created_at"]) > S(ordered[j]["created_at"]) })
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return jsonval.String(ordered[i]["created_at"]) > jsonval.String(ordered[j]["created_at"])
+	})
 	out := make([]M, 0, len(ordered))
 	for _, t := range ordered {
 		out = append(out, e.taskView(t))
@@ -265,7 +268,7 @@ func (e *Engine) ListRunHistory() ([]M, error) {
 	var live []M
 	for _, t := range e.tasksInOrderUnlocked() {
 		for _, r := range AsList(t["runs"]) {
-			if rm := AsMap(r); rm != nil && Truthy(rm["run_id"]) {
+			if rm := AsMap(r); rm != nil && jsonval.Bool(rm["run_id"]) {
 				live = append(live, SummarizeRun(rm, t))
 			}
 		}
@@ -286,7 +289,7 @@ func (e *Engine) GetTaskRun(taskID, runID string) (M, error) {
 		if rm := AsMap(r); rm != nil && rm["run_id"] == runID {
 			out := CopyMap(rm)
 			out["task_id"] = taskID
-			out["task_name"] = S(t["name"])
+			out["task_name"] = jsonval.String(t["name"])
 			return out, nil
 		}
 	}
@@ -312,7 +315,7 @@ func (e *Engine) CreateTask(payload M) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := UtcISO()
+	now := jsonval.NowISO()
 	var tags any
 	if payload != nil {
 		tags = payload["tags"]
@@ -348,7 +351,7 @@ func (e *Engine) UpdateTask(taskID string, payload M) (M, error) {
 		e.mu.Unlock()
 		return nil, &NotFoundError{"task not found: " + taskID}
 	}
-	if st := S(existing["status"]); st == "starting" || st == "running" {
+	if st := jsonval.String(existing["status"]); st == "starting" || st == "running" {
 		e.mu.Unlock()
 		return nil, &ConflictError{"Task is currently running; stop it before editing"}
 	}
@@ -367,7 +370,7 @@ func (e *Engine) UpdateTask(taskID string, payload M) (M, error) {
 	existing["proxy_url"] = s.proxyURL
 	existing["options"] = s.options
 	existing["schedule"] = s.schedule
-	existing["updated_at"] = UtcISO()
+	existing["updated_at"] = jsonval.NowISO()
 	err = e.saveState()
 	view := e.taskView(existing)
 	e.mu.Unlock()
@@ -395,8 +398,8 @@ func (e *Engine) UpdateTaskSchedule(taskID string, schedulePayload any) (M, erro
 		return nil, err
 	}
 	task["schedule"] = sched
-	task["updated_at"] = UtcISO()
-	if !Truthy(sched["enabled"]) && containsStr(e.queue, taskID) {
+	task["updated_at"] = jsonval.NowISO()
+	if !jsonval.Bool(sched["enabled"]) && containsStr(e.queue, taskID) {
 		e.queue = removeStr(e.queue, taskID)
 		if task["status"] == "queued" {
 			task["status"] = "draft"
@@ -404,7 +407,7 @@ func (e *Engine) UpdateTaskSchedule(taskID string, schedulePayload any) (M, erro
 		}
 	}
 	err = e.saveState()
-	name := S(task["name"])
+	name := jsonval.String(task["name"])
 	if name == "" {
 		name = taskID
 	}
@@ -413,7 +416,7 @@ func (e *Engine) UpdateTaskSchedule(taskID string, schedulePayload any) (M, erro
 	if err != nil {
 		return nil, err
 	}
-	e.recordEvent("schedule_updated", fmt.Sprintf("Updated schedule for %s: mode=%s enabled=%s", name, Str(sched["mode"]), Str(sched["enabled"])), taskID, "info")
+	e.recordEvent("schedule_updated", fmt.Sprintf("Updated schedule for %s: mode=%s enabled=%s", name, jsonval.String(sched["mode"]), jsonval.String(sched["enabled"])), taskID, "info")
 	e.publishState()
 	return view, nil
 }
@@ -426,7 +429,7 @@ func (e *Engine) CloneTask(taskID string) (M, error) {
 		return nil, &NotFoundError{"task not found: " + taskID}
 	}
 	payload := M{
-		"name":      fmt.Sprintf("%s (Copy)", Str(src["name"])),
+		"name":      fmt.Sprintf("%s (Copy)", jsonval.String(src["name"])),
 		"tags":      copyList(src["tags"]),
 		"preset_id": getOr(src, "preset_id", ""),
 		"profile":   CopyMap(AsMap(src["profile"])),
@@ -447,12 +450,12 @@ func (e *Engine) TaskToPreset(taskID, name, description string, extractResources
 		return nil, &NotFoundError{"task not found: " + taskID}
 	}
 	profile := CopyMap(AsMap(task["profile"]))
-	cardID := S(task["card_id"])
-	proxyURL := S(task["proxy_url"])
+	cardID := jsonval.String(task["card_id"])
+	proxyURL := jsonval.String(task["proxy_url"])
 	options := CopyMap(AsMap(task["options"]))
 	presetName := strings.TrimSpace(name)
 	if presetName == "" {
-		presetName = fmt.Sprintf("%s Preset", Str(getOr(task, "name", "Preset")))
+		presetName = fmt.Sprintf("%s Preset", jsonval.String(getOr(task, "name", "Preset")))
 	}
 	presetDesc := strings.TrimSpace(description)
 	e.mu.Unlock()
@@ -557,7 +560,7 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 		return nil, &ConflictError{fmt.Sprintf("Maximum concurrent browser sessions (%d) reached; stop a session before starting a new task", maxConc)}
 	}
 	var cardSecret M
-	cid := S(task["card_id"])
+	cid := jsonval.String(task["card_id"])
 	if cid != "" {
 		cardSecret = e.Cards.GetSecret(cid)
 		if cardSecret == nil {
@@ -568,8 +571,8 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 	e.queue = removeStr(e.queue, taskID)
 	e.starting[taskID] = true
 
-	nowT := nowFunc()
-	now := PyISO(nowT)
+	nowT := time.Now().UTC()
+	now := jsonval.FormatISO(nowT)
 	runID := fmt.Sprintf("run-%s-%s", nowT.Format("20060102-150405"), TokenHex(3))
 	effective := stageClean
 	if effective == "" {
@@ -577,7 +580,7 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 	}
 	brand := ""
 	if cardSecret != nil {
-		brand = S(cardSecret["brand"])
+		brand = jsonval.String(cardSecret["brand"])
 	}
 	run := M{
 		"run_id": runID, "task_id": taskID, "trigger": trigger, "start_stage": effective,
@@ -608,14 +611,14 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 
 	profile := browserapi.Profile{}
 	for k, v := range AsMap(task["profile"]) {
-		profile[k] = S(v)
+		profile[k] = jsonval.String(v)
 	}
 	opts := browserapi.Options{}
 	for k, v := range AsMap(task["options"]) {
 		opts[k] = v
 	}
-	proxyURL := S(task["proxy_url"])
-	taskName := Str(task["name"])
+	proxyURL := jsonval.String(task["proxy_url"])
+	taskName := jsonval.String(task["name"])
 	e.mu.Unlock()
 
 	suffix := ""
@@ -657,7 +660,7 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 }
 
 func (e *Engine) failStart(taskID, runID string, exc error) {
-	now := UtcISO()
+	now := jsonval.NowISO()
 	message := fmt.Sprintf("Browser start failed: %s", exc)
 	e.mu.Lock()
 	task, ok := e.tasks[taskID]
@@ -679,7 +682,7 @@ func (e *Engine) failStart(taskID, runID string, exc error) {
 		}
 	}
 	_ = e.mustSave()
-	name := S(task["name"])
+	name := jsonval.String(task["name"])
 	if name == "" {
 		name = taskID
 	}
@@ -706,15 +709,15 @@ func (e *Engine) StopTask(taskID string) (M, error) {
 	stoppedName := ""
 	e.mu.Lock()
 	if task, ok := e.tasks[taskID]; ok {
-		st := S(task["status"])
+		st := jsonval.String(task["status"])
 		if st != "completed" && st != "failed" {
 			if st != "stopped" {
-				stoppedName = S(task["name"])
+				stoppedName = jsonval.String(task["name"])
 				if stoppedName == "" {
 					stoppedName = taskID
 				}
 			}
-			now := UtcISO()
+			now := jsonval.NowISO()
 			task["status"] = "stopped"
 			task["detail"] = "Stopped manually"
 			task["blocker"] = nil
@@ -725,7 +728,7 @@ func (e *Engine) StopTask(taskID string) (M, error) {
 					run["status"] = "stopped"
 					run["detail"] = "Stopped manually"
 					run["blocker"] = nil
-					if !Truthy(run["finished_at"]) {
+					if !jsonval.Bool(run["finished_at"]) {
 						run["finished_at"] = now
 					}
 				}
@@ -754,7 +757,7 @@ func (e *Engine) requireLiveSession(taskID string, allowTerminal bool) (M, error
 		return nil, &NotFoundError{"task not found: " + taskID}
 	}
 	snap := e.sessionSnapshot(taskID)
-	tid, status := S(snap["task_id"]), S(snap["status"])
+	tid, status := jsonval.String(snap["task_id"]), jsonval.String(snap["status"])
 	if allowTerminal {
 		if tid != taskID || status == "" || status == "idle" || status == "closed" {
 			return nil, &ConflictError{"No live browser session exists for this task"}
@@ -771,7 +774,7 @@ func (e *Engine) syncIfReturned(st browserapi.State, taskID string) {
 	}
 	e.mu.Lock()
 	task, ok := e.tasks[taskID]
-	needs := ok && (S(task["status"]) != st.Status || S(task["detail"]) != st.Detail || S(task["current_stage"]) != st.CurrentStage)
+	needs := ok && (jsonval.String(task["status"]) != st.Status || jsonval.String(task["detail"]) != st.Detail || jsonval.String(task["current_stage"]) != st.CurrentStage)
 	e.mu.Unlock()
 	if needs {
 		e.OnBrowserState(st)
@@ -826,7 +829,7 @@ func (e *Engine) RetryTaskStage(taskID, stageID string) (M, error) {
 	}
 	snap := e.sessionSnapshot(taskID)
 	live := map[string]bool{"starting": true, "running": true, "paused": true, "awaiting_human": true, "completed": true, "failed": true, "error": true}
-	if S(snap["task_id"]) == taskID && live[S(snap["status"])] {
+	if jsonval.String(snap["task_id"]) == taskID && live[jsonval.String(snap["status"])] {
 		st, err := e.browser.RetryStage(taskID, stageClean)
 		if err != nil {
 			return nil, err
@@ -834,7 +837,7 @@ func (e *Engine) RetryTaskStage(taskID, stageID string) (M, error) {
 		e.syncIfReturned(st, taskID)
 		label := stageClean
 		if label == "" {
-			label = S(snap["current_stage"])
+			label = jsonval.String(snap["current_stage"])
 		}
 		if label == "" {
 			label = "current stage"
@@ -869,7 +872,7 @@ func (e *Engine) SkipTaskStage(taskID, stageID string) (M, error) {
 	e.syncIfReturned(st, taskID)
 	label := stageClean
 	if label == "" {
-		label = S(snap["current_stage"])
+		label = jsonval.String(snap["current_stage"])
 	}
 	if label == "" {
 		label = "current stage"

@@ -1,8 +1,8 @@
-// Package scheduler is backend/scheduler.py: task schedule validation and next-run calculation
-// (manual, once, interval, daily, cron). All stored timestamps are ISO-8601 UTC ("...Z").
+// Package scheduler handles task schedule validation and next-run calculation
+// (manual, once, interval, daily, cron). Timestamps use the jsonval ISO format.
 //
-// Schedules are map[string]any with exactly the Python dict keys, because they are stored in
-// tasks.enc and returned to the SPA. A Python None is a nil value in the map.
+// Schedules are map[string]any with fixed JSON keys, because they are stored in
+// tasks.enc and returned to the SPA. A JSON null is a nil value in the map.
 package scheduler
 
 import (
@@ -11,7 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
+
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 // ValidModes is VALID_MODES.
@@ -24,13 +25,15 @@ func (e *ScheduleError) Error() string { return e.Msg }
 
 func schedErr(format string, a ...any) error { return &ScheduleError{fmt.Sprintf(format, a...)} }
 
-// fieldInt is int(value) for schedule field name. Python let int()'s ValueError escape, which
-// the panel reported as HTTP 500; a non-integer field is a bad schedule, so it is a ScheduleError
-// (HTTP 400) carrying int()'s message.
-func fieldInt(name string, v any) (int, error) {
-	n, err := pyInt(v)
+// fieldInt reads integer schedule field name; a missing or empty value is def. A non-integer is a
+// ScheduleError (HTTP 400).
+func fieldInt(name string, v any, def int) (int, error) {
+	if !jsonval.Bool(v) {
+		return def, nil
+	}
+	n, err := jsonval.Int(v)
 	if err != nil {
-		return 0, schedErr("%s must be an integer: %s", name, err)
+		return 0, schedErr("%s must be an integer", name)
 	}
 	return n, nil
 }
@@ -38,42 +41,48 @@ func fieldInt(name string, v any) (int, error) {
 // UtcNow is utc_now().
 func UtcNow() time.Time { return time.Now().UTC() }
 
-// ToUTCISO is to_utc_iso for a non-None datetime: second precision with a "Z" suffix.
-func ToUTCISO(t time.Time) string {
-	return t.UTC().Truncate(time.Second).Format("2006-01-02T15:04:05") + "Z"
-}
+// toISO formats a schedule time (whole seconds) in the stored timestamp format.
+func toISO(t time.Time) string { return jsonval.FormatISO(t.Truncate(time.Second)) }
 
-// isoOrNil returns ToUTCISO(t) or nil for the zero time (Python None).
-func isoOrNil(t time.Time, ok bool) any {
-	if !ok {
-		return nil
-	}
-	return ToUTCISO(t)
-}
-
-// ParseISOUTC is parse_iso_utc: ok=false for an empty input (Python None).
-func ParseISOUTC(raw string) (t time.Time, ok bool, err error) {
-	s := strings.TrimFunc(raw, unicode.IsSpace)
-	if s == "" {
-		return time.Time{}, false, nil
-	}
-	if strings.HasSuffix(s, "Z") {
-		s = s[:len(s)-1] + "+00:00"
-	}
-	dt, _, perr := pyFromISOFormat(s)
-	if perr != nil {
-		return time.Time{}, false, schedErr("invalid ISO datetime: %s", pyRepr(raw))
-	}
-	// naive datetimes are taken as UTC (pyFromISOFormat already returns UTC for them)
-	return dt.UTC(), true, nil
-}
-
-// parseISOValue is parse_iso_utc(value) for an arbitrary stored value (None -> not ok).
+// parseISOValue parses a stored or submitted timestamp; ok=false when v is empty.
 func parseISOValue(v any) (time.Time, bool, error) {
-	if !truthy(v) {
+	raw := jsonval.String(v)
+	if jsonval.Strip(raw) == "" {
 		return time.Time{}, false, nil
 	}
-	return ParseISOUTC(pyStr(v))
+	t, ok := jsonval.ParseISO(raw)
+	if !ok {
+		return time.Time{}, false, schedErr("invalid ISO datetime: %q", raw)
+	}
+	return t, true, nil
+}
+
+// prevRunAt is the stored run_at normalized like a submitted one (nil when unset or invalid).
+func prevRunAt(base map[string]any) any {
+	if t, ok, err := parseISOValue(base["run_at"]); err == nil && ok {
+		return toISO(t)
+	}
+	return nil
+}
+
+// get returns m[key], or def when the key is absent.
+func get(m map[string]any, key string, def any) any {
+	if v, ok := m[key]; ok {
+		return v
+	}
+	return def
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // DefaultSchedule is default_schedule().
@@ -102,22 +111,20 @@ func parseCronInt(s string) int {
 	return n
 }
 
-func pyIsDigit(s string) bool { return isDigits(s) }
-
 func parseCronField(expr string, lo, hi int, dow bool) (map[int]bool, error) {
 	values := map[int]bool{}
 	for _, part := range strings.Split(expr, ",") {
-		part = strings.TrimFunc(part, unicode.IsSpace)
+		part = jsonval.Strip(part)
 		if part == "" {
-			return nil, schedErr("empty cron segment in %s", pyRepr(expr))
+			return nil, schedErr("empty cron segment in %q", expr)
 		}
 		step := 1
 		base := part
 		if i := strings.Index(part, "/"); i >= 0 {
 			stepS := part[i+1:]
 			base = part[:i]
-			if !pyIsDigit(stepS) || parseCronInt(stepS) <= 0 {
-				return nil, schedErr("invalid cron step in %s", pyRepr(part))
+			if !isDigits(stepS) || parseCronInt(stepS) <= 0 {
+				return nil, schedErr("invalid cron step in %q", part)
 			}
 			step = parseCronInt(stepS)
 		}
@@ -131,19 +138,19 @@ func parseCronField(expr string, lo, hi int, dow bool) (map[int]bool, error) {
 		case strings.Contains(base, "-"):
 			i := strings.Index(base, "-")
 			a, b := base[:i], base[i+1:]
-			if !(pyIsDigit(a) && pyIsDigit(b)) {
-				return nil, schedErr("invalid cron range in %s", pyRepr(part))
+			if !(isDigits(a) && isDigits(b)) {
+				return nil, schedErr("invalid cron range in %q", part)
 			}
 			start, end = parseCronInt(a), parseCronInt(b)
 		default:
-			if !pyIsDigit(base) {
-				return nil, schedErr("invalid cron token %s", pyRepr(part))
+			if !isDigits(base) {
+				return nil, schedErr("invalid cron token %q", part)
 			}
 			start = parseCronInt(base)
 			end = start
 		}
 		if start < lo || end > hi || start > end {
-			return nil, schedErr("cron value out of range (%d-%d) in %s", lo, hi, pyRepr(part))
+			return nil, schedErr("cron value out of range (%d-%d) in %q", lo, hi, part)
 		}
 		for v := start; v <= end; v += step {
 			if dow && v == 7 {
@@ -157,7 +164,7 @@ func parseCronField(expr string, lo, hi int, dow bool) (map[int]bool, error) {
 		}
 	}
 	if len(values) == 0 {
-		return nil, schedErr("cron field %s matched no values", pyRepr(expr))
+		return nil, schedErr("cron field %q matched no values", expr)
 	}
 	return values, nil
 }
@@ -239,18 +246,18 @@ func refNow(now time.Time) time.Time {
 // or nil (Python None).
 func ComputeNextRun(schedule map[string]any, now time.Time) (any, error) {
 	ref := refNow(now)
-	if !truthy(schedule["enabled"]) {
+	if !jsonval.Bool(schedule["enabled"]) {
 		return nil, nil
 	}
-	mode := strings.ToLower(pyStr(or(schedule["mode"], "manual")))
+	mode := strings.ToLower(jsonval.StringOr(schedule["mode"], "manual"))
 	if mode == "manual" {
 		return nil, nil
 	}
-	maxRuns, err := fieldInt("max_runs", or(schedule["max_runs"], 0))
+	maxRuns, err := fieldInt("max_runs", schedule["max_runs"], 0)
 	if err != nil {
 		return nil, err
 	}
-	runCount, err := fieldInt("run_count", or(schedule["run_count"], 0))
+	runCount, err := fieldInt("run_count", schedule["run_count"], 0)
 	if err != nil {
 		return nil, err
 	}
@@ -267,27 +274,27 @@ func ComputeNextRun(schedule map[string]any, now time.Time) (any, error) {
 		if !ok {
 			return nil, schedErr("run_at is required for one-time schedule")
 		}
-		if truthy(schedule["last_triggered_at"]) && runCount >= 1 {
+		if jsonval.Bool(schedule["last_triggered_at"]) && runCount >= 1 {
 			return nil, nil
 		}
-		return ToUTCISO(target), nil
+		return toISO(target), nil
 	case "interval":
-		mins, err := fieldInt("interval_minutes", or(schedule["interval_minutes"], 0))
+		mins, err := fieldInt("interval_minutes", schedule["interval_minutes"], 0)
 		if err != nil {
 			return nil, err
 		}
 		if mins < 1 || mins > 43200 {
 			return nil, schedErr("interval_minutes must be between 1 and 43200")
 		}
-		return ToUTCISO(ref.Add(time.Duration(mins) * time.Minute)), nil
+		return toISO(ref.Add(time.Duration(mins) * time.Minute)), nil
 	case "daily":
-		raw := strings.TrimFunc(pyStr(or(schedule["daily_time"], "")), unicode.IsSpace)
+		raw := jsonval.Strip(jsonval.StringOr(schedule["daily_time"], ""))
 		i := strings.Index(raw, ":")
 		if i < 0 {
 			return nil, schedErr("daily_time must be HH:MM (24h UTC)")
 		}
 		hS, mS := raw[:i], raw[i+1:]
-		if !(pyIsDigit(hS) && pyIsDigit(mS)) {
+		if !(isDigits(hS) && isDigits(mS)) {
 			return nil, schedErr("daily_time must be HH:MM (24h UTC)")
 		}
 		hh, mm := parseCronInt(hS), parseCronInt(mS)
@@ -298,9 +305,9 @@ func ComputeNextRun(schedule map[string]any, now time.Time) (any, error) {
 		if !cand.After(ref) {
 			cand = cand.AddDate(0, 0, 1)
 		}
-		return ToUTCISO(cand), nil
+		return toISO(cand), nil
 	case "cron":
-		expr := strings.TrimFunc(pyStr(or(schedule["cron"], "")), unicode.IsSpace)
+		expr := jsonval.Strip(jsonval.StringOr(schedule["cron"], ""))
 		if expr == "" {
 			return nil, schedErr("cron expression is required")
 		}
@@ -308,7 +315,7 @@ func ComputeNextRun(schedule map[string]any, now time.Time) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ToUTCISO(next), nil
+		return toISO(next), nil
 	}
 	return nil, schedErr("unsupported schedule mode: %s", mode)
 }
@@ -320,7 +327,7 @@ func NormalizeSchedule(raw any, existing map[string]any, now time.Time) (map[str
 	for k, v := range existing {
 		base[k] = v
 	}
-	if !truthy(raw) {
+	if !jsonval.Bool(raw) {
 		return base, nil
 	}
 	in, ok := raw.(map[string]any)
@@ -328,32 +335,30 @@ func NormalizeSchedule(raw any, existing map[string]any, now time.Time) (map[str
 		return nil, schedErr("schedule must be a JSON object")
 	}
 
-	mode := strings.ToLower(strings.TrimFunc(pyStr(or(get(in, "mode", base["mode"]), "manual")), unicode.IsSpace))
+	mode := strings.ToLower(jsonval.Strip(jsonval.StringOr(get(in, "mode", base["mode"]), "manual")))
 	if !ValidModes[mode] {
 		return nil, schedErr("invalid schedule mode: %s", mode)
 	}
 
-	enabled := truthy(get(in, "enabled", base["enabled"]))
+	enabled := jsonval.Bool(get(in, "enabled", base["enabled"]))
 	if mode == "manual" {
 		enabled = false
 	}
 
 	var runAt any
-	if runAtRaw := get(in, "run_at", base["run_at"]); truthy(runAtRaw) {
-		t, ok, err := ParseISOUTC(pyStr(runAtRaw))
-		if err != nil {
-			return nil, err
-		}
-		runAt = isoOrNil(t, ok)
+	if t, ok, err := parseISOValue(get(in, "run_at", base["run_at"])); err != nil {
+		return nil, err
+	} else if ok {
+		runAt = toISO(t)
 	}
 
-	intervalMinutes, err := fieldInt("interval_minutes", or(get(in, "interval_minutes", get(base, "interval_minutes", 60)), 60))
+	intervalMinutes, err := fieldInt("interval_minutes", get(in, "interval_minutes", get(base, "interval_minutes", 60)), 60)
 	if err != nil {
 		return nil, err
 	}
-	dailyTime := strings.TrimFunc(pyStr(or(get(in, "daily_time", get(base, "daily_time", "08:00")), "08:00")), unicode.IsSpace)
-	cron := strings.TrimFunc(pyStr(or(get(in, "cron", get(base, "cron", "")), "")), unicode.IsSpace)
-	maxRuns, err := fieldInt("max_runs", or(get(in, "max_runs", get(base, "max_runs", 0)), 0))
+	dailyTime := jsonval.Strip(jsonval.StringOr(get(in, "daily_time", get(base, "daily_time", "08:00")), "08:00"))
+	cron := jsonval.Strip(jsonval.StringOr(get(in, "cron", get(base, "cron", "")), ""))
+	maxRuns, err := fieldInt("max_runs", get(in, "max_runs", get(base, "max_runs", 0)), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -362,12 +367,12 @@ func NormalizeSchedule(raw any, existing map[string]any, now time.Time) (map[str
 	}
 
 	// Reset run_count if schedule config changed or user explicitly re-enabled a once schedule
-	runCount, err := fieldInt("run_count", or(base["run_count"], 0))
+	runCount, err := fieldInt("run_count", base["run_count"], 0)
 	if err != nil {
 		return nil, err
 	}
 	lastTriggeredAt := base["last_triggered_at"]
-	if mode == "once" && enabled && (!pyEqual(in["run_at"], base["run_at"]) || !truthy(base["enabled"])) {
+	if mode == "once" && enabled && (runAt != prevRunAt(base) || !jsonval.Bool(base["enabled"])) {
 		runCount = 0
 		lastTriggeredAt = nil
 	}
@@ -405,19 +410,14 @@ func NormalizeSchedule(raw any, existing map[string]any, now time.Time) (map[str
 
 // IsDue is is_due. A zero `now` means utc_now(). An unparsable next_run_at is a ScheduleError.
 func IsDue(schedule map[string]any, now time.Time) (bool, error) {
-	if len(schedule) == 0 || !truthy(schedule["enabled"]) {
+	if len(schedule) == 0 || !jsonval.Bool(schedule["enabled"]) {
 		return false, nil
 	}
-	nextRaw := schedule["next_run_at"]
-	if !truthy(nextRaw) {
-		return false, nil
-	}
-	ref := refNow(now)
-	target, ok, err := ParseISOUTC(pyStr(nextRaw))
+	target, ok, err := parseISOValue(schedule["next_run_at"])
 	if err != nil {
 		return false, err
 	}
-	return ok && !target.After(ref), nil
+	return ok && !target.After(refNow(now)), nil
 }
 
 // MarkTriggered is mark_triggered: returns an updated copy of the schedule.
@@ -427,16 +427,16 @@ func MarkTriggered(schedule map[string]any, now time.Time) (map[string]any, erro
 	for k, v := range schedule {
 		updated[k] = v
 	}
-	runCount, err := fieldInt("run_count", or(updated["run_count"], 0))
+	runCount, err := fieldInt("run_count", updated["run_count"], 0)
 	if err != nil {
 		return nil, err
 	}
 	runCount++
 	updated["run_count"] = runCount
-	updated["last_triggered_at"] = ToUTCISO(ref)
+	updated["last_triggered_at"] = toISO(ref)
 
-	mode := strings.ToLower(pyStr(or(updated["mode"], "manual")))
-	maxRuns, err := fieldInt("max_runs", or(updated["max_runs"], 0))
+	mode := strings.ToLower(jsonval.StringOr(updated["mode"], "manual"))
+	maxRuns, err := fieldInt("max_runs", updated["max_runs"], 0)
 	if err != nil {
 		return nil, err
 	}

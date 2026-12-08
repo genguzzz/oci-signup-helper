@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 // SessionEndStatuses (stage_state.SESSION_END_STATUSES).
@@ -26,12 +27,12 @@ func SettleStageStates(stageStates M, sessionStatus, finishedAt string) bool {
 			continue
 		}
 		st["status"] = final
-		if !Truthy(st["finished_at"]) {
+		if !jsonval.Bool(st["finished_at"]) {
 			st["finished_at"] = finishedAt
 		}
 		if final == "stopped" {
 			st["detail"] = "Stopped before the stage finished"
-		} else if !Truthy(st["detail"]) {
+		} else if !jsonval.Bool(st["detail"]) {
 			st["detail"] = "Session ended with an error"
 		}
 		changed = true

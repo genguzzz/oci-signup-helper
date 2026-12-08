@@ -12,6 +12,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/scheduler"
 	"github.com/genguzzz/oci-signup-helper/internal/store"
 	"github.com/genguzzz/oci-signup-helper/internal/version"
@@ -199,13 +200,13 @@ func (e *Engine) loadState() error {
 	dirty := false
 	for _, it := range AsList(raw["tasks"]) {
 		item := AsMap(it)
-		if item == nil || !Truthy(item["id"]) {
+		if item == nil || !jsonval.Bool(item["id"]) {
 			continue
 		}
 		if pid, ok := item["preset_id"]; !ok || pid == nil {
 			item["preset_id"] = ""
 		} else {
-			item["preset_id"] = Str(pid)
+			item["preset_id"] = jsonval.String(pid)
 		}
 		if rs := AsMap(item["schedule"]); rs != nil {
 			if s, err := scheduler.NormalizeSchedule(rs, rs, time.Time{}); err == nil {
@@ -226,7 +227,7 @@ func (e *Engine) loadState() error {
 		if lr, ok := item["last_run_id"]; !ok || lr == nil {
 			item["last_run_id"] = ""
 		} else {
-			item["last_run_id"] = Str(lr)
+			item["last_run_id"] = jsonval.String(lr)
 		}
 		if !isList(item["completed_stages"]) {
 			item["completed_stages"] = []any{}
@@ -236,24 +237,24 @@ func (e *Engine) loadState() error {
 		setDefault(item, "last_error", "")
 		setDefault(item, "last_email_check", nil)
 
-		switch S(item["status"]) {
+		switch jsonval.String(item["status"]) {
 		case "starting", "running", "awaiting_human", "paused", "queued":
-			now := UtcISO()
+			now := jsonval.NowISO()
 			item["status"] = "stopped"
 			item["detail"] = "Reset to stopped after service restart"
 			item["blocker"] = nil
-			if !Truthy(item["finished_at"]) {
+			if !jsonval.Bool(item["finished_at"]) {
 				item["finished_at"] = now
 			}
 			item["updated_at"] = now
 			if runs := AsList(item["runs"]); len(runs) > 0 {
 				if latest := AsMap(runs[0]); latest != nil {
-					switch S(latest["status"]) {
+					switch jsonval.String(latest["status"]) {
 					case "starting", "running", "awaiting_human", "paused", "queued":
 						latest["status"] = "stopped"
 						latest["detail"] = "Reset to stopped after service restart"
 						latest["blocker"] = nil
-						if !Truthy(latest["finished_at"]) {
+						if !jsonval.Bool(latest["finished_at"]) {
 							latest["finished_at"] = now
 						}
 					}
@@ -262,13 +263,13 @@ func (e *Engine) loadState() error {
 			dirty = true
 		}
 
-		if !ActiveStatuses[S(item["status"])] {
-			endedAt := S(item["finished_at"])
+		if !ActiveStatuses[jsonval.String(item["status"])] {
+			endedAt := jsonval.String(item["finished_at"])
 			if endedAt == "" {
-				endedAt = S(item["updated_at"])
+				endedAt = jsonval.String(item["updated_at"])
 			}
 			if endedAt == "" {
-				endedAt = UtcISO()
+				endedAt = jsonval.NowISO()
 			}
 			recs := []M{item}
 			for _, r := range AsList(item["runs"]) {
@@ -277,8 +278,8 @@ func (e *Engine) loadState() error {
 				}
 			}
 			for _, rec := range recs {
-				if ss := AsMap(rec["stage_states"]); ss != nil && !ActiveStatuses[S(rec["status"])] {
-					st := S(rec["status"])
+				if ss := AsMap(rec["stage_states"]); ss != nil && !ActiveStatuses[jsonval.String(rec["status"])] {
+					st := jsonval.String(rec["status"])
 					if st == "" {
 						st = "stopped"
 					}
@@ -286,18 +287,18 @@ func (e *Engine) loadState() error {
 				}
 			}
 		}
-		e.tasks[Str(item["id"])] = item
+		e.tasks[jsonval.String(item["id"])] = item
 	}
 	for _, pv := range AsList(raw["custom_proxies"]) {
 		p := AsMap(pv)
-		if p != nil && Truthy(p["id"]) && Truthy(p["label"]) {
+		if p != nil && jsonval.Bool(p["id"]) && jsonval.Bool(p["label"]) {
 			e.customProxies = append(e.customProxies, M{
-				"id": Str(p["id"]), "label": Str(p["label"]), "url": S(p["url"]), "custom": true,
+				"id": jsonval.String(p["id"]), "label": jsonval.String(p["label"]), "url": jsonval.String(p["url"]), "custom": true,
 			})
 		}
 	}
 	for _, rv := range AsList(raw["run_archive"]) {
-		if r := AsMap(rv); r != nil && Truthy(r["run_id"]) {
+		if r := AsMap(rv); r != nil && jsonval.Bool(r["run_id"]) {
 			e.runArchive = append(e.runArchive, r)
 			if len(e.runArchive) >= MaxArchivedRuns {
 				break
@@ -320,11 +321,11 @@ func (e *Engine) tasksInOrderUnlocked() []M {
 		ordered = append(ordered, t)
 	}
 	sort.Slice(ordered, func(i, j int) bool {
-		a, b := S(ordered[i]["created_at"]), S(ordered[j]["created_at"])
+		a, b := jsonval.String(ordered[i]["created_at"]), jsonval.String(ordered[j]["created_at"])
 		if a != b {
 			return a < b
 		}
-		return S(ordered[i]["id"]) < S(ordered[j]["id"])
+		return jsonval.String(ordered[i]["id"]) < jsonval.String(ordered[j]["id"])
 	})
 	return ordered
 }
@@ -353,10 +354,10 @@ func (e *Engine) mustSave() error {
 }
 
 func (e *Engine) archiveRunsUnlocked(task M, runs []any) {
-	now := UtcISO()
+	now := jsonval.NowISO()
 	var summaries []M
 	for _, r := range runs {
-		if rm := AsMap(r); rm != nil && Truthy(rm["run_id"]) {
+		if rm := AsMap(r); rm != nil && jsonval.Bool(rm["run_id"]) {
 			summaries = append(summaries, ArchiveSummary(rm, task, now))
 		}
 	}
@@ -574,26 +575,26 @@ func (e *Engine) RunSchedulerTick(now time.Time) []string {
 	var queued []qev
 	ref := now
 	if ref.IsZero() {
-		ref = nowFunc()
+		ref = time.Now().UTC()
 	}
 	e.mu.Lock()
 	cands := e.tasksInOrderUnlocked()
 	sort.SliceStable(cands, func(i, j int) bool {
-		a, b := S(AsMap(cands[i]["schedule"])["next_run_at"]), S(AsMap(cands[j]["schedule"])["next_run_at"])
+		a, b := jsonval.String(AsMap(cands[i]["schedule"])["next_run_at"]), jsonval.String(AsMap(cands[j]["schedule"])["next_run_at"])
 		if a != b {
 			return a < b
 		}
-		return S(cands[i]["created_at"]) < S(cands[j]["created_at"])
+		return jsonval.String(cands[i]["created_at"]) < jsonval.String(cands[j]["created_at"])
 	})
 	active := e.busyUnlocked()
 	maxConc := e.browserMaxConcurrent()
 	changed := false
 	for _, task := range cands {
-		tid := S(task["id"])
+		tid := jsonval.String(task["id"])
 		if tid == "" || active[tid] || containsStr(e.queue, tid) {
 			continue
 		}
-		st := S(task["status"])
+		st := jsonval.String(task["status"])
 		if ActiveStatuses[st] || st == "queued" {
 			continue
 		}
@@ -614,19 +615,19 @@ func (e *Engine) RunSchedulerTick(now time.Time) []string {
 			disabled["enabled"] = false
 			disabled["next_run_at"] = nil
 			task["schedule"] = disabled
-			task["updated_at"] = UtcISO()
+			task["updated_at"] = jsonval.NowISO()
 			changed = true
 			continue
 		}
 		task["schedule"] = marked
-		task["updated_at"] = UtcISO()
+		task["updated_at"] = jsonval.NowISO()
 		e.queue = append(e.queue, tid)
 		dueIDs = append(dueIDs, tid)
 		changed = true
 		if e.browser == nil || len(active)+len(e.queue) > maxConc {
 			task["status"] = "queued"
 			task["detail"] = "Queued: waiting for an available browser slot"
-			name := S(task["name"])
+			name := jsonval.String(task["name"])
 			if name == "" {
 				name = tid
 			}
@@ -679,7 +680,7 @@ func (e *Engine) dispatchNextQueued() string {
 			e.mu.Unlock()
 			continue
 		}
-		taskName := S(t["name"])
+		taskName := jsonval.String(t["name"])
 		if taskName == "" {
 			taskName = nextID
 		}
@@ -704,7 +705,7 @@ func (e *Engine) dispatchNextQueued() string {
 		log.Warn(fmt.Sprintf("failed starting scheduled task %s: %s", nextID, err))
 		e.mu.Lock()
 		if t, ok := e.tasks[nextID]; ok {
-			now := UtcISO()
+			now := jsonval.NowISO()
 			t["status"] = "error"
 			t["detail"] = fmt.Sprintf("Scheduled start failed: %s", err)
 			t["last_error"] = err.Error()
@@ -764,7 +765,7 @@ func (e *Engine) notify(message string) {
 func (e *Engine) recordEvent(evType, summary, taskID, level string) M {
 	ev := M{
 		"id": TokenHex(6), "type": evType, "task_id": taskID, "level": level,
-		"summary": summary, "created_at": UtcISO(),
+		"summary": summary, "created_at": jsonval.NowISO(),
 	}
 	e.mu.Lock()
 	e.events = append([]M{ev}, e.events...)
@@ -801,7 +802,7 @@ func (e *Engine) ListProxies() ([]M, error) {
 		}
 		row["custom"] = false
 		out = append(out, row)
-		seen[S(row["url"])] = true
+		seen[jsonval.String(row["url"])] = true
 	}
 	if e.Cfg.BrowserProxyURL != "" && !seen[e.Cfg.BrowserProxyURL] {
 		out = append([]M{{
@@ -825,11 +826,11 @@ func (e *Engine) ListProxies() ([]M, error) {
 }
 
 func (e *Engine) AddProxy(data M) (M, error) {
-	label := strings.TrimSpace(S(data["label"]))
+	label := strings.TrimSpace(jsonval.String(data["label"]))
 	if label == "" {
 		return nil, &ValidationError{"proxy label is required"}
 	}
-	url, err := config.ValidateLoopbackProxyURL(S(data["url"]), false, e.Cfg.AllowNonLocal)
+	url, err := config.ValidateLoopbackProxyURL(jsonval.String(data["url"]), false, e.Cfg.AllowNonLocal)
 	if err != nil {
 		return nil, &ValidationError{err.Error()}
 	}
@@ -839,7 +840,7 @@ func (e *Engine) AddProxy(data M) (M, error) {
 			return nil, &ValidationError{"this proxy address is already in the list"}
 		}
 	}
-	entry := M{"id": "custom-" + TokenHex(4), "label": truncRunes(label, 80), "url": url, "custom": true}
+	entry := M{"id": "custom-" + TokenHex(4), "label": jsonval.TruncRunes(label, 80), "url": url, "custom": true}
 	e.mu.Lock()
 	e.customProxies = append(e.customProxies, entry)
 	err = e.saveState()
@@ -903,7 +904,7 @@ func (e *Engine) cardSummary(id string) any {
 
 func (e *Engine) presetView(p M) M {
 	out := CopyMap(p)
-	out["card_summary"] = e.cardSummary(S(out["card_id"]))
+	out["card_summary"] = e.cardSummary(jsonval.String(out["card_id"]))
 	return out
 }
 
@@ -931,29 +932,29 @@ func (e *Engine) GetPreset(id string) (M, error) {
 var ResourceErrorCheck = func(err error) bool { return false }
 
 func (e *Engine) autoSaveProfileResources(profile M) (emailID, phoneID, addressID string) {
-	rawEmail := strings.ToLower(strings.TrimSpace(S(profile["email"])))
+	rawEmail := strings.ToLower(strings.TrimSpace(jsonval.String(profile["email"])))
 	if rawEmail != "" && emailRE.MatchString(rawEmail) {
 		if eml, err := e.Resources.FindOrCreateEmail(rawEmail, ""); err == nil {
-			emailID = S(eml["id"])
+			emailID = jsonval.String(eml["id"])
 		}
 	}
-	digits := cleanPhoneDigits(strings.TrimSpace(S(profile["phone"])))
+	digits := cleanPhoneDigits(strings.TrimSpace(jsonval.String(profile["phone"])))
 	if n := len(digits); n >= 7 && n <= 16 {
 		holder := strings.TrimSpace(fmt.Sprintf("%s %s", strOr(profile, "first_name"), strOr(profile, "last_name")))
 		if phn, err := e.Resources.FindOrCreatePhone(digits, holder); err == nil {
-			phoneID = S(phn["id"])
+			phoneID = jsonval.String(phn["id"])
 		}
 	}
-	addr1 := strings.TrimSpace(S(profile["address_line1"]))
-	city := strings.TrimSpace(S(profile["city"]))
-	postal := strings.TrimSpace(S(profile["postal_code"]))
+	addr1 := strings.TrimSpace(jsonval.String(profile["address_line1"]))
+	city := strings.TrimSpace(jsonval.String(profile["city"]))
+	postal := strings.TrimSpace(jsonval.String(profile["postal_code"]))
 	if addr1 != "" && city != "" && postal != "" {
 		country := profile["country"]
-		if !Truthy(country) {
+		if !jsonval.Bool(country) {
 			country = "United States"
 		}
 		or := func(k string) any {
-			if Truthy(profile[k]) {
+			if jsonval.Bool(profile[k]) {
 				return profile[k]
 			}
 			return ""
@@ -963,7 +964,7 @@ func (e *Engine) autoSaveProfileResources(profile M) (emailID, phoneID, addressI
 			"city": city, "state_province": or("state_province"), "postal_code": postal,
 			"county": or("county"), "locale": or("locale"), "timezone_id": or("timezone_id"),
 		}); err == nil {
-			addressID = S(addr["id"])
+			addressID = jsonval.String(addr["id"])
 		}
 	}
 	return
@@ -975,7 +976,7 @@ func strOr(m M, k string) string {
 	if !ok {
 		return ""
 	}
-	return Str(v)
+	return jsonval.String(v)
 }
 
 func autoSave(payload M) bool {
@@ -991,23 +992,23 @@ func (e *Engine) CreatePreset(payload M) (M, error) {
 	if payload != nil && autoSave(payload) {
 		emailID, phoneID, addressID := e.autoSaveProfileResources(AsMap(preset["profile"]))
 		patch := M{}
-		if emailID != "" && !Truthy(preset["email_id"]) {
+		if emailID != "" && !jsonval.Bool(preset["email_id"]) {
 			patch["email_id"] = emailID
 		}
-		if phoneID != "" && !Truthy(preset["phone_id"]) {
+		if phoneID != "" && !jsonval.Bool(preset["phone_id"]) {
 			patch["phone_id"] = phoneID
 		}
-		if addressID != "" && !Truthy(preset["address_id"]) {
+		if addressID != "" && !jsonval.Bool(preset["address_id"]) {
 			patch["address_id"] = addressID
 		}
 		if len(patch) > 0 {
-			if preset, err = e.Resources.UpdatePreset(S(preset["id"]), patch, e.cardExists, e.Cfg.BrowserProxyURL); err != nil {
+			if preset, err = e.Resources.UpdatePreset(jsonval.String(preset["id"]), patch, e.cardExists, e.Cfg.BrowserProxyURL); err != nil {
 				return nil, err
 			}
 		}
 	}
 	view := e.presetView(preset)
-	e.recordEvent("preset_created", "Created preset: "+Str(view["name"]), "", "info")
+	e.recordEvent("preset_created", "Created preset: "+jsonval.String(view["name"]), "", "info")
 	e.publishState()
 	return view, nil
 }
@@ -1030,13 +1031,13 @@ func (e *Engine) UpdatePreset(id string, payload M) (M, error) {
 			patch["address_id"] = addressID
 		}
 		if len(patch) > 0 {
-			if preset, err = e.Resources.UpdatePreset(S(preset["id"]), patch, e.cardExists, e.Cfg.BrowserProxyURL); err != nil {
+			if preset, err = e.Resources.UpdatePreset(jsonval.String(preset["id"]), patch, e.cardExists, e.Cfg.BrowserProxyURL); err != nil {
 				return nil, err
 			}
 		}
 	}
 	view := e.presetView(preset)
-	e.recordEvent("preset_updated", "Updated preset: "+Str(view["name"]), "", "info")
+	e.recordEvent("preset_updated", "Updated preset: "+jsonval.String(view["name"]), "", "info")
 	e.publishState()
 	return view, nil
 }
@@ -1047,7 +1048,7 @@ func (e *Engine) ClonePreset(id string) (M, error) {
 		return nil, err
 	}
 	view := e.presetView(preset)
-	e.recordEvent("preset_cloned", "Cloned preset: "+Str(view["name"]), "", "info")
+	e.recordEvent("preset_cloned", "Cloned preset: "+jsonval.String(view["name"]), "", "info")
 	e.publishState()
 	return view, nil
 }
@@ -1076,10 +1077,10 @@ func (e *Engine) CreateTaskFromPreset(presetID string, overrides M) (M, error) {
 		ovProfile = M{}
 	}
 	for _, key := range ProfileFields {
-		if v, ok := ovProfile[key]; ok && v != nil && strings.TrimSpace(Str(v)) != "" {
-			profile[key] = strings.TrimSpace(Str(v))
-		} else if v, ok := ov[key]; ok && v != nil && strings.TrimSpace(Str(v)) != "" {
-			profile[key] = strings.TrimSpace(Str(v))
+		if v, ok := ovProfile[key]; ok && v != nil && strings.TrimSpace(jsonval.String(v)) != "" {
+			profile[key] = strings.TrimSpace(jsonval.String(v))
+		} else if v, ok := ov[key]; ok && v != nil && strings.TrimSpace(jsonval.String(v)) != "" {
+			profile[key] = strings.TrimSpace(jsonval.String(v))
 		}
 	}
 	options := CopyMap(AsMap(preset["options"]))
@@ -1088,9 +1089,9 @@ func (e *Engine) CreateTaskFromPreset(presetID string, overrides M) (M, error) {
 			options[k] = v
 		}
 	}
-	name := S(ov["name"])
+	name := jsonval.String(ov["name"])
 	if name == "" {
-		name = S(preset["name"])
+		name = jsonval.String(preset["name"])
 	}
 	payload := M{
 		"name": strings.TrimSpace(name), "preset_id": presetID, "profile": profile, "options": options,
@@ -1135,7 +1136,7 @@ func (e *Engine) resourceChanged(rec M, err error, evType, verb, field string) (
 	if err != nil {
 		return nil, err
 	}
-	e.recordEvent(evType, verb+Str(rec[field]), "", "info")
+	e.recordEvent(evType, verb+jsonval.String(rec[field]), "", "info")
 	e.publishState()
 	return rec, nil
 }
@@ -1191,19 +1192,19 @@ func (e *Engine) CheckEmailResource(emailID string) (M, error) {
 	if email == nil {
 		return nil, ResourceNotFound("email not found: " + emailID)
 	}
-	result, err := e.MailLocator.LocateVerificationMail(Str(email["address"]))
+	result, err := e.MailLocator.LocateVerificationMail(jsonval.String(email["address"]))
 	if err != nil {
 		return nil, err
 	}
-	updated, err := e.Resources.RecordEmailCheck(emailID, S(result["notice"]))
+	updated, err := e.Resources.RecordEmailCheck(emailID, jsonval.String(result["notice"]))
 	if err != nil {
 		return nil, err
 	}
 	what := "no new mail"
-	if Truthy(result["found"]) {
+	if jsonval.Bool(result["found"]) {
 		what = "mail found"
 	}
-	e.recordEvent("email_checked", fmt.Sprintf("Checked mailbox %s: %s", Str(email["address"]), what), "", "info")
+	e.recordEvent("email_checked", fmt.Sprintf("Checked mailbox %s: %s", jsonval.String(email["address"]), what), "", "info")
 	e.publishState()
 	return M{"email": updated, "result": result}, nil
 }

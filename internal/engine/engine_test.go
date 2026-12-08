@@ -9,6 +9,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/store"
 )
 
@@ -57,7 +58,7 @@ func (f *fakeResources) AddAddress(d M) (M, error)          { return d, nil }
 func (f *fakeResources) UpdateAddress(string, M) (M, error) { return nil, nil }
 func (f *fakeResources) DeleteAddress(string) error         { return nil }
 func (f *fakeResources) FindOrCreateAddress(d M) (M, error) {
-	f.addrs = append(f.addrs, S(d["address_line1"]))
+	f.addrs = append(f.addrs, jsonval.String(d["address_line1"]))
 	return M{"id": "a1"}, nil
 }
 func (f *fakeResources) ListPhones() []M                  { return nil }
@@ -248,7 +249,7 @@ func TestRunMetadataAndHistory(t *testing.T) {
 		t.Fatal(stopped["status"])
 	}
 	run := stopped["runs"].([]any)[0].(M)
-	if run["status"] != "stopped" || !Truthy(run["finished_at"]) {
+	if run["status"] != "stopped" || !jsonval.Bool(run["finished_at"]) {
 		t.Fatal(run)
 	}
 }

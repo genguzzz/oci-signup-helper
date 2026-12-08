@@ -43,7 +43,7 @@ func TestSchedulerModesAndCronEvaluation(t *testing.T) {
 
 	// Interval schedule
 	sInt := mustNormalize(t, map[string]any{"enabled": true, "mode": "interval", "interval_minutes": 45.0}, now)
-	if sInt["next_run_at"] != "2026-12-06T11:15:00Z" {
+	if sInt["next_run_at"] != "2026-12-06T11:15:00.000000Z" {
 		t.Fatalf("interval next_run_at = %v", sInt["next_run_at"])
 	}
 	if mustDue(t, sInt, now) {
@@ -54,21 +54,21 @@ func TestSchedulerModesAndCronEvaluation(t *testing.T) {
 	}
 
 	// Once schedule disables after triggering
-	sOnce := mustNormalize(t, map[string]any{"enabled": true, "mode": "once", "run_at": "2026-12-06T12:00:00Z"}, now)
-	if sOnce["next_run_at"] != "2026-12-06T12:00:00Z" {
+	sOnce := mustNormalize(t, map[string]any{"enabled": true, "mode": "once", "run_at": "2026-12-06T12:00:00.000000Z"}, now)
+	if sOnce["next_run_at"] != "2026-12-06T12:00:00.000000Z" {
 		t.Fatalf("once next_run_at = %v", sOnce["next_run_at"])
 	}
 	afterOnce := mustMark(t, sOnce, utc(2026, 12, 6, 12, 0, 5))
 	if afterOnce["enabled"] != false || afterOnce["next_run_at"] != nil || afterOnce["run_count"] != 1 {
 		t.Fatalf("after once = %v", afterOnce)
 	}
-	if afterOnce["last_triggered_at"] != "2026-12-06T12:00:05Z" {
+	if afterOnce["last_triggered_at"] != "2026-12-06T12:00:05.000000Z" {
 		t.Fatalf("last_triggered_at = %v", afterOnce["last_triggered_at"])
 	}
 
 	// Daily schedule wraps to next day if time already passed today
 	sDaily := mustNormalize(t, map[string]any{"enabled": true, "mode": "daily", "daily_time": "08:15"}, now)
-	if sDaily["next_run_at"] != "2026-12-07T08:15:00Z" {
+	if sDaily["next_run_at"] != "2026-12-07T08:15:00.000000Z" {
 		t.Fatalf("daily next_run_at = %v", sDaily["next_run_at"])
 	}
 
@@ -99,11 +99,11 @@ func TestSchedulerModesAndCronEvaluation(t *testing.T) {
 
 	// Cron step & max_runs
 	sCron := mustNormalize(t, map[string]any{"enabled": true, "mode": "cron", "cron": "*/15 * * * *", "max_runs": 2.0}, now)
-	if sCron["next_run_at"] != "2026-12-06T10:45:00Z" {
+	if sCron["next_run_at"] != "2026-12-06T10:45:00.000000Z" {
 		t.Fatalf("cron next_run_at = %v", sCron["next_run_at"])
 	}
 	t1 := mustMark(t, sCron, utc(2026, 12, 6, 10, 45, 0))
-	if t1["enabled"] != true || t1["next_run_at"] != "2026-12-06T11:00:00Z" {
+	if t1["enabled"] != true || t1["next_run_at"] != "2026-12-06T11:00:00.000000Z" {
 		t.Fatalf("t1 = %v", t1)
 	}
 	t2 := mustMark(t, t1, utc(2026, 12, 6, 11, 0, 0))
@@ -128,19 +128,19 @@ func TestScheduleErrors(t *testing.T) {
 		{map[string]any{"mode": "weekly"}, "invalid schedule mode: weekly"},
 		{map[string]any{"mode": "interval", "interval_minutes": 50000.0}, "interval_minutes must be between 1 and 43200"},
 		{map[string]any{"mode": "cron", "cron": "* * *"}, "cron expression must have 5 fields: min hour dom mon dow"},
-		{map[string]any{"mode": "cron", "cron": "61 * * * *"}, "cron value out of range (0-59) in '61'"},
-		{map[string]any{"mode": "cron", "cron": "*/0 * * * *"}, "invalid cron step in '*/0'"},
-		{map[string]any{"mode": "cron", "cron": "a-b * * * *"}, "invalid cron range in 'a-b'"},
-		{map[string]any{"mode": "cron", "cron": "x * * * *"}, "invalid cron token 'x'"},
-		{map[string]any{"mode": "cron", "cron": "1,,2 * * * *"}, "empty cron segment in '1,,2'"},
+		{map[string]any{"mode": "cron", "cron": "61 * * * *"}, "cron value out of range (0-59) in \"61\""},
+		{map[string]any{"mode": "cron", "cron": "*/0 * * * *"}, "invalid cron step in \"*/0\""},
+		{map[string]any{"mode": "cron", "cron": "a-b * * * *"}, "invalid cron range in \"a-b\""},
+		{map[string]any{"mode": "cron", "cron": "x * * * *"}, "invalid cron token \"x\""},
+		{map[string]any{"mode": "cron", "cron": "1,,2 * * * *"}, "empty cron segment in \"1,,2\""},
 		{map[string]any{"mode": "cron", "cron": "0 0 31 2 *", "enabled": true}, "cron expression has no matching run time within 366 days"},
 		{map[string]any{"mode": "daily", "daily_time": "0800", "enabled": true}, "daily_time must be HH:MM (24h UTC)"},
 		{map[string]any{"mode": "daily", "daily_time": "24:00", "enabled": true}, "daily_time out of range (00:00 - 23:59)"},
 		{map[string]any{"mode": "once", "enabled": true}, "run_at is required for one-time schedule"},
-		{map[string]any{"mode": "once", "run_at": "tomorrow"}, "invalid ISO datetime: 'tomorrow'"},
+		{map[string]any{"mode": "once", "run_at": "tomorrow"}, "invalid ISO datetime: \"tomorrow\""},
 		{map[string]any{"mode": "once", "max_runs": -1.0}, "max_runs cannot be negative"},
-		{map[string]any{"mode": "interval", "interval_minutes": "abc"}, "interval_minutes must be an integer: invalid literal for int() with base 10: 'abc'"},
-		{map[string]any{"mode": "interval", "max_runs": "1.5"}, "max_runs must be an integer: invalid literal for int() with base 10: '1.5'"},
+		{map[string]any{"mode": "interval", "interval_minutes": "abc"}, "interval_minutes must be an integer"},
+		{map[string]any{"mode": "interval", "max_runs": "1.5"}, "max_runs must be an integer"},
 	}
 	for _, c := range cases {
 		_, err := NormalizeSchedule(c.raw, nil, now)
@@ -157,15 +157,15 @@ func TestNormalizeKeepsExistingAndResetsOnce(t *testing.T) {
 		t.Fatalf("default = %v", s)
 	}
 	existing := map[string]any{"enabled": true, "mode": "once", "run_at": "2026-12-06T12:00:00Z",
-		"run_count": 1.0, "last_triggered_at": "2026-12-06T12:00:00Z", "max_runs": 0.0}
-	// unchanged run_at keeps run_count -> no next run
-	s, err := NormalizeSchedule(map[string]any{"enabled": true, "mode": "once", "run_at": "2026-12-06T12:00:00Z"}, existing, now)
+		"run_count": 1.0, "last_triggered_at": "2026-12-06T12:00:00.000000Z", "max_runs": 0.0}
+	// unchanged run_at (in another ISO spelling) keeps run_count -> no next run
+	s, err := NormalizeSchedule(map[string]any{"enabled": true, "mode": "once", "run_at": "2026-12-06T12:00:00.000Z"}, existing, now)
 	if err != nil || s["run_count"] != 1 || s["next_run_at"] != nil {
 		t.Fatalf("same run_at: %v %v", s, err)
 	}
 	// changed run_at resets
 	s, err = NormalizeSchedule(map[string]any{"enabled": true, "mode": "once", "run_at": "2026-12-07T09:00:00+02:00"}, existing, now)
-	if err != nil || s["run_count"] != 0 || s["last_triggered_at"] != nil || s["next_run_at"] != "2026-12-07T07:00:00Z" || s["run_at"] != "2026-12-07T07:00:00Z" {
+	if err != nil || s["run_count"] != 0 || s["last_triggered_at"] != nil || s["next_run_at"] != "2026-12-07T07:00:00.000000Z" || s["run_at"] != "2026-12-07T07:00:00.000000Z" {
 		t.Fatalf("new run_at: %v %v", s, err)
 	}
 	// manual forces disabled
@@ -175,29 +175,28 @@ func TestNormalizeKeepsExistingAndResetsOnce(t *testing.T) {
 	}
 }
 
-func TestParseISOUTC(t *testing.T) {
+func TestParseISOValue(t *testing.T) {
 	cases := []struct {
 		in   string
 		want string
 		ok   bool
 	}{
 		{"", "", false},
-		{"2026-12-06T12:00:00Z", "2026-12-06T12:00:00Z", true},
-		{"2026-12-06T12:00:00.123Z", "2026-12-06T12:00:00Z", true},
-		{"2026-12-06T12:00", "2026-12-06T12:00:00Z", true},
-		{"2026-12-06", "2026-12-06T00:00:00Z", true},
-		{"2026-12-06 08:00:00-05:00", "2026-12-06T13:00:00Z", true},
-		{"20261206T120000", "2026-12-06T12:00:00Z", true},
+		{"2026-12-06T12:00:00.000000Z", "2026-12-06T12:00:00.000000Z", true},
+		{"2026-12-06T12:00:00.123Z", "2026-12-06T12:00:00.000000Z", true},
+		{"2026-12-06T12:00", "2026-12-06T12:00:00.000000Z", true},
+		{"2026-12-06", "2026-12-06T00:00:00.000000Z", true},
+		{"2026-12-06 08:00:00-05:00", "2026-12-06T13:00:00.000000Z", true},
 	}
 	for _, c := range cases {
-		got, ok, err := ParseISOUTC(c.in)
-		if err != nil || ok != c.ok || (ok && ToUTCISO(got) != c.want) {
-			t.Errorf("ParseISOUTC(%q) = %v %v %v", c.in, got, ok, err)
+		got, ok, err := parseISOValue(c.in)
+		if err != nil || ok != c.ok || (ok && toISO(got) != c.want) {
+			t.Errorf("parseISOValue(%q) = %v %v %v", c.in, got, ok, err)
 		}
 	}
 	for _, bad := range []string{"2026-02-30T00:00:00", "2026-12-06T25:00", "nope", "2026-12-06T12:00+1"} {
-		if _, _, err := ParseISOUTC(bad); err == nil {
-			t.Errorf("ParseISOUTC(%q) should fail", bad)
+		if _, _, err := parseISOValue(bad); err == nil {
+			t.Errorf("parseISOValue(%q) should fail", bad)
 		}
 	}
 }

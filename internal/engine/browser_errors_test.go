@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 func hasEvent(eng *Engine, evType, taskID string) bool {
@@ -60,7 +61,7 @@ func TestScheduledLaunchFailureIsNotRequeued(t *testing.T) {
 		t.Fatal("a launch failure must not be re-queued")
 	}
 	got, _ := eng.GetTask(tid)
-	if got["status"] != "error" || !strings.HasPrefix(S(got["detail"]), "Scheduled start failed: ") {
+	if got["status"] != "error" || !strings.HasPrefix(jsonval.String(got["detail"]), "Scheduled start failed: ") {
 		t.Fatal(got["status"], got["detail"])
 	}
 
@@ -85,7 +86,7 @@ func TestEqualCreatedAtOrdersByID(t *testing.T) {
 	ordered := eng.tasksInOrderUnlocked()
 	eng.mu.Unlock()
 	for i := 1; i < len(ordered); i++ {
-		if S(ordered[i-1]["id"]) >= S(ordered[i]["id"]) {
+		if jsonval.String(ordered[i-1]["id"]) >= jsonval.String(ordered[i]["id"]) {
 			t.Fatal("tasks with equal created_at are not ordered by id")
 		}
 	}

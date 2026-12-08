@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
@@ -52,7 +53,7 @@ func ProxyLabel(url string) string {
 func AddressLabel(profile M) string {
 	var parts []string
 	for _, k := range []string{"address_line1", "city", "state_province"} {
-		if v := strings.TrimSpace(S(profile[k])); v != "" {
+		if v := strings.TrimSpace(jsonval.String(profile[k])); v != "" {
 			parts = append(parts, v)
 		}
 	}
@@ -77,10 +78,10 @@ func NormalizeTags(raw any) []string {
 	seen := map[string]bool{}
 	for _, item := range items {
 		var s string
-		if Truthy(item) {
-			s = Str(item)
+		if jsonval.Bool(item) {
+			s = jsonval.String(item)
 		}
-		tag := truncRunes(strings.Join(strings.Fields(s), " "), MaxTagLen)
+		tag := jsonval.TruncRunes(strings.Join(strings.Fields(s), " "), MaxTagLen)
 		low := strings.ToLower(tag)
 		if tag != "" && !seen[low] {
 			seen[low] = true
@@ -108,54 +109,26 @@ func RunMeta(task M, cardBrand string) M {
 		profile = M{}
 	}
 	return M{
-		"email":        strings.ToLower(strings.TrimSpace(S(profile["email"]))),
+		"email":        strings.ToLower(strings.TrimSpace(jsonval.String(profile["email"]))),
 		"address":      AddressLabel(profile),
-		"task_name":    S(task["name"]),
-		"preset_id":    S(task["preset_id"]),
-		"country":      S(profile["country"]),
-		"home_region":  S(profile["home_region"]),
-		"account_type": S(profile["account_type"]),
-		"proxy":        ProxyLabel(S(task["proxy_url"])),
+		"task_name":    jsonval.String(task["name"]),
+		"preset_id":    jsonval.String(task["preset_id"]),
+		"country":      jsonval.String(profile["country"]),
+		"home_region":  jsonval.String(profile["home_region"]),
+		"account_type": jsonval.String(profile["account_type"]),
+		"proxy":        ProxyLabel(jsonval.String(task["proxy_url"])),
 		"card_brand":   cardBrand,
 		"tags":         tagsAny(NormalizeTags(task["tags"])),
 	}
 }
 
 func clip(v any) string {
-	text := strings.TrimSpace(S(v))
+	text := strings.TrimSpace(jsonval.String(v))
 	r := []rune(text)
 	if len(r) <= SummaryTextLimit {
 		return text
 	}
 	return string(r[:SummaryTextLimit-1]) + "…"
-}
-
-func pyIntOf(v any) (int64, bool) {
-	switch x := v.(type) {
-	case nil:
-		return 0, true
-	case float64:
-		return int64(x), true
-	case int:
-		return int64(x), true
-	case int64:
-		return x, true
-	case bool:
-		if x {
-			return 1, true
-		}
-		return 0, true
-	case string:
-		if x == "" {
-			return 0, true
-		}
-		var n int64
-		if _, err := fmt.Sscanf(strings.TrimSpace(x), "%d", &n); err != nil || fmt.Sprint(n) != strings.TrimLeft(strings.TrimSpace(x), "+") {
-			return 0, false
-		}
-		return n, true
-	}
-	return 0, false
 }
 
 func stageMS(stageStates any) M {
@@ -169,8 +142,8 @@ func stageMS(stageStates any) M {
 		if st == nil {
 			continue
 		}
-		ms, ok := pyIntOf(st["duration_ms"])
-		if !ok || ms <= 0 {
+		ms, err := jsonval.Int(st["duration_ms"])
+		if err != nil || ms <= 0 {
 			continue
 		}
 		key := CanonicalStage(id)
@@ -194,27 +167,27 @@ func SummarizeRun(run M, task M) M {
 		}
 	}
 	var duration any
-	started, okS := ParseISO(run["started_at"])
-	finished, okF := ParseISO(run["finished_at"])
+	started, okS := jsonval.ParseISO(jsonval.String(run["started_at"]))
+	finished, okF := jsonval.ParseISO(jsonval.String(run["finished_at"]))
 	if okS && okF && !finished.Before(started) {
 		duration = float64(finished.Sub(started).Milliseconds())
 	}
-	taskID := S(run["task_id"])
+	taskID := jsonval.String(run["task_id"])
 	if taskID == "" && task != nil {
-		taskID = S(task["id"])
+		taskID = jsonval.String(task["id"])
 	}
-	trigger := S(run["trigger"])
+	trigger := jsonval.String(run["trigger"])
 	if trigger == "" {
 		trigger = "manual"
 	}
-	startStage := S(run["start_stage"])
+	startStage := jsonval.String(run["start_stage"])
 	if startStage == "" {
 		startStage = FirstStage
 	}
 	completed := []any{}
 	seen := map[string]bool{}
 	for _, s := range AsList(run["completed_stages"]) {
-		c := CanonicalStage(Str(s))
+		c := CanonicalStage(jsonval.String(s))
 		if !seen[c] {
 			seen[c] = true
 			completed = append(completed, c)
@@ -222,17 +195,17 @@ func SummarizeRun(run M, task M) M {
 	}
 	blockerStage := ""
 	if b := AsMap(run["blocker"]); b != nil {
-		blockerStage = CanonicalStage(S(b["stage"]))
+		blockerStage = CanonicalStage(jsonval.String(b["stage"]))
 	}
 	return M{
-		"run_id":           S(run["run_id"]),
+		"run_id":           jsonval.String(run["run_id"]),
 		"task_id":          taskID,
-		"task_name":        S(meta["task_name"]),
+		"task_name":        jsonval.String(meta["task_name"]),
 		"task_exists":      task != nil,
 		"trigger":          trigger,
 		"start_stage":      CanonicalStage(startStage),
-		"status":           S(run["status"]),
-		"current_stage":    CanonicalStage(S(run["current_stage"])),
+		"status":           jsonval.String(run["status"]),
+		"current_stage":    CanonicalStage(jsonval.String(run["current_stage"])),
 		"completed_stages": completed,
 		"blocker_stage":    blockerStage,
 		"error":            clip(run["error"]),
@@ -243,14 +216,14 @@ func SummarizeRun(run M, task M) M {
 		"stage_ms":         stageMS(run["stage_states"]),
 		"log_count":        float64(lenList(run["logs"])),
 		"screenshot_count": float64(lenList(run["screenshots"])),
-		"preset_id":        S(meta["preset_id"]),
-		"country":          S(meta["country"]),
-		"home_region":      S(meta["home_region"]),
-		"email":            S(meta["email"]),
-		"address":          S(meta["address"]),
-		"account_type":     S(meta["account_type"]),
-		"proxy":            S(meta["proxy"]),
-		"card_brand":       S(meta["card_brand"]),
+		"preset_id":        jsonval.String(meta["preset_id"]),
+		"country":          jsonval.String(meta["country"]),
+		"home_region":      jsonval.String(meta["home_region"]),
+		"email":            jsonval.String(meta["email"]),
+		"address":          jsonval.String(meta["address"]),
+		"account_type":     jsonval.String(meta["account_type"]),
+		"proxy":            jsonval.String(meta["proxy"]),
+		"card_brand":       jsonval.String(meta["card_brand"]),
 		"tags":             tagsAny(NormalizeTags(meta["tags"])),
 	}
 }
@@ -259,10 +232,10 @@ func SummarizeRun(run M, task M) M {
 func ArchiveSummary(run, task M, endedAt string) M {
 	s := SummarizeRun(run, task)
 	s["task_exists"] = false
-	st := S(s["status"])
+	st := jsonval.String(s["status"])
 	if ActiveRunStatuses[st] || st == "" {
 		s["status"] = "stopped"
-		if !Truthy(s["finished_at"]) {
+		if !jsonval.Bool(s["finished_at"]) {
 			s["finished_at"] = endedAt
 		}
 	}
@@ -274,11 +247,11 @@ func MergeHistory(live []M, archived []M) []M {
 	type key struct{ t, r string }
 	seen := map[key]bool{}
 	for _, r := range live {
-		seen[key{S(r["task_id"]), S(r["run_id"])}] = true
+		seen[key{jsonval.String(r["task_id"]), jsonval.String(r["run_id"])}] = true
 	}
 	rows := append([]M{}, live...)
 	for _, item := range archived {
-		k := key{S(item["task_id"]), S(item["run_id"])}
+		k := key{jsonval.String(item["task_id"]), jsonval.String(item["run_id"])}
 		if seen[k] {
 			continue
 		}
@@ -287,6 +260,8 @@ func MergeHistory(live []M, archived []M) []M {
 		row["task_exists"] = false
 		rows = append(rows, row)
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return S(rows[i]["started_at"]) > S(rows[j]["started_at"]) })
+	sort.SliceStable(rows, func(i, j int) bool {
+		return jsonval.String(rows[i]["started_at"]) > jsonval.String(rows[j]["started_at"])
+	})
 	return rows
 }

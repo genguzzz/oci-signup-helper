@@ -7,6 +7,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
@@ -61,7 +62,7 @@ func (e *Engine) CheckEmailArrival(taskID string) (M, error) {
 		e.mu.Unlock()
 		return nil, &NotFoundError{"task not found: " + taskID}
 	}
-	email := strings.TrimSpace(S(AsMap(task["profile"])["email"]))
+	email := strings.TrimSpace(jsonval.String(AsMap(task["profile"])["email"]))
 	e.mu.Unlock()
 	if email == "" {
 		return nil, &ValidationError{"Task has no email address configured"}
@@ -73,12 +74,12 @@ func (e *Engine) CheckEmailArrival(taskID string) (M, error) {
 	e.mu.Lock()
 	if t, ok := e.tasks[taskID]; ok {
 		t["last_email_check"] = result
-		t["updated_at"] = UtcISO()
+		t["updated_at"] = jsonval.NowISO()
 		_ = e.mustSave()
 	}
 	e.mu.Unlock()
 	what := "not found yet"
-	if Truthy(result["found"]) {
+	if jsonval.Bool(result["found"]) {
 		what = "found"
 	}
 	e.recordEvent("email_checked", fmt.Sprintf("Checked verification mail for %s: %s", email, what), taskID, "info")
@@ -113,7 +114,7 @@ func last(l []any, n int) []any {
 func dropDebugLogs(l []any) []any {
 	out := make([]any, 0, len(l))
 	for _, v := range l {
-		if m := AsMap(v); m != nil && S(m["level"]) == "debug" {
+		if m := AsMap(v); m != nil && jsonval.String(m["level"]) == "debug" {
 			continue
 		}
 		out = append(out, v)
@@ -128,25 +129,25 @@ func (e *Engine) OnBrowserState(st browserapi.State) {
 }
 
 func (e *Engine) onBrowserStateMap(bstate M, fromSession bool) {
-	tid := S(bstate["task_id"])
+	tid := jsonval.String(bstate["task_id"])
 	if tid == "" {
 		return
 	}
-	runID := S(bstate["run_id"])
+	runID := jsonval.String(bstate["run_id"])
 	var notifyEvent []string
 	isTerminal := false
 	e.mu.Lock()
 	if task, ok := e.tasks[tid]; ok {
-		now := UtcISO()
-		prev := S(task["status"])
-		newStatus := S(bstate["status"])
+		now := jsonval.NowISO()
+		prev := jsonval.String(task["status"])
+		newStatus := jsonval.String(bstate["status"])
 		if newStatus == "" {
 			newStatus = prev
 		}
 		isTerminal = TerminalStatuses[newStatus]
 		task["status"] = newStatus
-		task["detail"] = S(bstate["detail"])
-		task["current_stage"] = S(bstate["current_stage"])
+		task["detail"] = jsonval.String(bstate["detail"])
+		task["current_stage"] = jsonval.String(bstate["current_stage"])
 		task["completed_stages"] = copyList(bstate["completed_stages"])
 		if ss := AsMap(bstate["stage_states"]); ss != nil {
 			task["stage_states"] = CopyMap(ss)
@@ -161,15 +162,15 @@ func (e *Engine) onBrowserStateMap(bstate M, fromSession bool) {
 		if isList(bstate["network_errors"]) {
 			task["network_errors"] = last(AsList(bstate["network_errors"]), 25)
 		}
-		if Truthy(bstate["result_summary"]) {
-			task["result_summary"] = Str(bstate["result_summary"])
+		if jsonval.Bool(bstate["result_summary"]) {
+			task["result_summary"] = jsonval.String(bstate["result_summary"])
 		}
-		if Truthy(bstate["error"]) {
-			task["last_error"] = Str(bstate["error"])
+		if jsonval.Bool(bstate["error"]) {
+			task["last_error"] = jsonval.String(bstate["error"])
 		}
 		task["updated_at"] = now
 		if isTerminal {
-			if !Truthy(task["finished_at"]) {
+			if !jsonval.Bool(task["finished_at"]) {
 				task["finished_at"] = now
 			}
 		} else {
@@ -181,7 +182,7 @@ func (e *Engine) onBrowserStateMap(bstate M, fromSession bool) {
 		runs := AsList(task["runs"])
 		target := runID
 		if target == "" {
-			target = S(task["last_run_id"])
+			target = jsonval.String(task["last_run_id"])
 		}
 		var matched M
 		if target != "" {
@@ -197,8 +198,8 @@ func (e *Engine) onBrowserStateMap(bstate M, fromSession bool) {
 		}
 		if matched != nil {
 			matched["status"] = newStatus
-			matched["detail"] = S(bstate["detail"])
-			matched["current_stage"] = S(bstate["current_stage"])
+			matched["detail"] = jsonval.String(bstate["detail"])
+			matched["current_stage"] = jsonval.String(bstate["current_stage"])
 			matched["completed_stages"] = copyList(bstate["completed_stages"])
 			if ss := AsMap(bstate["stage_states"]); ss != nil {
 				matched["stage_states"] = CopyMap(ss)
@@ -220,14 +221,14 @@ func (e *Engine) onBrowserStateMap(bstate M, fromSession bool) {
 			if isList(bstate["screenshots"]) {
 				matched["screenshots"] = copyList(bstate["screenshots"])
 			}
-			if Truthy(bstate["result_summary"]) {
-				matched["result_summary"] = Str(bstate["result_summary"])
+			if jsonval.Bool(bstate["result_summary"]) {
+				matched["result_summary"] = jsonval.String(bstate["result_summary"])
 			}
-			if Truthy(bstate["error"]) {
-				matched["error"] = Str(bstate["error"])
+			if jsonval.Bool(bstate["error"]) {
+				matched["error"] = jsonval.String(bstate["error"])
 			}
 			if isTerminal {
-				if !Truthy(matched["finished_at"]) {
+				if !jsonval.Bool(matched["finished_at"]) {
 					matched["finished_at"] = now
 				}
 			} else {
@@ -235,7 +236,7 @@ func (e *Engine) onBrowserStateMap(bstate M, fromSession bool) {
 			}
 		}
 		if ev, ok := StatusEvents[newStatus]; ok && prev != newStatus {
-			notifyEvent = []string{ev, Str(task["name"]), S(task["detail"]), S(task["current_stage"])}
+			notifyEvent = []string{ev, jsonval.String(task["name"]), jsonval.String(task["detail"]), jsonval.String(task["current_stage"])}
 		}
 		_ = e.mustSave()
 	}
@@ -333,10 +334,10 @@ func (e *Engine) BootstrapSnapshot() (M, error) {
 	if e.SolverSettings != nil {
 		solverOut = solver
 	}
-	ready := Truthy(solver["ready"])
+	ready := jsonval.Bool(solver["ready"])
 	provider, model := "", ""
 	if ready {
-		provider, model = S(solver["provider"]), S(solver["model"])
+		provider, model = jsonval.String(solver["provider"]), jsonval.String(solver["model"])
 	}
 	singbox := false
 	if e.ProxyPool != nil {
@@ -390,8 +391,8 @@ func (e *Engine) TelegramStatusText() string {
 		br = browserapi.StateMap(e.browser.Snapshot(""))
 	}
 	lines := []string{fmt.Sprintf("Helper Panel · Tasks: %d · Presets: %d · Cards: %d", len(tasks), len(presets), len(e.Cards.ListCards()))}
-	if Truthy(br["task_id"]) {
-		lines = append(lines, fmt.Sprintf("Active: %s / %s — %s", Str(br["status"]), Str(br["current_stage"]), Str(br["detail"])))
+	if jsonval.Bool(br["task_id"]) {
+		lines = append(lines, fmt.Sprintf("Active: %s / %s — %s", jsonval.String(br["status"]), jsonval.String(br["current_stage"]), jsonval.String(br["detail"])))
 	} else {
 		lines = append(lines, "No active browser task.")
 	}
