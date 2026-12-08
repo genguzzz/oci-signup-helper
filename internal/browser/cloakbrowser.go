@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
@@ -207,10 +208,18 @@ func safeExtractTarGz(archive, dest string) error {
 			return err
 		}
 		target := filepath.Join(destAbs, h.Name)
+		// The validation pass is textual; links created earlier in this archive can still
+		// redirect a later member. Never write through a symlink below dest (tarfile "data").
+		if err := noSymlinkBelow(destAbs, filepath.Dir(target)); err != nil {
+			return err
+		}
 		// tarfile "data" filter: drop setuid/setgid/sticky and group/other write bits.
 		mode := os.FileMode(h.Mode).Perm() &^ 0o022
 		switch h.Typeflag {
 		case tar.TypeDir:
+			if err := noSymlinkBelow(destAbs, target); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(target, mode|0o700); err != nil {
 				return err
 			}
@@ -218,7 +227,10 @@ func safeExtractTarGz(archive, dest string) error {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0o600)
+			if st, err := os.Lstat(target); err == nil && st.Mode()&os.ModeSymlink != 0 {
+				_ = os.Remove(target) // replace the link itself, never write through it
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, mode|0o600)
 			if err != nil {
 				return err
 			}
@@ -230,6 +242,12 @@ func safeExtractTarGz(archive, dest string) error {
 				return err
 			}
 		case tar.TypeSymlink:
+			// The link must point inside dest along real directories (no earlier link in its path).
+			if resolved := filepath.Join(filepath.Dir(target), h.Linkname); resolved != destAbs {
+				if err := noSymlinkBelow(destAbs, filepath.Dir(resolved)); err != nil {
+					return err
+				}
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
@@ -238,12 +256,40 @@ func safeExtractTarGz(archive, dest string) error {
 				return err
 			}
 		case tar.TypeLink:
+			src := filepath.Join(destAbs, h.Linkname)
+			if err := noSymlinkBelow(destAbs, src); err != nil {
+				return err
+			}
 			_ = os.Remove(target)
-			if err := os.Link(filepath.Join(destAbs, h.Linkname), target); err != nil {
+			if err := os.Link(src, target); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+// noSymlinkBelow fails when a path component between dest (exclusive) and p (inclusive) is a
+// symlink. Components that do not exist yet end the walk.
+func noSymlinkBelow(dest, p string) error {
+	rel, err := filepath.Rel(dest, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return fmt.Errorf("Tar member escapes destination: %q", p)
+	}
+	if rel == "." {
+		return nil
+	}
+	cur := dest
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			return nil
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("Tar member path goes through a symlink: %q", cur)
+		}
+	}
+	return nil
 }
 
 func hasDotDot(name string) bool {

@@ -1,7 +1,11 @@
 package browser
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,6 +29,33 @@ func TestDebugLinesGoToTheLiveViewWithoutAStateSave(t *testing.T) {
 	s.emit("info", "real event")
 	if saves != 1 {
 		t.Fatalf("info line must notify state once, got %d", saves)
+	}
+}
+
+func TestSafeExtractRejectsWritesThroughArchiveSymlinks(t *testing.T) {
+	// "a" -> "." and "l" -> "a/a/a/../.." both pass the textual check ("l" cleans to "a"), but
+	// really "l" is dest's grandparent: writing "l/pwned" must not escape.
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "a", Typeflag: tar.TypeSymlink, Linkname: ".", Mode: 0o777})
+	_ = tw.WriteHeader(&tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "a/a/a/../..", Mode: 0o777})
+	_ = tw.WriteHeader(&tar.Header{Name: "l/pwned", Typeflag: tar.TypeReg, Size: 3, Mode: 0o644})
+	_, _ = tw.Write([]byte("pwn"))
+	_ = tw.Close()
+	_ = gz.Close()
+	dir := filepath.Join(t.TempDir(), "x", "y")
+	_ = os.MkdirAll(dir, 0o755)
+	archive := filepath.Join(dir, "evil.tar.gz")
+	_ = os.WriteFile(archive, buf.Bytes(), 0o644)
+	out := filepath.Join(dir, "out")
+	_ = os.Mkdir(out, 0o755)
+	err := safeExtractTarGz(archive, out)
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("malicious archive accepted: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "..", "pwned")); statErr == nil {
+		t.Fatal("file written outside the destination")
 	}
 }
 
