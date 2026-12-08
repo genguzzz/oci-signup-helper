@@ -98,7 +98,11 @@ func (e *Engine) maybeDispatchQueue(fromSession bool) {
 		return
 	}
 	if fromSession {
-		go e.dispatchAvailableQueued()
+		e.background.Add(1)
+		go func() {
+			defer e.background.Done()
+			e.dispatchAvailableQueued()
+		}()
 		return
 	}
 	e.dispatchAvailableQueued()

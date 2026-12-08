@@ -105,6 +105,9 @@ func newEngineOn(t *testing.T, cfg *config.Config, st *store.Store) (*Engine, *f
 	}
 	b := newFakeBrowser(eng.OnBrowserState)
 	eng.SetBrowser(b)
+	// Runs before t.TempDir's removal (cleanups run last-in first-out): background dispatches
+	// must finish writing state first.
+	t.Cleanup(eng.StopReaper)
 	return eng, b
 }
 

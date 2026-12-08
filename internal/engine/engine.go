@@ -160,6 +160,8 @@ type Engine struct {
 
 	schedStop chan struct{}
 	schedDone chan struct{}
+	// background tracks queue dispatches started from browser callbacks; StopReaper waits for them.
+	background sync.WaitGroup
 }
 
 // Options are the optional constructor arguments (Python keyword arguments).
@@ -532,20 +534,21 @@ func (e *Engine) StartReaper() {
 	}()
 }
 
-// StopReaper stops the scheduler and waits up to 2.5 s for it.
+// StopReaper stops the scheduler (waiting up to 2.5 s for it) and waits for background queue
+// dispatches, so nothing writes state after shutdown.
 func (e *Engine) StopReaper() {
 	e.mu.Lock()
 	stop, done := e.schedStop, e.schedDone
 	e.schedStop, e.schedDone = nil, nil
 	e.mu.Unlock()
-	if stop == nil {
-		return
+	if stop != nil {
+		close(stop)
+		select {
+		case <-done:
+		case <-time.After(2500 * time.Millisecond):
+		}
 	}
-	close(stop)
-	select {
-	case <-done:
-	case <-time.After(2500 * time.Millisecond):
-	}
+	e.background.Wait()
 }
 
 func containsStr(list []string, s string) bool {
