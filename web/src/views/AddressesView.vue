@@ -47,7 +47,7 @@ const form = reactive({
   postal_code: '',
   county: '',
   locale: 'en-US',
-  timezone_id: 'America/Los_Angeles',
+  timezone_id: '',
   notes: '',
 })
 
@@ -84,7 +84,6 @@ function onCountryChange(val: string) {
   const found = state.catalog.countries.find((c) => c.name === val)
   if (found) {
     form.locale = found.locale
-    form.timezone_id = found.timezone
   }
 }
 
@@ -100,7 +99,7 @@ function openCreate() {
   form.postal_code = ''
   form.county = ''
   form.locale = c0?.locale || 'en-US'
-  form.timezone_id = c0?.timezone || 'America/Los_Angeles'
+  form.timezone_id = ''
   form.notes = ''
   modalOpen.value = true
 }
@@ -286,7 +285,7 @@ async function handleDelete(addr: AddressItem) {
             <NInput v-model:value="form.locale" class="mono" placeholder="en-US" />
           </NFormItem>
           <NFormItem label="时区">
-            <NInput v-model:value="form.timezone_id" class="mono" placeholder="America/Los_Angeles" />
+            <NInput v-model:value="form.timezone_id" class="mono" placeholder="留空 = 跟随代理出口 IP" />
           </NFormItem>
           <NFormItem label="备注" class="form-span-2">
             <NInput v-model:value="form.notes" placeholder="可选" />

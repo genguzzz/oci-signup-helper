@@ -164,7 +164,6 @@ function onCountryChange(val: string) {
   const found = state.catalog.countries.find((c) => c.name === val)
   if (found) {
     props.profile.locale = found.locale
-    props.profile.timezone_id = found.timezone
   }
 }
 

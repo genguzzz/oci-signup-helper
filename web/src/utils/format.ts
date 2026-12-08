@@ -176,7 +176,7 @@ export function defaultProfile(catalog?: CatalogData | null): TaskProfile {
     county: '',
     phone: '',
     locale: cdef?.locale || 'en-US',
-    timezone_id: cdef?.timezone || 'America/Los_Angeles',
+    timezone_id: '', // empty = follow the proxy exit IP
   }
 }
 
