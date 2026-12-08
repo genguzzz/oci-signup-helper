@@ -1,16 +1,37 @@
 # syntax=docker/dockerfile:1
 # oci-signup-helper runtime image (modeled on genguzzz/sbpanel).
-# It holds NO application code: only the Chromium + Xvnc (TigerVNC, falls back to Xvfb + x11vnc) + noVNC runtime base.
+# It holds NO application code: only the Chromium + Xvnc (TigerVNC, falls back to Xvfb + x11vnc) + noVNC runtime base
+# and the patchright browser driver (SELFHOST_PW_DRIVER_DIR=/opt/pw-driver).
 # On container start, the entrypoint downloads the release binary specified by SELFHOST_VERSION
 # (default: latest), verifies it against checksums.txt, caches it in /data/bin, and runs it.
 # Restarting the container picks up newer releases without rebuilding the Docker image.
 # Set SELFHOST_VERSION=vX.Y.Z to pin a release, or SELFHOST_MIRROR=https://... for a mirror.
 
-FROM python:3.12-slim-bookworm AS runtime
-
-# sing-box kernel for the panel's proxy pool (subscriptions → one loopback inbound per node).
-ARG SINGBOX_VERSION=1.14.8
+# --- Browser driver: the patchright wheel's driver/ (node + package/cli.js) of the version in
+# pw-driver-version.txt, as scripts/deploy_go.sh prepares it. Python is used only here, to fetch
+# the wheel and unzip it; nothing from the wheel runs in this stage. It runs on the build platform
+# and picks the wheel of the target architecture.
+FROM --platform=$BUILDPLATFORM python:3.12-slim-bookworm AS pwdriver
 ARG TARGETARCH
+COPY pw-driver-version.txt /tmp/pw-driver-version.txt
+RUN set -eux; \
+    ver="$(tr -d '[:space:]' < /tmp/pw-driver-version.txt)"; \
+    case "${TARGETARCH}" in \
+      amd64) plat="--platform manylinux1_x86_64 --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64" ;; \
+      arm64) plat="--platform manylinux2014_aarch64 --platform manylinux_2_17_aarch64" ;; \
+      *) echo "unsupported arch: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /tmp/wheel /tmp/x; \
+    pip download --quiet --no-cache-dir --no-deps --only-binary=:all: $plat \
+      --python-version 3.12 -d /tmp/wheel "patchright==${ver}"; \
+    cd /tmp/x; \
+    python3 -I -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); z.extractall(".", [n for n in z.namelist() if n.startswith("patchright/driver/")])' /tmp/wheel/*.whl; \
+    mv /tmp/x/patchright/driver /opt/pw-driver; \
+    chmod 0755 /opt/pw-driver/node; \
+    echo "$ver" > /opt/pw-driver/.version
+
+# --- Runtime
+FROM debian:bookworm-slim AS runtime
 
 LABEL org.opencontainers.image.title="oci-signup-helper" \
       org.opencontainers.image.description="Runtime image for oci-signup-helper (Chromium + noVNC): auto-downloads and runs the latest verified release binary" \
@@ -19,6 +40,7 @@ LABEL org.opencontainers.image.title="oci-signup-helper" \
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    SELFHOST_PW_DRIVER_DIR=/opt/pw-driver \
     SELFHOST_CHROMIUM_PATH=/usr/local/bin/chromium \
     SELFHOST_REPO=genguzzz/oci-signup-helper \
     SELFHOST_VERSION=latest \
@@ -34,7 +56,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     SELFHOST_BROWSER_KERNEL=cloakbrowser \
     PATH=/data/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# Runtime tools + virtual display + noVNC stack + fonts + Chromium browser binaries
+COPY --from=pwdriver /opt/pw-driver /opt/pw-driver
+
+# Runtime tools + virtual display + noVNC stack + fonts, then Chromium system deps and the
+# Chromium build of this driver version, installed by the driver's own CLI (as `patchright
+# install-deps` / `patchright install` did). The driver must report the pinned version.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
@@ -50,25 +76,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       fonts-liberation \
       fonts-noto-color-emoji \
       fonts-noto-cjk \
-    && pip install --no-cache-dir "patchright>=1.52.0" \
-    && patchright install-deps chromium \
-    && patchright install --no-shell chromium \
+    && want="$(cat /opt/pw-driver/.version)" \
+    && /opt/pw-driver/node /opt/pw-driver/package/cli.js --version | grep -F "$want" \
+    && /opt/pw-driver/node /opt/pw-driver/package/cli.js install-deps chromium \
+    && /opt/pw-driver/node /opt/pw-driver/package/cli.js install --no-shell chromium \
     && CHROME_BIN="$(find /ms-playwright -maxdepth 4 -type f -name chrome | head -n 1)" \
     && test -n "$CHROME_BIN" \
     && ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
-    && pip uninstall -y patchright \
-    && rm -rf /var/lib/apt/lists/* /root/.cache/pip
-
-RUN set -eux; \
-    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
-    case "$arch" in amd64|arm64) ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac; \
-    name="sing-box-${SINGBOX_VERSION}-linux-${arch}"; \
-    base="https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}"; \
-    curl -fsSL --retry 3 -o /tmp/sb.tar.gz "${base}/${name}.tar.gz"; \
-    tar -xzf /tmp/sb.tar.gz -C /tmp; \
-    install -m 0755 "/tmp/${name}/sing-box" /usr/local/bin/sing-box; \
-    rm -rf /tmp/sb.tar.gz "/tmp/${name}"; \
-    sing-box version
+    && rm -rf /var/lib/apt/lists/*
 
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN groupadd -g 1000 appuser \
@@ -76,7 +91,7 @@ RUN groupadd -g 1000 appuser \
     && chmod +x /usr/local/bin/docker-entrypoint.sh \
     && mkdir -p /data /data/bin /tmp/.X11-unix \
     && chmod 1777 /tmp/.X11-unix \
-    && chmod -R a+rX /ms-playwright \
+    && chmod -R a+rX /ms-playwright /opt/pw-driver \
     && chown -R appuser:appuser /data
 
 USER appuser
