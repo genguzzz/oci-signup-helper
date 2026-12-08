@@ -1,6 +1,6 @@
 # Contributing to OCI Signup Helper
 
-Thank you for contributing! This document defines the coding standards, security rules, local verification workflow, and pull request requirements enforced by our automated CI gates and MR review bot.
+Thank you for contributing! This document defines the coding standards, security rules, local verification workflow, and pull request requirements enforced by our automated CI gates.
 
 ---
 
@@ -8,7 +8,7 @@ Thank you for contributing! This document defines the coding standards, security
 
 ### Prerequisites
 - **Go**: `1.24+` (CI runs `1.27`); `make build|vet|test` wrap the release build tags
-- **Python**: `3.12` (only for `scripts/security_gate.py` and the PR-review bot)
+- **Python**: `3.12` (only for `scripts/security_gate.py`, standard library only)
 - **Node.js**: `20+` / `22 LTS` (for the Vue 3 + TypeScript frontend in `web/`)
 - **Docker**: optional, for testing multi-stage container builds
 
@@ -89,7 +89,7 @@ Allowed types: `feat`, `fix`, `security`, `refactor`, `perf`, `test`, `docs`, `c
 Examples:
 - `security(server): enforce strict origin validation on state-changing routes`
 - `fix(captcha): handle delayed hCaptcha tile mount without false failures`
-- `ci(gate): add Trivy filesystem scan and automated PR review bot`
+- `ci(gate): add Trivy filesystem scan`
 
 ---
 
@@ -102,7 +102,7 @@ Run the full verification suite before pushing or marking a PR ready for review:
 go vet -tags "$(tr -d '\n' < build-tags.txt)" ./...
 go test -tags "$(tr -d '\n' < build-tags.txt)" ./...
 
-# 2. Secret gate
+# 2. Security invariants gate (zero page-JS in automation, banned primitives, secrets)
 python3 scripts/security_gate.py
 
 # 3. Frontend TypeScript compile, production build, and unit tests
@@ -113,17 +113,16 @@ cd web && npm run build && npm test
 
 ## 6. Pull Request Workflow & Automated Gates
 
-Every Pull Request targeting `main` is automatically checked by our CI gates and MR Review Bot:
+Every Pull Request targeting `main` is automatically checked by our CI gates:
 
 | Gate Workflow | Checks Enforced | Blocking |
 |---|---|---|
 | **Compile & Test Gate** (`ci-gate.yml`) | `go vet` + `go test` (release tags), the secret gate, and Vue `vue-tsc` + `vite build` + `vitest` | Yes |
-| **Security Gate** (`security-gate.yml`) | `scripts/security_gate.py` secret scan, `npm audit`, Trivy filesystem & IaC scan | Yes |
+| **Security Gate** (`security-gate.yml`) | `scripts/security_gate.py`, `staticcheck` (SA checks), `govulncheck`, Gitleaks, `npm audit`, Trivy filesystem & IaC scan | Yes |
 | **CodeQL Analysis** (`codeql.yml`) | Static semantic security analysis for Go and TypeScript/JavaScript | Yes (Security tab + PR alerts) |
-| **MR Review Bot** (`pr-review-bot.yml`) | Diff risk classification, high-risk security pattern detection, PR title & test coverage check, sticky automated review summary comment | Yes (on policy violations) |
 
 ### Review Expectations
 - Keep PRs focused and small where possible.
 - Include unit or regression tests for every bug fix and security fix.
 - Update `README.md`, `CLAUDE.md`, or `SECURITY.md` whenever behavior, environment variables, or security boundaries change.
-- Resolve all MR Review Bot warnings and CI gate failures before requesting final merge.
+- Resolve all CI gate failures before requesting final merge.

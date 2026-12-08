@@ -45,7 +45,7 @@ OCI Signup Helper is a self-hosted web panel that manages encrypted form profile
 ## Automated Security Gates
 
 Every pull request and push to `main` runs:
-- **SAST**: GitHub CodeQL (`go`, `javascript-typescript`) and `go vet`.
+- **SAST**: GitHub CodeQL (`go`, `javascript-typescript`), `go vet` and `staticcheck` (SA checks).
 - **Secret Scanning**: Gitleaks + GitHub Secret Scanning & Push Protection + local `.githooks/pre-commit`.
-- **SCA & Container Scanning**: `pip-audit`, `npm audit`, Trivy filesystem/IaC/image scanning, and Dependabot weekly security updates.
+- **SCA & Container Scanning**: `govulncheck`, `npm audit`, Trivy filesystem/IaC/image scanning, and Dependabot weekly security updates.
 - **Security Regression Suite**: Go tests in `internal/server` and `internal/browser`, plus `scripts/security_gate.py`.

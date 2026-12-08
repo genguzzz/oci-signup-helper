@@ -125,7 +125,7 @@ docker exec oci-signup-helper oci-signup-helper debug sessions
 ## Security & Governance
 
 - See [`SECURITY.md`](SECURITY.md) for the full threat model, vulnerability reporting process, and CI security gates (CodeQL, the secret gate, `npm audit`, Trivy, and Go tests).
-- See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) for coding standards, git hooks, Conventional Commits, and pull request review bot rules.
+- See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) for coding standards, git hooks, and Conventional Commits.
 
 ---
 
