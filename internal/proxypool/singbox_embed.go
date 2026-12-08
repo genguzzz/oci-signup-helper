@@ -196,10 +196,8 @@ func (r *SingBoxRunner) Check(config map[string]any) string {
 func (r *SingBoxRunner) Apply(config map[string]any) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.gen++
-	r.stopRetryLocked()
-	r.restarts = nil
 	if config == nil {
+		r.newGenLocked()
 		r.config = nil
 		r.terminateLocked()
 		r.lastError = ""
@@ -207,11 +205,13 @@ func (r *SingBoxRunner) Apply(config map[string]any) string {
 	}
 	instance, cancel, level, err := r.build(config)
 	if err != nil {
+		// The previous config stays in charge (running, or still being retried).
 		r.lastError = clip600(privacy.RedactText(err.Error()))
 		lines := strings.Split(r.lastError, "\n")
 		logWarning("sing-box rejected the generated config: %s", lines[len(lines)-1])
 		return r.lastError
 	}
+	r.newGenLocked()
 	r.config = config
 	r.terminateLocked()
 	if !r.startLocked(instance, cancel, level) {
@@ -298,11 +298,15 @@ func (r *SingBoxRunner) scheduleRetryLocked() {
 	})
 }
 
-func (r *SingBoxRunner) stopRetryLocked() {
+// newGenLocked starts a new config generation: a pending retry is dropped and the retry budget
+// resets.
+func (r *SingBoxRunner) newGenLocked() {
+	r.gen++
 	if r.retry != nil {
 		r.retry.Stop()
 		r.retry = nil
 	}
+	r.restarts = nil
 }
 
 func (r *SingBoxRunner) terminateLocked() {
@@ -329,8 +333,7 @@ func (r *SingBoxRunner) TailLog(lines int) string {
 func (r *SingBoxRunner) Shutdown() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.gen++
-	r.stopRetryLocked()
+	r.newGenLocked()
 	r.config = nil
 	r.terminateLocked()
 }
