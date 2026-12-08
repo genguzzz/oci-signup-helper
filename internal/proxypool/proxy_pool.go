@@ -682,6 +682,17 @@ func (ir *idleReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// subClient is shared by every subscription fetch: a transport per call would leave its idle
+// keep-alive connections (and their goroutines) behind. The proxy comes from the environment,
+// which is fixed for the process.
+var subClient = &http.Client{Transport: &http.Transport{
+	Proxy:               http.ProxyFromEnvironment,
+	DisableCompression:  true,
+	ForceAttemptHTTP2:   true,
+	MaxIdleConnsPerHost: 2,
+	IdleConnTimeout:     90 * time.Second,
+}}
+
 // HTTPFetch is the default Fetcher (urllib with a 25 s socket timeout, 5 MB cap).
 func HTTPFetch(rawURL string) (string, map[string]string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -711,12 +722,7 @@ func HTTPFetch(rawURL string) (string, map[string]string, error) {
 	}
 	req.Header.Set("User-Agent", SubUserAgent)
 	req.Header.Set("Accept", "*/*")
-	client := &http.Client{Transport: &http.Transport{
-		Proxy:              http.ProxyFromEnvironment,
-		DisableCompression: true,
-		ForceAttemptHTTP2:  true,
-	}}
-	resp, err := client.Do(req)
+	resp, err := subClient.Do(req)
 	if err != nil {
 		return "", nil, fail(err)
 	}
