@@ -189,4 +189,13 @@ if [[ "${SELFHOST_DISPLAY_MODE:-session}" == "shared" ]] && \
     sleep 0.4
 fi
 
+# Licensed Windows fonts the image cannot ship (see Dockerfile) live in <data>/fonts; fontconfig
+# reads them as the user's fonts.
+if [[ -d "${DATA_DIR}/fonts" ]]; then
+    mkdir -p "${HOME}/.local/share"
+    ln -sfn "${DATA_DIR}/fonts" "${HOME}/.local/share/fonts"
+    fc-cache "${HOME}/.local/share/fonts" >/dev/null 2>&1 || true
+    say "user fonts: $(find "${DATA_DIR}/fonts" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) | wc -l) files in ${DATA_DIR}/fonts"
+fi
+
 exec "${BIN_DIR}/${BIN_NAME}" "$@"

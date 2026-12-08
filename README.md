@@ -99,6 +99,12 @@ The `CAPTCHA_*` values are only defaults: **Settings → 验证码求解** edits
 > Images built from v1.2.3 default to `session` mode and no longer start the shared :99 display. If you pin `SELFHOST_VERSION` to an older release on a newer image, also set `SELFHOST_DISPLAY_MODE=shared`.
 | `SITE_PAGE_URL` / `SITE_*` | *(env)* | Target site URL and page markers (`internal/config`) |
 
+### Windows fonts
+
+The browser presents itself as Windows, and font probes on the site (ThreatMetrix on the payment step, hCaptcha) check which fonts exist. The Docker image ships the redistributable part of a Windows font set: Microsoft's core fonts for the web (Verdana, Georgia, Trebuchet MS, Comic Sans MS, Impact, Arial Black, Webdings; Arial, Times New Roman, Courier New), Carlito and Caladea (seen as Calibri and Cambria), and Wine's Tahoma, Marlett, Wingdings and Symbol.
+
+Fonts that only ship with Windows (Segoe UI, Consolas, Microsoft YaHei, SimSun, ...) cannot be redistributed in a public image. Copy licensed `.ttf`/`.ttc` files from your own Windows installation into `<SELFHOST_DATA_DIR>/fonts` (`/data/fonts` in Docker) and restart the container; the entrypoint registers them.
+
 ---
 
 ## Live Debugging CLI

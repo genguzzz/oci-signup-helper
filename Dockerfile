@@ -85,6 +85,34 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
     && rm -rf /var/lib/apt/lists/*
 
+# Windows font set: the browser presents itself as Windows, and font probes (ThreatMetrix on the
+# payment step, hCaptcha) measure which fonts exist. Included here, all redistributable:
+#  - Microsoft's core fonts for the web (Verdana, Georgia, Trebuchet MS, Comic Sans MS, Impact,
+#    Arial Black, Webdings, ...), fetched by ttf-mscorefonts-installer under their EULA;
+#  - Carlito and Caladea, which Chromium treats as the metric-compatible Calibri and Cambria;
+#  - Wine's Tahoma, Marlett, Wingdings and Symbol.
+# Fonts that only ship with Windows (Segoe UI, Consolas, Microsoft YaHei, SimSun, ...) may not be
+# redistributed in a public image: put licensed copies in <SELFHOST_DATA_DIR>/fonts and the
+# entrypoint links them in as the user's fonts at container start.
+RUN sed -i 's/^Components: main$/Components: main contrib/' /etc/apt/sources.list.d/debian.sources \
+    && echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" | debconf-set-selections \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      fontconfig \
+      ttf-mscorefonts-installer \
+      fonts-crosextra-carlito \
+      fonts-crosextra-caladea \
+      fonts-wine \
+    && for f in Verdana Georgia Trebuchet_MS Comic_Sans_MS Impact Arial_Black Webdings; do \
+         test -s "/usr/share/fonts/truetype/msttcorefonts/$f.ttf" || { echo "missing core font $f" >&2; exit 1; }; \
+       done \
+    && mkdir -p /usr/share/fonts/truetype/wine \
+    && for f in tahoma tahomabd marlett wingding symbol; do \
+         ln -sf "/usr/share/wine/fonts/$f.ttf" /usr/share/fonts/truetype/wine/; \
+       done \
+    && fc-cache -f \
+    && fc-list : family | grep -qx Tahoma \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN groupadd -g 1000 appuser \
     && useradd -m -u 1000 -g 1000 -s /bin/bash appuser \
