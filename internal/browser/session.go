@@ -96,6 +96,10 @@ var (
 // captchaSolverLock serializes concurrent sessions' access to the shared captcha bridge.
 var captchaSolverLock = make(chan struct{}, 1)
 
+// solverCancelWait bounds how long a stopping session waits for its cancelled solver to return
+// before it releases captchaSolverLock.
+const solverCancelWait = 10 * time.Second
+
 // Exit-IP probe cache shared by sessions (keyed by proxy URL).
 var (
 	proxyTZMu      sync.Mutex

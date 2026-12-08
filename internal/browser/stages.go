@@ -585,8 +585,15 @@ func (s *Session) solveWithAgent(page dom.Page) bool {
 			defer func() {
 				if r := recover(); r != nil {
 					// Stop / pause / stage jump: tell the solver to give up before its next
-					// Vision API call instead of running against a dead page.
+					// Vision API call instead of running against a dead page. Cancel aborts its
+					// in-flight request; wait (bounded) for it to return before the shared solver
+					// lock is released, so it cannot overlap the next session's solve.
 					s.bridge.Cancel()
+					select {
+					case <-done:
+					case <-time.After(solverCancelWait):
+						browserLog.Warn("captcha solver did not stop within the cancel wait")
+					}
 					panic(r)
 				}
 			}()

@@ -7,6 +7,7 @@ package captcha
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
@@ -290,7 +292,8 @@ type Vision interface {
 	Provider() string
 	Model() string
 	Configured() bool
-	SelectTiles(ch Challenge) (TileDecision, error)
+	// SelectTiles must abort its request when ctx is cancelled.
+	SelectTiles(ctx context.Context, ch Challenge) (TileDecision, error)
 }
 
 // VisionClient is the standard OpenAI Chat Completions & Anthropic Messages vision client.
@@ -495,7 +498,7 @@ func extractResponseText(provider string, payload map[string]any) string {
 }
 
 // SelectTiles queries the vision model and returns the chosen tiles.
-func (c *VisionClient) SelectTiles(ch Challenge) (TileDecision, error) {
+func (c *VisionClient) SelectTiles(ctx context.Context, ch Challenge) (TileDecision, error) {
 	if !strings.HasPrefix(c.Endpoint, "http://") && !strings.HasPrefix(c.Endpoint, "https://") {
 		return TileDecision{}, vErr("vision API endpoint must use http:// or https://")
 	}
@@ -503,7 +506,7 @@ func (c *VisionClient) SelectTiles(ch Challenge) (TileDecision, error) {
 	if err != nil {
 		return TileDecision{}, vErr("%s request failed: %v", c.provider, err)
 	}
-	req, err := http.NewRequest(http.MethodPost, c.Endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return TileDecision{}, vErr("%s request failed: %v", c.provider, err)
 	}
@@ -603,9 +606,8 @@ type boardRead struct {
 
 var errNoPage = errors.New("No active browser page is bound to the captcha bridge")
 
-func (s *Solver) readBoard(attempt int) (boardRead, error) {
-	v, err := s.Bridge.Commands().Call(func() (any, error) {
-		page := s.Bridge.Page()
+func (s *Solver) readBoard(ctx context.Context, gen uint64, attempt int) (boardRead, error) {
+	v, err := s.Bridge.CallBound(ctx, gen, func(page dom.Page) (any, error) {
 		if page == nil {
 			return nil, errNoPage
 		}
@@ -629,9 +631,8 @@ func (s *Solver) readBoard(attempt int) (boardRead, error) {
 	return v.(boardRead), nil
 }
 
-func (s *Solver) applyAndSubmit(indices []int) (map[string]any, error) {
-	v, err := s.Bridge.Commands().Call(func() (any, error) {
-		page := s.Bridge.Page()
+func (s *Solver) applyAndSubmit(ctx context.Context, gen uint64, indices []int) (map[string]any, error) {
+	v, err := s.Bridge.CallBound(ctx, gen, func(page dom.Page) (any, error) {
 		if page == nil {
 			return nil, errNoPage
 		}
@@ -644,7 +645,6 @@ func (s *Solver) applyAndSubmit(indices []int) (map[string]any, error) {
 		res := s.Board.Submit(frame)
 		res["selected"] = sel["selected"]
 		res["token_length"] = s.Board.TokenLength(page)
-		s.Bridge.setLastSubmit(res)
 		if b, _ := res["accepted"].(bool); b {
 			s.Bridge.Solved.Set()
 		}
@@ -687,15 +687,23 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 	s.mu.Lock()
 	client, maxRounds := s.client, s.maxRounds
 	s.mu.Unlock()
+	// The generation this solve belongs to: once the session cancels or another session re-binds
+	// the bridge, every remaining step is dropped and the Vision request is aborted.
+	gen, ctx := s.Bridge.Binding()
 	rounds := []map[string]any{}
+	cancelled := func(err error) bool {
+		return s.Bridge.Stale(gen) || errors.Is(err, ErrStaleBind) || (err != nil && ctx.Err() != nil)
+	}
 	emptyRounds := 0
 	for n := 1; n <= maxRounds; n++ {
-		if s.Bridge.Cancelled.IsSet() {
+		if cancelled(nil) {
 			return SolveResult{Cancelled: true, Rounds: rounds}, nil
 		}
-		s.Bridge.setAttempt(n)
-		board, err := s.readBoard(n)
+		board, err := s.readBoard(ctx, gen, n)
 		if err != nil {
+			if cancelled(err) {
+				return SolveResult{Cancelled: true, Rounds: rounds}, nil
+			}
 			return SolveResult{Rounds: rounds}, err
 		}
 		if board.alreadySolved {
@@ -713,8 +721,11 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 		if ch == nil || len(ch.Tiles) == 0 {
 			// Brief grace wait in case hCaptcha is still swapping tiles between boards.
 			s.sleep(1200 * time.Millisecond)
-			board, err = s.readBoard(n)
+			board, err = s.readBoard(ctx, gen, n)
 			if err != nil {
+				if cancelled(err) {
+					return SolveResult{Cancelled: true, Rounds: rounds}, nil
+				}
 				return SolveResult{Rounds: rounds}, err
 			}
 			if board.alreadySolved {
@@ -738,8 +749,11 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 			// Answering a board of loading placeholders costs a round; let the images load.
 			emit("warn", fmt.Sprintf("Round %d/%d: %d tiles still loading; re-reading", n, maxRounds, ch.BlankTiles))
 			s.sleep(1500 * time.Millisecond)
-			board, err = s.readBoard(n)
+			board, err = s.readBoard(ctx, gen, n)
 			if err != nil {
+				if cancelled(err) {
+					return SolveResult{Cancelled: true, Rounds: rounds}, nil
+				}
 				return SolveResult{Rounds: rounds}, err
 			}
 			if board.alreadySolved {
@@ -757,11 +771,14 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 
 		emit("info", fmt.Sprintf("Vision solver (%s/%s) round %d/%d: %s (%d tiles, %d examples)",
 			client.Provider(), client.Model(), n, maxRounds, pyRepr(ch.Prompt), len(ch.Tiles), len(ch.Examples)))
-		if s.Bridge.Cancelled.IsSet() {
+		if cancelled(nil) {
 			return SolveResult{Cancelled: true, Rounds: rounds}, nil
 		}
-		decision, err := client.SelectTiles(*ch)
+		decision, err := client.SelectTiles(ctx, *ch)
 		if err != nil {
+			if cancelled(err) {
+				return SolveResult{Cancelled: true, Rounds: rounds}, nil
+			}
 			var ve *VisionAPIError
 			if !errors.As(err, &ve) {
 				return SolveResult{Rounds: rounds}, err
@@ -780,8 +797,11 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 		}
 		emit("info", msg)
 
-		res, err := s.applyAndSubmit(picked)
+		res, err := s.applyAndSubmit(ctx, gen, picked)
 		if err != nil {
+			if cancelled(err) {
+				return SolveResult{Cancelled: true, Rounds: rounds}, nil
+			}
 			return SolveResult{Rounds: rounds}, err
 		}
 		selected := res["selected"]
