@@ -635,13 +635,17 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 	e.mu.Unlock()
 	if err != nil {
 		e.failStart(taskID, runID, err)
-		// Python maps RuntimeError (slot/launch failures) to ConflictError and re-raises others;
-		// the Go manager reports both as plain errors, so every start failure is a 409 here.
+		// Python maps the manager's RuntimeError (no free slot, or the task already has a
+		// session) to ConflictError and re-raises everything else. Only conflicts are re-queued
+		// by the scheduler, so a persistent launch failure must not become one.
 		var ce *ConflictError
 		if errors.As(err, &ce) {
 			return nil, err
 		}
-		return nil, &ConflictError{err.Error()}
+		if errors.Is(err, browserapi.ErrNoSlot) {
+			return nil, &ConflictError{err.Error()}
+		}
+		return nil, err
 	}
 	if cid != "" {
 		e.Cards.MarkUsed(cid)

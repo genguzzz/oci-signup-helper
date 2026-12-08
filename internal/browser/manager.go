@@ -241,7 +241,7 @@ func (m *Manager) resolve(taskID string) *Session {
 func holdsSlot(s managed) bool { return isActive(s) || (s.stopRequested() && s.alive()) }
 
 func (m *Manager) maxErr() error {
-	return fmt.Errorf("maximum concurrent browser sessions (%d) reached", m.maxConcurrent)
+	return browserapi.NewSlotError(fmt.Sprintf("maximum concurrent browser sessions (%d) reached", m.maxConcurrent))
 }
 
 // reserveSlot makes room for taskID by closing idle kept-alive browsers (oldest first).
@@ -335,7 +335,7 @@ func (m *Manager) Start(req browserapi.StartRequest) (browserapi.State, error) {
 	if _, exists := m.byID[req.TaskID]; exists {
 		// Another start for the same task registered while this one was being built.
 		m.mu.Unlock()
-		return browserapi.State{}, errors.New("this task already has a browser session")
+		return browserapi.State{}, browserapi.NewSlotError("this task already has a browser session")
 	}
 	m.byID[req.TaskID] = sess
 	m.order = append(m.order, req.TaskID)

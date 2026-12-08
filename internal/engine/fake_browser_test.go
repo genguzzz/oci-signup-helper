@@ -17,10 +17,18 @@ type fakeBrowser struct {
 	sessions map[string]*browserapi.State
 	order    []string
 	focused  string
+	// errs injects an error into an operation ("start", "stop", "pause", "resume", "retry", "skip").
+	errs map[string]error
+}
+
+func (f *fakeBrowser) injected(op string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.errs[op]
 }
 
 func newFakeBrowser(onState browserapi.StateListener) *fakeBrowser {
-	return &fakeBrowser{onState: onState, max: 4, sessions: map[string]*browserapi.State{}}
+	return &fakeBrowser{onState: onState, max: 4, sessions: map[string]*browserapi.State{}, errs: map[string]error{}}
 }
 
 var fakeActive = map[string]bool{"starting": true, "running": true, "awaiting_human": true, "paused": true}
@@ -57,6 +65,9 @@ func (f *fakeBrowser) resolve(id string) *browserapi.State {
 }
 
 func (f *fakeBrowser) Start(req browserapi.StartRequest) (browserapi.State, error) {
+	if err := f.injected("start"); err != nil {
+		return browserapi.State{}, err
+	}
 	f.mu.Lock()
 	other := 0
 	for tid, s := range f.sessions {
@@ -66,7 +77,7 @@ func (f *fakeBrowser) Start(req browserapi.StartRequest) (browserapi.State, erro
 	}
 	if other >= f.max {
 		f.mu.Unlock()
-		return browserapi.State{}, fmt.Errorf("maximum concurrent browser sessions (%d) reached", f.max)
+		return browserapi.State{}, browserapi.NewSlotError(fmt.Sprintf("maximum concurrent browser sessions (%d) reached", f.max))
 	}
 	f.calls = append(f.calls, "start:"+req.TaskID+":"+req.StartStage)
 	stage := req.StartStage
@@ -89,6 +100,9 @@ func (f *fakeBrowser) Start(req browserapi.StartRequest) (browserapi.State, erro
 }
 
 func (f *fakeBrowser) Stop(taskID string) (browserapi.State, error) {
+	if err := f.injected("stop"); err != nil {
+		return browserapi.State{}, err
+	}
 	f.mu.Lock()
 	var targets []*browserapi.State
 	if taskID != "" {
@@ -112,6 +126,9 @@ func (f *fakeBrowser) Stop(taskID string) (browserapi.State, error) {
 }
 
 func (f *fakeBrowser) Pause(taskID string) (browserapi.State, error) {
+	if err := f.injected("pause"); err != nil {
+		return browserapi.State{}, err
+	}
 	f.mu.Lock()
 	s := f.resolve(taskID)
 	if s == nil {
@@ -125,6 +142,9 @@ func (f *fakeBrowser) Pause(taskID string) (browserapi.State, error) {
 }
 
 func (f *fakeBrowser) Resume(taskID string, advance bool) (browserapi.State, error) {
+	if err := f.injected("resume"); err != nil {
+		return browserapi.State{}, err
+	}
 	f.mu.Lock()
 	s := f.resolve(taskID)
 	if s == nil {
@@ -138,6 +158,9 @@ func (f *fakeBrowser) Resume(taskID string, advance bool) (browserapi.State, err
 }
 
 func (f *fakeBrowser) RetryStage(taskID, stageID string) (browserapi.State, error) {
+	if err := f.injected("retry"); err != nil {
+		return browserapi.State{}, err
+	}
 	f.mu.Lock()
 	s := f.resolve(taskID)
 	if s == nil {
@@ -155,6 +178,9 @@ func (f *fakeBrowser) RetryStage(taskID, stageID string) (browserapi.State, erro
 }
 
 func (f *fakeBrowser) SkipStage(taskID, stageID string) (browserapi.State, error) {
+	if err := f.injected("skip"); err != nil {
+		return browserapi.State{}, err
+	}
 	f.mu.Lock()
 	s := f.resolve(taskID)
 	if s == nil {
