@@ -313,12 +313,25 @@ func (e *Engine) loadState() error {
 	return nil
 }
 
-func (e *Engine) saveState() error {
+// tasksInOrderUnlocked returns the tasks oldest first (created_at, then id), the order Python
+// kept them in its insertion-ordered dict; the id tie-break keeps Go map iteration out of it.
+func (e *Engine) tasksInOrderUnlocked() []M {
 	ordered := make([]M, 0, len(e.tasks))
 	for _, t := range e.tasks {
 		ordered = append(ordered, t)
 	}
-	sort.SliceStable(ordered, func(i, j int) bool { return S(ordered[i]["created_at"]) < S(ordered[j]["created_at"]) })
+	sort.Slice(ordered, func(i, j int) bool {
+		a, b := S(ordered[i]["created_at"]), S(ordered[j]["created_at"])
+		if a != b {
+			return a < b
+		}
+		return S(ordered[i]["id"]) < S(ordered[j]["id"])
+	})
+	return ordered
+}
+
+func (e *Engine) saveState() error {
+	ordered := e.tasksInOrderUnlocked()
 	cp := e.customProxies
 	if cp == nil {
 		cp = []M{}
@@ -565,10 +578,7 @@ func (e *Engine) RunSchedulerTick(now time.Time) []string {
 		ref = nowFunc()
 	}
 	e.mu.Lock()
-	cands := make([]M, 0, len(e.tasks))
-	for _, t := range e.tasks {
-		cands = append(cands, t)
-	}
+	cands := e.tasksInOrderUnlocked()
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := S(AsMap(cands[i]["schedule"])["next_run_at"]), S(AsMap(cands[j]["schedule"])["next_run_at"])
 		if a != b {

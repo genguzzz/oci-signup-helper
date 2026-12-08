@@ -72,6 +72,33 @@ func TestScheduledLaunchFailureIsNotRequeued(t *testing.T) {
 	}
 }
 
+func TestEqualCreatedAtOrdersByID(t *testing.T) {
+	eng, _ := newTestEngine(t)
+	var ids []string
+	for i := 1; i <= 5; i++ {
+		ids = append(ids, mkTask(t, eng, i, ""))
+	}
+	eng.mu.Lock()
+	for _, id := range ids {
+		eng.tasks[id]["created_at"] = "2026-12-07T00:00:00Z"
+	}
+	ordered := eng.tasksInOrderUnlocked()
+	eng.mu.Unlock()
+	for i := 1; i < len(ordered); i++ {
+		if S(ordered[i-1]["id"]) >= S(ordered[i]["id"]) {
+			t.Fatal("tasks with equal created_at are not ordered by id")
+		}
+	}
+	for n := 0; n < 5; n++ {
+		list, _ := eng.ListTasks()
+		for i := range list {
+			if list[i]["id"] != ordered[i]["id"] {
+				t.Fatal("ListTasks tie order is not deterministic")
+			}
+		}
+	}
+}
+
 func TestSchedulerDisablesScheduleThatCannotAdvance(t *testing.T) {
 	eng, b := newTestEngine(t)
 	tid := mkTask(t, eng, 1, "")

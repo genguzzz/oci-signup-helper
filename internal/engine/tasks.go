@@ -239,10 +239,8 @@ func (e *Engine) taskView(task M) M {
 func (e *Engine) ListTasks() ([]M, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	ordered := make([]M, 0, len(e.tasks))
-	for _, t := range e.tasks {
-		ordered = append(ordered, t)
-	}
+	ordered := e.tasksInOrderUnlocked()
+	// Newest first; equal created_at keeps the id order (Python: stable sort, reverse=True).
 	sort.SliceStable(ordered, func(i, j int) bool { return S(ordered[i]["created_at"]) > S(ordered[j]["created_at"]) })
 	out := make([]M, 0, len(ordered))
 	for _, t := range ordered {
@@ -266,15 +264,15 @@ func (e *Engine) ListRunHistory() ([]M, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var live []M
-	for _, t := range e.tasks {
+	for _, t := range e.tasksInOrderUnlocked() {
 		for _, r := range AsList(t["runs"]) {
 			if rm := AsMap(r); rm != nil && Truthy(rm["run_id"]) {
 				live = append(live, SummarizeRun(rm, t))
 			}
 		}
 	}
-	// Python iterates tasks in insertion order; the final sort by started_at makes order stable
-	// except for equal timestamps.
+	// Tasks are visited oldest first and MergeHistory's sort is stable, so runs with equal
+	// started_at keep a deterministic order.
 	return MergeHistory(live, e.runArchive), nil
 }
 
