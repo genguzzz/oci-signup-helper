@@ -178,7 +178,7 @@ func panelMain(argv []string) int {
 	eng.SetNotifyHub(hubAdapter{hub})
 	secrets.add(hub.Secrets)
 
-	// sing-box is embedded (build tags in proxypool.BuildTags); SELFHOST_SINGBOX_BIN is unused.
+	// sing-box is embedded (build tags in proxypool.BuildTags).
 	runner := proxypool.NewSingBoxRunner()
 	if !proxypool.TagsEnabled {
 		logRoot.Warn("built without -tags " + proxypool.BuildTags + "; Hysteria2, TUIC and REALITY/uTLS nodes will be rejected by sing-box")
