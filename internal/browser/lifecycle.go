@@ -341,6 +341,13 @@ func networkResourceType(resourceType string) bool {
 	return rt == "" || inList(rt, []string{"xhr", "fetch", "document", "other"})
 }
 
+// handleNetworkResponse inspects one response on the network worker; a panic there must not
+// take down the process.
+func (s *Session) handleNetworkResponse(resp dom.Response) {
+	defer func() { _ = recover() }()
+	s.onNetworkResponse(resp)
+}
+
 func (s *Session) onNetworkResponse(resp dom.Response) {
 	defer func() { _ = recover() }()
 	u := resp.URL()
@@ -697,7 +704,7 @@ func (s *Session) driveBrowser() {
 			for {
 				select {
 				case r := <-responses:
-					s.onNetworkResponse(r)
+					s.handleNetworkResponse(r)
 				case <-stopNet:
 					return
 				}

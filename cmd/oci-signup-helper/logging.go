@@ -94,11 +94,3 @@ func (h *pyLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 }
 
 func (h *pyLogHandler) WithGroup(string) slog.Handler { return h }
-
-// slogWriter turns a *log.Logger's lines into slog records (used for server.Logger).
-type slogWriter struct{ l *slog.Logger }
-
-func (w slogWriter) Write(p []byte) (int, error) {
-	w.l.Info(strings.TrimRight(string(p), "\n"))
-	return len(p), nil
-}

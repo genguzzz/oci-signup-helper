@@ -13,7 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -109,7 +108,6 @@ func panelMain(argv []string) int {
 	secrets := &dynamicSecrets{static: []string{cfg.AdminPassword, cfg.VaultPassword, cfg.MailhubToken, cfg.TelegramBotToken, cfg.CaptchaAPIKey}}
 	slog.SetDefault(slog.New(newPyLogHandler(os.Stdout, secrets.all)))
 	logRoot := slog.Default().With("logger", "root")
-	server.Logger = log.New(slogWriter{slog.Default().With("logger", "backend.server")}, "", 0)
 
 	st, err := store.Open(cfg.DataDir, cfg.VaultPassword)
 	var vault *cards.CardVault

@@ -1855,8 +1855,8 @@ func (s *Session) stage3Submit(page dom.Page) {
 		s.wait(2500)
 		shot := s.captureMilestone("submit_succeeded", "Final submission succeeded", "stage3_submit")
 		s.setStageOutput("stage3_submit", map[string]any{"submitted": true, "outcome": "accepted", "summary": outcomeText})
+		// The status turns "completed" in keepAliveLoop, after this stage is recorded as done.
 		s.set(func(st *browserState) {
-			st.status = "completed"
 			st.detail = outcomeText
 			st.resultSummary = outcomeText
 		})
