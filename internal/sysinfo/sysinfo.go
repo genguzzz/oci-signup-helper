@@ -33,7 +33,6 @@ var CategoryLabels = map[string]string{
 	"driver":  "浏览器驱动",
 	"xvfb":    "虚拟显示 Xvfb / Xvnc",
 	"vnc":     "远程桌面 x11vnc",
-	"singbox": "sing-box",
 	"other":   "其他",
 }
 
@@ -190,9 +189,6 @@ func Classify(comm, cmdline string, isSelf bool, selfComm string) (string, strin
 	}
 	if lowComm == "x11vnc" || strings.HasSuffix(first, "x11vnc") {
 		return "vnc", ""
-	}
-	if lowComm == "sing-box" || strings.HasSuffix(first, "sing-box") {
-		return "singbox", ""
 	}
 	for _, n := range BrowserNames {
 		if strings.Contains(lowComm, n) || strings.Contains(first, n) {

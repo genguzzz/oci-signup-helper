@@ -107,7 +107,7 @@ func TestClassify(t *testing.T) {
 	}{
 		{"Xvfb", "Xvfb :201 -screen 0 1280x900x24", false, "", "xvfb", ""},
 		{"x11vnc", "x11vnc -display :201 ...", false, "", "vnc", ""},
-		{"sing-box", "/usr/local/bin/sing-box run -c x", false, "", "singbox", ""},
+		{"sing-box", "/usr/local/bin/sing-box run -c x", false, "", "other", "sing-box"},
 		{"chrome", "/opt/cloakbrowser/chrome --type=renderer --foo", false, "", "browser", "renderer"},
 		{"chrome", "/opt/x/chrome --no-sandbox", false, "", "browser", "main"},
 		{"node", "/x/node /x/cli.js run-driver", false, "", "driver", "node"},
