@@ -3,10 +3,8 @@ package store
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 )
 
@@ -71,73 +69,8 @@ func TestWrongKeyWithoutCheckFile(t *testing.T) {
 	}
 }
 
-const pyWriter = `
-import sys, json
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from backend.store import EncryptedStateStore
-s = EncryptedStateStore(Path(sys.argv[2]), sys.argv[3])
-s.save_named("tasks", {"tasks": [{"id": "t1", "name": "姓名", "n": 7}], "x": None})
-Path(sys.argv[2], "sealed.bin").write_bytes(s.seal(b"card:abc", b"4111"))
-`
-
-const pyReader = `
-import sys, json
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from backend.store import EncryptedStateStore
-s = EncryptedStateStore(Path(sys.argv[2]), sys.argv[3])
-print(json.dumps(s.load_named("presets"), ensure_ascii=False, sort_keys=True))
-print(s.open_sealed(b"aad2", Path(sys.argv[2], "gosealed.bin").read_bytes()).decode())
-`
-
-// TestPythonCompatibility writes with the Python store and reads with Go, then the reverse.
-func TestPythonCompatibility(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not available")
-	}
-	if exec.Command(py, "-c", "import cryptography").Run() != nil {
-		t.Skip("python cryptography not available")
-	}
-	_, file, _, _ := runtime.Caller(0)
-	repo := filepath.Join(filepath.Dir(file), "..", "..")
-	dir := t.TempDir()
-	const pw = "throwaway-password"
-	if out, err := exec.Command(py, "-c", pyWriter, repo, dir, pw).CombinedOutput(); err != nil {
-		t.Fatalf("python writer: %v %s", err, out)
-	}
-	s, err := Open(dir, pw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]any
-	if _, err := s.LoadNamed("tasks", &got); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"tasks": []any{map[string]any{"id": "t1", "name": "姓名", "n": 7.0}}, "x": nil}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %#v", got)
-	}
-	raw, _ := os.ReadFile(filepath.Join(dir, "sealed.bin"))
-	if pt, err := s.OpenSealed([]byte("card:abc"), raw); err != nil || string(pt) != "4111" {
-		t.Fatalf("sealed: %v", err)
-	}
-	// Go -> Python
-	_ = s.SaveNamed("presets", map[string]any{"b": []any{1, "é"}, "a": true})
-	blob, _ := s.Seal([]byte("aad2"), []byte("go-sealed"))
-	_ = os.WriteFile(filepath.Join(dir, "gosealed.bin"), blob, 0o600)
-	out, err := exec.Command(py, "-c", pyReader, repo, dir, pw).CombinedOutput()
-	if err != nil {
-		t.Fatalf("python reader: %v %s", err, out)
-	}
-	if string(out) != "{\"a\": true, \"b\": [1, \"é\"]}\ngo-sealed\n" {
-		t.Fatalf("python read %q", out)
-	}
-}
-
 // TestCommittedFixture decrypts a file produced by the Python store with a throwaway password,
-// so compatibility is checked even where python3/cryptography are missing.
+// so data written before the Go port keeps loading.
 func TestCommittedFixture(t *testing.T) {
 	src := filepath.Join("testdata", "pyvault")
 	if _, err := os.Stat(src); err != nil {

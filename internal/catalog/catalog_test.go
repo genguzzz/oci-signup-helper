@@ -1,11 +1,7 @@
 package catalog
 
 import (
-	"encoding/json"
-	"os/exec"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -168,103 +164,6 @@ func TestGenerateAutoPassword(t *testing.T) {
 			!strings.ContainsAny(pw, asciiDigits) || !strings.ContainsAny(pw, safeSpecials) ||
 			strings.ContainsAny(pw, " `~<>\\") {
 			t.Fatalf("rules: %q", pw)
-		}
-	}
-}
-
-// TestPythonParity runs the same inputs through backend/catalog.py and compares the results.
-func TestPythonParity(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not available")
-	}
-	_, file, _, _ := runtime.Caller(0)
-	repo := filepath.Join(filepath.Dir(file), "..", "..")
-	inputs := []string{
-		"", "4111111111111111", "  Jane  Doe ", "10/29", "2029.7", "１０/２０３０", "13/2029",
-		"Jane Doe,4111111111111111,321,11/2029", "Jane Doe，5555 5555 5555 4444，123，01/30，My Card",
-		"X|378282246310005|1234|2031-12", "a;b", "Japan East (Tokyo)", "osaka", "Foo (Bar)",
-		"China", "united kingdom", "Narnia", "A=http://127.0.0.1:1;B=", `[{"label":"L","id":3.5}]`,
-		"Jane\n4111111111111111\n321\n11/2029\n", "x\x1cy", "6011000990139424", "2720990000000000",
-		"\u3000Mary\u00a0Ann  Lee\u2028", "١٢/٢٠٣٠",
-	}
-	const script = `
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from backend import catalog as c
-def safe(f, *a):
-    try:
-        r = f(*a)
-        return list(r) if isinstance(r, tuple) else r
-    except ValueError as e:
-        return {"error": str(e)}
-out = []
-for s in json.load(sys.stdin):
-    out.append({
-        "brand": c.detect_card_brand(s),
-        "split": list(c.split_cardholder_name(s)),
-        "expiry": safe(c.parse_expiry, s),
-        "line": safe(c.parse_card_line, s),
-        "sources": safe(lambda t: [list(x) for x in c.iter_card_sources(t)], s),
-        "region": c.region_search_query(s),
-        "country": c.country_defaults(s),
-        "proxies": c.parse_proxy_presets(s),
-    })
-out.append(c.catalog_payload())
-print(json.dumps(out, ensure_ascii=False))
-`
-	cmd := exec.Command(py, "-c", script, repo)
-	in, _ := json.Marshal(inputs)
-	cmd.Stdin = strings.NewReader(string(in))
-	pyOut, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("python: %v", err)
-	}
-	errv := func(err error) any { return map[string]any{"error": err.Error()} }
-	var goRes []any
-	for _, s := range inputs {
-		f, l := SplitCardholderName(s)
-		var expiry, line, sources any
-		if m, y, err := ParseExpiry(s); err != nil {
-			expiry = errv(err)
-		} else {
-			expiry = []string{m, y}
-		}
-		if c, err := ParseCardLine(s); err != nil {
-			line = errv(err)
-		} else {
-			line = c
-		}
-		if src, err := IterCardSources(s); err != nil {
-			sources = errv(err)
-		} else {
-			list := []any{}
-			for _, x := range src {
-				list = append(list, []any{x.LineNo, x.Raw})
-			}
-			sources = list
-		}
-		goRes = append(goRes, map[string]any{
-			"brand": DetectCardBrand(s), "split": []string{f, l}, "expiry": expiry, "line": line,
-			"sources": sources, "region": RegionSearchQuery(s), "country": CountryDefaults(s),
-			"proxies": ParseProxyPresets(s),
-		})
-	}
-	goRes = append(goRes, CatalogPayload())
-	goJSON, _ := json.Marshal(goRes)
-	var a, b any
-	_ = json.Unmarshal(goJSON, &a)
-	if err := json.Unmarshal(pyOut, &b); err != nil {
-		t.Fatal(err)
-	}
-	al, bl := a.([]any), b.([]any)
-	for i := range al {
-		if !reflect.DeepEqual(al[i], bl[i]) {
-			label := "catalog_payload"
-			if i < len(inputs) {
-				label = inputs[i]
-			}
-			t.Errorf("mismatch for %q:\n go: %v\n py: %v", label, al[i], bl[i])
 		}
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -89,19 +88,6 @@ func TestVersionChangesWhenAFileChanges(t *testing.T) {
 	resetAssetCaches()
 	if AssetVersion(filepath.Join(root, "missing")) != "" {
 		t.Fatal("missing root")
-	}
-}
-
-func TestAssetVersionMatchesPythonFormula(t *testing.T) {
-	resetAssetCaches()
-	root := t.TempDir()
-	writeTree(t, root)
-	py, err := pythonAssetVersion(root)
-	if err != nil {
-		t.Skip("python3 unavailable:", err)
-	}
-	if got := AssetVersion(root); got != py {
-		t.Fatalf("go %s python %s", got, py)
 	}
 }
 
@@ -522,21 +508,4 @@ func TestSharedModeTunnelRefusedUpgrade(t *testing.T) {
 	if r.status != 502 || r.json(t)["error"] != "noVNC upstream refused WebSocket upgrade" {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
-}
-
-// pythonAssetVersion runs backend/novnc_assets.py asset_version on root.
-func pythonAssetVersion(root string) (string, error) {
-	src, err := filepath.Abs(filepath.Join("..", "..", "backend", "novnc_assets.py"))
-	if err != nil {
-		return "", err
-	}
-	script := `import importlib.util, sys, pathlib
-spec = importlib.util.spec_from_file_location("na", sys.argv[1])
-m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-print(m.asset_version(pathlib.Path(sys.argv[2])))`
-	out, err := exec.Command("python3", "-I", "-c", script, src, root).Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
 }

@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -251,130 +249,6 @@ func TestImportFileAndPurge(t *testing.T) {
 }
 
 // ---------------------------------------------------------------- Python interop
-
-func python(t *testing.T) (string, string) {
-	t.Helper()
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not available")
-	}
-	if exec.Command(py, "-c", "import cryptography").Run() != nil {
-		t.Skip("python cryptography not available")
-	}
-	_, file, _, _ := runtime.Caller(0)
-	repo := filepath.Join(filepath.Dir(file), "..", "..")
-	// The Python implementation was removed from the tree; the interop checks only run
-	// against a checkout that still has it.
-	if _, err := os.Stat(filepath.Join(repo, "backend")); err != nil {
-		t.Skip("python backend not in this checkout")
-	}
-	return py, repo
-}
-
-const pyPrelude = `
-import json, sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from backend.store import EncryptedStateStore
-from backend.cards import CardVault
-vault = CardVault(EncryptedStateStore(Path(sys.argv[2]), sys.argv[3]))
-`
-
-func runPy(t *testing.T, body, dir string) []byte {
-	t.Helper()
-	py, repo := python(t)
-	out, err := exec.Command(py, "-c", pyPrelude+body, repo, dir, good).CombinedOutput()
-	if err != nil {
-		t.Fatalf("python: %v %s", err, out)
-	}
-	return out
-}
-
-func normJSON(t *testing.T, v any) any {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out any
-	json.Unmarshal(b, &out)
-	return out
-}
-
-func TestPythonWritesGoReads(t *testing.T) {
-	dir := t.TempDir()
-	out := runPy(t, `
-a = vault.add_card({"cardholder_name": "Jane Doe", "number": "4111 1111 1111 1111", "cvv": "321", "expiry": "11/2029", "notes": "测试 <x>"})
-b = vault.add_card({"cardholder_name": "John Q Roe", "number": "378282246310005", "cvv": "1234", "expiry": "2031-01", "label": "Corp"})
-vault.mark_used(a["id"])
-vault.close()
-print(json.dumps({"list": CardVault(EncryptedStateStore(Path(sys.argv[2]), sys.argv[3])).list_cards(), "a": a["id"], "b": b["id"]}, ensure_ascii=False))
-`, dir)
-	var res struct {
-		List []any `json:"list"`
-		A, B string
-	}
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
-	v := openVault(t, dir)
-	if got := normJSON(t, v.ListCards()); !reflect.DeepEqual(got, normJSON(t, res.List)) {
-		t.Fatalf("list mismatch\n go: %v\n py: %v", got, res.List)
-	}
-	sa, _ := v.GetSecret(res.A)
-	sb, _ := v.GetSecret(res.B)
-	if sa["number"] != "4111111111111111" || sa["cvv"] != "321" || sb["number"] != "378282246310005" || sb["cvv"] != "1234" {
-		t.Fatal("secrets")
-	}
-	// Python-side fingerprints are process-local; Go must still dedupe against Python rows.
-	if r := v.ImportText("Jane Doe,4111111111111111,321,11/2029"); r["skipped_count"] != 1 {
-		t.Fatal(r)
-	}
-	var format string
-	v.db.QueryRow("SELECT v FROM vault_meta WHERE k='format'").Scan(&format)
-	if format != FormatVersion {
-		t.Fatal(format)
-	}
-}
-
-func TestGoWritesPythonReads(t *testing.T) {
-	_, _ = python(t)
-	dir := t.TempDir()
-	v := openVault(t, dir)
-	a := mustAdd(t, v, map[string]any{"cardholder_name": "Jane Doe", "number": "4111111111111111", "cvv": "321", "expiry": "11/2029", "notes": "测试 \"q\""})
-	b := mustAdd(t, v, map[string]any{"cardholder_first": "Ann", "cardholder_last": "Lee", "number": "5555555555554444", "cvv": "123", "exp_month": "1", "exp_year": "2030"})
-	if _, err := v.UpdateCard(b["id"].(string), map[string]any{"label": "Edited", "cvv": "999"}); err != nil {
-		t.Fatal(err)
-	}
-	v.MarkUsed(a["id"].(string))
-	goList := normJSON(t, v.ListCards())
-	v.Close()
-
-	out := runPy(t, `
-ids = [c["id"] for c in vault.list_cards()]
-print(json.dumps({"list": vault.list_cards(), "secrets": {i: {k: vault.get_secret(i)[k] for k in ("number", "cvv", "notes", "label")} for i in ids}, "meta": dict(vault._conn.execute("SELECT k, v FROM vault_meta").fetchall())}, ensure_ascii=False))
-`, dir)
-	var res struct {
-		List    []any                        `json:"list"`
-		Secrets map[string]map[string]string `json:"secrets"`
-		Meta    map[string]string            `json:"meta"`
-	}
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
-	if !reflect.DeepEqual(goList, normJSON(t, res.List)) {
-		t.Fatalf("list mismatch\n go: %v\n py: %v", goList, res.List)
-	}
-	if s := res.Secrets[a["id"].(string)]; s["number"] != "4111111111111111" || s["cvv"] != "321" || s["notes"] != "测试 \"q\"" {
-		t.Fatal(s)
-	}
-	if s := res.Secrets[b["id"].(string)]; s["number"] != "5555555555554444" || s["cvv"] != "999" || s["label"] != "Edited" {
-		t.Fatal(s)
-	}
-	if !reflect.DeepEqual(res.Meta, map[string]string{"format": FormatVersion, "cipher": "aes-256-gcm", "kdf": "scrypt"}) {
-		t.Fatal(res.Meta)
-	}
-}
 
 func TestLegacyCardsEncMigration(t *testing.T) {
 	dir := t.TempDir()
