@@ -516,8 +516,7 @@ const columns = computed<DataTableColumns<PoolNode>>(() => [
     </div>
 
     <NAlert v-if="status && !status.available" type="warning" :bordered="false">
-      当前环境没有 sing-box 内核：节点会被保存，但不会开启本地入口。Docker 镜像已内置；本机运行请安装 sing-box，
-      或用 <span class="mono">SELFHOST_SINGBOX_BIN</span> 指定路径。
+      sing-box 内核不可用：节点会被保存，但不会开启本地入口。内核已编译进程序，请查看服务日志。
     </NAlert>
     <NAlert v-else-if="status?.error" type="error" :bordered="false" title="内核报错">
       <pre class="kernel-err mono">{{ status.error }}</pre>
