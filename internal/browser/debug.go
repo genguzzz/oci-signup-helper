@@ -21,6 +21,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom/debugeval"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 type indexedFrame struct {
@@ -132,7 +133,7 @@ func selectFrames(page dom.Page, frameIndex any, urlContains string) []indexedFr
 
 func frameName(t dom.Target) string {
 	if f, ok := t.(dom.Frame); ok {
-		return runeTrunc(f.Name(), 80)
+		return jsonval.TruncRunes(f.Name(), 80)
 	}
 	return ""
 }
@@ -157,7 +158,7 @@ func (s *Session) inspectLiveOnThread() map[string]any {
 	if err != nil {
 		title = ""
 	}
-	title = runeTrunc(title, 200)
+	title = jsonval.TruncRunes(title, 200)
 	main := page.MainFrame()
 	frames := []any{}
 	for idx, fr := range framesOf(page) {
@@ -176,10 +177,10 @@ func (s *Session) inspectLiveOnThread() map[string]any {
 			if err != nil {
 				btxt = ""
 			}
-			btxt = runeTrunc(strings.ReplaceAll(strings.TrimSpace(btxt), "\n", " "), 80)
+			btxt = jsonval.TruncRunes(strings.ReplaceAll(strings.TrimSpace(btxt), "\n", " "), 80)
 			if btxt == "" {
 				v, _ := item.GetAttribute("value", 400)
-				btxt = runeTrunc(v, 80)
+				btxt = jsonval.TruncRunes(v, 80)
 			}
 			dis, err := item.IsDisabled(400)
 			if err != nil {
@@ -214,7 +215,7 @@ func (s *Session) inspectLiveOnThread() map[string]any {
 			if err != nil {
 				continue
 			}
-			txt = runeTrunc(strings.ReplaceAll(strings.TrimSpace(txt), "\n", " "), 180)
+			txt = jsonval.TruncRunes(strings.ReplaceAll(strings.TrimSpace(txt), "\n", " "), 180)
 			if txt != "" && !seen[txt] {
 				seen[txt] = true
 				alerts = append(alerts, txt)
@@ -354,7 +355,7 @@ func (s *Session) debugActionOnThread(payload map[string]any) (res map[string]an
 				if err != nil {
 					continue
 				}
-				results = append(results, map[string]any{"frame_index": c.idx, "frame_url": SafeURL(c.fr.URL()), "text": runeTrunc(txt, 1500)})
+				results = append(results, map[string]any{"frame_index": c.idx, "frame_url": SafeURL(c.fr.URL()), "text": jsonval.TruncRunes(txt, 1500)})
 			}
 		}
 		shown := selector
@@ -387,7 +388,7 @@ func (s *Session) debugActionOnThread(payload map[string]any) (res map[string]an
 				}
 				samples = append(samples, map[string]any{
 					"index": i, "visible": dom.Visible(item), "disabled": dis,
-					"text": runeTrunc(strings.ReplaceAll(strings.TrimSpace(txt), "\n", " "), 120),
+					"text": jsonval.TruncRunes(strings.ReplaceAll(strings.TrimSpace(txt), "\n", " "), 120),
 				})
 			}
 			matches = append(matches, map[string]any{"frame_index": c.idx, "frame_url": SafeURL(c.fr.URL()), "count": cnt, "samples": samples})
@@ -437,7 +438,7 @@ func (s *Session) debugActionOnThread(payload map[string]any) (res map[string]an
 	}
 	var shot any
 	if payloadBool(payload, "screenshot") {
-		shot = nilIfEmpty(s.captureMilestone("debug_"+action, "After debug "+action+" on "+runeTrunc(selector, 40), ""))
+		shot = nilIfEmpty(s.captureMilestone("debug_"+action, "After debug "+action+" on "+jsonval.TruncRunes(selector, 40), ""))
 	}
 	return map[string]any{"ok": true, "action": action, "selector": selector, "frame_index": chosenIdx, "frame_url": chosenURL, "screenshot": shot}, nil
 }
@@ -555,7 +556,7 @@ func RunExtendedDebugAction(s *Session, page dom.Page, payload map[string]any) (
 		c := frames[0]
 		result, err := debugeval.Eval(c.fr, script)
 		if err != nil {
-			return nil, dErr("eval_js failed: %s", runeTrunc(err.Error(), 300))
+			return nil, dErr("eval_js failed: %s", jsonval.TruncRunes(err.Error(), 300))
 		}
 		return map[string]any{"ok": true, "action": "eval_js", "frame_index": c.idx, "frame_url": SafeURL(c.fr.URL()), "result": result}, nil
 	case "exec_python":

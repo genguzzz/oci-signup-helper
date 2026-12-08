@@ -346,11 +346,11 @@ func envDefault(env Env, k, def string) string {
 	return def
 }
 
-// pyInt mimics int(str) for env values (surrounding whitespace allowed).
-func pyInt(s string) (int, error) {
-	n, err := strconv.Atoi(strings.TrimSpace(strings.ReplaceAll(s, "_", "")))
+// envInt parses an integer setting (surrounding whitespace allowed).
+func envInt(name, s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
 	if err != nil {
-		return 0, fmt.Errorf("invalid literal for int() with base 10: '%s'", s)
+		return 0, fmt.Errorf("%s must be an integer, got %q", name, s)
 	}
 	return n, nil
 }
@@ -385,7 +385,7 @@ func Load(env Env) (*Config, error) {
 	if !LocalHosts[host] && !(allowNonLocal && (host == "0.0.0.0" || host == "::")) {
 		return nil, errors.New("SELFHOST_LISTEN must bind to localhost only (127.0.0.1, localhost, or ::1)")
 	}
-	port, err := pyInt(listen[i+1:])
+	port, err := envInt("SELFHOST_LISTEN port", listen[i+1:])
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ func Load(env Env) (*Config, error) {
 	}
 
 	dataDir := expandUser(envDefault(env, "SELFHOST_DATA_DIR", "/var/lib/selfhost"))
-	ttl, err := pyInt(envDefault(env, "SELFHOST_DATA_TTL_MINUTES", "120"))
+	ttl, err := envInt("SELFHOST_DATA_TTL_MINUTES", envDefault(env, "SELFHOST_DATA_TTL_MINUTES", "120"))
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +449,7 @@ func Load(env Env) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	tgPoll, err := pyInt(envDefault(env, "TELEGRAM_POLL_SECONDS", "25"))
+	tgPoll, err := envInt("TELEGRAM_POLL_SECONDS", envDefault(env, "TELEGRAM_POLL_SECONDS", "25"))
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +501,7 @@ func Load(env Env) (*Config, error) {
 	if displayMode != "session" && displayMode != "shared" {
 		return nil, errors.New("SELFHOST_DISPLAY_MODE must be 'session' or 'shared'")
 	}
-	idle, err := pyInt(envDefault(env, "SELFHOST_OPERATOR_IDLE_MINUTES", "30"))
+	idle, err := envInt("SELFHOST_OPERATOR_IDLE_MINUTES", envDefault(env, "SELFHOST_OPERATOR_IDLE_MINUTES", "30"))
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +515,7 @@ func Load(env Env) (*Config, error) {
 	}
 	sbBase := 21000
 	if raw := envDefault(env, "SELFHOST_SINGBOX_PORT_BASE", "21000"); raw != "" {
-		if sbBase, err = pyInt(raw); err != nil {
+		if sbBase, err = envInt("SELFHOST_SINGBOX_PORT_BASE", raw); err != nil {
 			return nil, err
 		}
 	}
@@ -531,7 +531,7 @@ func Load(env Env) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	rounds, err := pyInt(envDefault(env, "CAPTCHA_MAX_ROUNDS", "5"))
+	rounds, err := envInt("CAPTCHA_MAX_ROUNDS", envDefault(env, "CAPTCHA_MAX_ROUNDS", "5"))
 	if err != nil {
 		return nil, err
 	}

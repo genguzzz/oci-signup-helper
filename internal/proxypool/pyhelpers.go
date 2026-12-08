@@ -1,9 +1,8 @@
 package proxypool
 
-// Small emulations of Python builtins and stdlib behaviour the parser and pool rely on
-// (str(), bool(), int(), str.strip/splitlines, urllib.parse.unquote/parse_qs, base64,
-// json.dumps(sort_keys=True, ensure_ascii=False)), so inputs are accepted, rejected and
-// hashed exactly as the Python service does.
+// Python str()/int()/splitlines/unquote/parse_qs/base64/json.dumps behaviour the subscription
+// parser relies on. Everything here feeds NodeKey or decides which nodes parse, so it must keep
+// producing byte-identical output for existing stored node keys.
 
 import (
 	"bytes"
@@ -14,28 +13,14 @@ import (
 	"io"
 	"math"
 	"math/big"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
-
-// pyIsSpace is str.isspace for one character (also what \s matches in a str pattern).
-func pyIsSpace(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }
-
-// pyStrip is str.strip() without arguments.
-func pyStrip(s string) string { return strings.TrimFunc(s, pyIsSpace) }
-
-// truncRunes is s[:n] on a Python str (code points, not bytes).
-func truncRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n])
-}
 
 // pySplitlines is str.splitlines() (keepends=False).
 func pySplitlines(s string) []string {
@@ -66,61 +51,9 @@ func pySplitlines(s string) []string {
 	return out
 }
 
-// pyTruthy is bool(v).
-func pyTruthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case string:
-		return x != ""
-	case int:
-		return x != 0
-	case int64:
-		return x != 0
-	case uint64:
-		return x != 0
-	case float64:
-		return x != 0
-	case json.Number:
-		f, err := strconv.ParseFloat(string(x), 64)
-		return err != nil || f != 0
-	case []any:
-		return len(x) > 0
-	case []string:
-		return len(x) > 0
-	case map[string]any:
-		return len(x) > 0
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Slice, reflect.Map:
-		return rv.Len() > 0
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return rv.Int() != 0
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return rv.Uint() != 0
-	}
-	return true
-}
-
-// pyOr is Python's `a or b or ...`: the first truthy value, else the last one.
-func pyOr(vals ...any) any {
-	for _, v := range vals {
-		if pyTruthy(v) {
-			return v
-		}
-	}
-	if len(vals) == 0 {
-		return nil
-	}
-	return vals[len(vals)-1]
-}
-
 // strOr is str(v or "").
 func strOr(v any) string {
-	if !pyTruthy(v) {
+	if !jsonval.Bool(v) {
 		return ""
 	}
 	return pyStr(v)
@@ -296,7 +229,7 @@ func pyTypeName(v any) string {
 // decimal digits are accepted, like Python.
 func pyIntFromString(s string) (*big.Int, error) {
 	bad := fmt.Errorf("invalid literal for int() with base 10: %s", pyQuoteRepr(s))
-	t := pyStrip(s)
+	t := jsonval.Strip(s)
 	neg := false
 	if t != "" && (t[0] == '+' || t[0] == '-') {
 		neg = t[0] == '-'
@@ -523,7 +456,7 @@ func parseQS(qs string, keepBlank bool) map[string][]string {
 func b64decode(raw string) ([]byte, error) {
 	s := strings.Map(func(r rune) rune {
 		switch {
-		case pyIsSpace(r):
+		case jsonval.IsSpace(r):
 			return -1
 		case r == '-':
 			return '+'

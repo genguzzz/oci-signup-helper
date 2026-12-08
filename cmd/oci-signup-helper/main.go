@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -283,7 +284,7 @@ func panelMain(argv []string) int {
 		defProxy = "direct"
 	}
 	logRoot.Info(fmt.Sprintf("listening addr=%s:%d mailhub=%s captcha_solver=%s novnc=%s kernel=%s scheduler=True default_proxy=%s",
-		cfg.ListenHost, cfg.ListenPort, pyBool(cfg.MailhubEnabled()), solverReady, novnc, cfg.BrowserKernel, defProxy))
+		cfg.ListenHost, cfg.ListenPort, strconv.FormatBool(cfg.MailhubEnabled()), solverReady, novnc, cfg.BrowserKernel, defProxy))
 	serveErr := httpd.ServeForever()
 
 	httpd.CloseStreams()
@@ -302,13 +303,6 @@ func panelMain(argv []string) int {
 		return 1
 	}
 	return 0
-}
-
-func pyBool(b bool) string {
-	if b {
-		return "True"
-	}
-	return "False"
 }
 
 // orderedJSON re-renders a flat JSON object with keys in the given order and Python's

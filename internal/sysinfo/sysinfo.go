@@ -19,7 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
+
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 // ActiveStatuses is browser_engine.ACTIVE_STATUSES (copied to keep this package independent of
@@ -104,11 +105,7 @@ func isDigits(s string) bool {
 	return true
 }
 
-func pyStrip(s string) string { return strings.TrimFunc(s, pyIsSpace) }
-
-func pyIsSpace(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }
-
-func pySplit(s string) []string { return strings.FieldsFunc(s, pyIsSpace) }
+func splitFields(s string) []string { return strings.FieldsFunc(s, jsonval.IsSpace) }
 
 func splitLines(s string) []string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
@@ -125,7 +122,7 @@ func parseKibTable(text string, wanted map[string]string) map[string]int64 {
 	for _, line := range splitLines(text) {
 		name, rest, _ := strings.Cut(line, ":")
 		if key, ok := wanted[name]; ok {
-			parts := pySplit(rest)
+			parts := splitFields(rest)
 			if len(parts) > 0 && isDigits(parts[0]) {
 				if n, err := strconv.ParseInt(parts[0], 10, 64); err == nil {
 					out[key] = n * KiB
@@ -258,7 +255,7 @@ func (s *SystemStatus) readProc(pid int) *ProcInfo {
 	}
 	var fields []string
 	if closeIdx+2 <= len(stat) {
-		fields = pySplit(stat[closeIdx+2:])
+		fields = splitFields(stat[closeIdx+2:])
 	}
 	if len(fields) < 22 {
 		return nil
@@ -275,7 +272,7 @@ func (s *SystemStatus) readProc(pid int) *ProcInfo {
 	if b, err := os.ReadFile(filepath.Join(base, "cmdline")); err == nil {
 		cmdRaw = b
 	}
-	cmdline := pyStrip(decodeReplace([]byte(strings.ReplaceAll(string(cmdRaw), "\x00", " "))))
+	cmdline := jsonval.Strip(decodeReplace([]byte(strings.ReplaceAll(string(cmdRaw), "\x00", " "))))
 	info := &ProcInfo{PID: pid, PPID: int(ints[1]), Comm: comm, Cmdline: cmdline, State: fields[0],
 		Threads: int(ints[17]), CPUTicks: ints[11] + ints[12], StartTicks: ints[19], Category: "other"}
 	mem := parseKibTable(readText(filepath.Join(base, "smaps_rollup")), SmapsKeys)
@@ -375,7 +372,7 @@ func (s *SystemStatus) collectProcesses(selfPid int) []*ProcInfo {
 func (s *SystemStatus) bootTime() float64 {
 	for _, line := range splitLines(readText(filepath.Join(s.ProcRoot, "stat"))) {
 		if strings.HasPrefix(line, "btime ") {
-			if f := pySplit(line); len(f) > 1 {
+			if f := splitFields(line); len(f) > 1 {
 				v, _ := strconv.ParseFloat(f[1], 64)
 				return v
 			}
@@ -386,7 +383,7 @@ func (s *SystemStatus) bootTime() float64 {
 
 func (s *SystemStatus) hostMemory() map[string]any {
 	info := parseKibTable(readText(filepath.Join(s.ProcRoot, "meminfo")), identity(MeminfoKeys))
-	load := pySplit(readText(filepath.Join(s.ProcRoot, "loadavg")))
+	load := splitFields(readText(filepath.Join(s.ProcRoot, "loadavg")))
 	loads := []any{}
 	if len(load) >= 3 {
 		for _, x := range load[:3] {
@@ -433,14 +430,14 @@ func intOrNil(s string) any {
 
 func (s *SystemStatus) containerMemory() map[string]any {
 	if cg := s.cgroupDir(); cg != "" {
-		current := pyStrip(readText(filepath.Join(cg, "memory.current")))
-		limit := pyStrip(readText(filepath.Join(cg, "memory.max")))
-		peak := pyStrip(readText(filepath.Join(cg, "memory.peak")))
+		current := jsonval.Strip(readText(filepath.Join(cg, "memory.current")))
+		limit := jsonval.Strip(readText(filepath.Join(cg, "memory.max")))
+		peak := jsonval.Strip(readText(filepath.Join(cg, "memory.peak")))
 		stat := map[string]int64{}
 		for _, line := range splitLines(readText(filepath.Join(cg, "memory.stat"))) {
 			key, val, _ := strings.Cut(line, " ")
-			if CgroupStatKeys[key] && isDigits(pyStrip(val)) {
-				if n, err := strconv.ParseInt(pyStrip(val), 10, 64); err == nil {
+			if CgroupStatKeys[key] && isDigits(jsonval.Strip(val)) {
+				if n, err := strconv.ParseInt(jsonval.Strip(val), 10, 64); err == nil {
 					stat[key] = n
 				}
 			}
@@ -459,12 +456,12 @@ func (s *SystemStatus) containerMemory() map[string]any {
 		}
 	}
 	v1 := filepath.Join(s.CgroupRoot, "memory")
-	usage := pyStrip(readText(filepath.Join(v1, "memory.usage_in_bytes")))
+	usage := jsonval.Strip(readText(filepath.Join(v1, "memory.usage_in_bytes")))
 	used, ok := intOrNil(usage).(int64)
 	if !ok {
 		return nil
 	}
-	limitRaw := pyStrip(readText(filepath.Join(v1, "memory.limit_in_bytes")))
+	limitRaw := jsonval.Strip(readText(filepath.Join(v1, "memory.limit_in_bytes")))
 	var limit any
 	if n, ok := intOrNil(limitRaw).(int64); ok && n < 1<<60 {
 		limit = n
@@ -472,8 +469,8 @@ func (s *SystemStatus) containerMemory() map[string]any {
 	stat := map[string]int64{}
 	for _, line := range splitLines(readText(filepath.Join(v1, "memory.stat"))) {
 		key, val, _ := strings.Cut(line, " ")
-		if mapped, ok := V1StatKeys[key]; ok && isDigits(pyStrip(val)) {
-			if n, err := strconv.ParseInt(pyStrip(val), 10, 64); err == nil {
+		if mapped, ok := V1StatKeys[key]; ok && isDigits(jsonval.Strip(val)) {
+			if n, err := strconv.ParseInt(jsonval.Strip(val), 10, 64); err == nil {
 				stat[mapped] = n
 			}
 		}
@@ -705,46 +702,8 @@ func cpuOrZero(v any) float64 {
 	return 0
 }
 
-// displayOf is str(sess.get("display") or "").
-func displayOf(sess map[string]any) string {
-	switch d := sess["display"].(type) {
-	case string:
-		return d
-	case nil:
-		return ""
-	case bool:
-		if d {
-			return "True"
-		}
-		return ""
-	case float64:
-		if d == 0 {
-			return ""
-		}
-		return strconv.FormatFloat(d, 'g', -1, 64)
-	}
-	return ""
-}
-
-func truthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case string:
-		return x != ""
-	case float64:
-		return x != 0
-	case int:
-		return x != 0
-	case map[string]any:
-		return len(x) > 0
-	case []any:
-		return len(x) > 0
-	}
-	return true
-}
+// displayOf is the session's display name ("" when unset).
+func displayOf(sess map[string]any) string { return jsonval.StringOr(sess["display"], "") }
 
 func sessionRow(sess map[string]any, rows []map[string]any) map[string]any {
 	disp := displayOf(sess)
@@ -765,7 +724,7 @@ func sessionRow(sess map[string]any, rows []map[string]any) map[string]any {
 		"current_stage": get(sess, "current_stage", ""),
 		"detail":        get(sess, "detail", ""),
 		"display":       disp,
-		"focused":       truthy(sess["focused"]),
+		"focused":       jsonval.Bool(sess["focused"]),
 		"updated_at":    get(sess, "updated_at", ""),
 		"processes":     n,
 		"pss":           pss,

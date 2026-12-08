@@ -18,6 +18,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	sjson "github.com/sagernet/sing/common/json"
 
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/privacy"
 )
 
@@ -232,7 +233,7 @@ func (r *SingBoxRunner) startLocked(instance *box.Box, cancel context.CancelFunc
 		return false
 	}
 	r.instance, r.cancel = instance, cancel
-	r.startedAt = nowISO()
+	r.startedAt = jsonval.NowISO()
 	r.lastError = ""
 	return true
 }

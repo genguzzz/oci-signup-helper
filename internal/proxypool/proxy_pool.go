@@ -47,6 +47,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 	"github.com/genguzzz/oci-signup-helper/internal/store"
 )
@@ -75,31 +76,8 @@ type PoolNotFound struct{ Msg string }
 
 func (e *PoolNotFound) Error() string { return e.Msg }
 
-func nowISO() string { return time.Now().UTC().Format("2006-01-02T15:04:05Z") }
-
-// parseISO is _parse_iso: epoch seconds of an ISO timestamp, 0 when unparsable.
-func parseISO(raw string) float64 {
-	s := strings.Replace(raw, "Z", "+00:00", 1)
-	for _, layout := range []string{
-		"2006-01-02T15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999-07:00",
-		"2006-01-02T15:04-07:00", "2006-01-02T15-07:00",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return float64(t.UnixNano()) / 1e9
-		}
-	}
-	for _, layout := range []string{
-		"2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999", "2006-01-02T15:04", "2006-01-02",
-	} {
-		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
-			return float64(t.UnixNano()) / 1e9
-		}
-	}
-	return 0
-}
-
 func validateSubURL(raw string) (string, error) {
-	u := pyStrip(raw)
+	u := jsonval.Strip(raw)
 	parts := pyurl.Split(u)
 	if checkNetloc(parts.Netloc) != nil {
 		return "", errors.New("Invalid IPv6 URL") // a ValueError in Python, not a PoolError
@@ -257,15 +235,15 @@ func (p *ProxyPool) load() error {
 	}
 	if subs, ok := m["subscriptions"].([]any); ok {
 		for _, s := range subs {
-			if sub, ok := asMap(s); ok && pyTruthy(sub["id"]) && pyTruthy(sub["url"]) {
-				p.subs.set(pyStr(sub["id"]), sub)
+			if sub, ok := asMap(s); ok && jsonval.Bool(sub["id"]) && jsonval.Bool(sub["url"]) {
+				p.subs.set(jsonval.String(sub["id"]), sub)
 			}
 		}
 	}
 	if nodes, ok := m["nodes"].([]any); ok {
 		for _, n := range nodes {
 			node, ok := asMap(n)
-			if !ok || !pyTruthy(node["id"]) {
+			if !ok || !jsonval.Bool(node["id"]) {
 				continue
 			}
 			if _, ok := asMap(node["outbound"]); !ok {
@@ -277,10 +255,10 @@ func (p *ProxyPool) load() error {
 			if _, ok := node["test"]; !ok {
 				node["test"] = nil
 			}
-			if port, err := pyInt(node["local_port"]); err == nil {
+			if port, err := jsonval.Int(node["local_port"]); err == nil {
 				node["local_port"] = port
 			}
-			p.nodes.set(pyStr(node["id"]), node)
+			p.nodes.set(jsonval.String(node["id"]), node)
 		}
 	}
 	return nil
@@ -308,20 +286,13 @@ func (p *ProxyPool) changed() {
 // ---------------------------------------------------------------- views
 
 func nodePort(node map[string]any) int {
-	port, _ := pyInt(node["local_port"])
+	port, _ := jsonval.Int(node["local_port"])
 	return port
 }
 
 func enabled(rec map[string]any) bool {
 	v, ok := rec["enabled"]
-	return !ok || pyTruthy(v)
-}
-
-func getOr(m map[string]any, key string, def any) any {
-	if v, ok := m[key]; ok {
-		return v
-	}
-	return def
+	return !ok || jsonval.Bool(v)
 }
 
 // NodeURL is the loopback proxy URL of a stored node.
@@ -353,31 +324,31 @@ func (p *ProxyPool) nodeViewLocked(node map[string]any) map[string]any {
 	ob, _ := asMap(node["outbound"])
 	tlsOn := false
 	if t, ok := asMap(ob["tls"]); ok {
-		tlsOn = pyTruthy(t["enabled"])
+		tlsOn = jsonval.Bool(t["enabled"])
 	}
 	var transport any = ""
 	if t, ok := asMap(ob["transport"]); ok {
-		transport = getOr(t, "type", "")
+		transport = jsonval.Get(t, "type", "")
 	}
 	sourceName := "手动导入"
-	if sub, ok := p.subs.get(strOr(node["source_id"])); ok {
-		sourceName = pyStr(sub["name"])
+	if sub, ok := p.subs.get(jsonval.StringOr(node["source_id"], "")); ok {
+		sourceName = jsonval.String(sub["name"])
 	}
 	return map[string]any{
 		"id":          node["id"],
 		"name":        node["name"],
-		"protocol":    getOr(ob, "type", ""),
-		"server":      getOr(ob, "server", ""),
-		"server_port": getOr(ob, "server_port", 0),
+		"protocol":    jsonval.Get(ob, "type", ""),
+		"server":      jsonval.Get(ob, "server", ""),
+		"server_port": jsonval.Get(ob, "server_port", 0),
 		"tls":         tlsOn,
 		"transport":   transport,
 		"local_port":  node["local_port"],
 		"url":         NodeURL(node),
 		"enabled":     enabled(node),
-		"source_id":   getOr(node, "source_id", ""),
+		"source_id":   jsonval.Get(node, "source_id", ""),
 		"source_name": sourceName,
 		"test":        copyValue(node["test"]),
-		"created_at":  getOr(node, "created_at", ""),
+		"created_at":  jsonval.Get(node, "created_at", ""),
 	}
 }
 
@@ -388,23 +359,23 @@ func (p *ProxyPool) subViewLocked(sub map[string]any) map[string]any {
 			count++
 		}
 	}
-	hours, _ := pyInt(pyOr(sub["auto_update_hours"], 0))
+	hours, _ := jsonval.Int(jsonval.Or(sub["auto_update_hours"], 0))
 	userinfo := sub["userinfo"]
-	if !pyTruthy(userinfo) {
+	if !jsonval.Bool(userinfo) {
 		userinfo = map[string]any{}
 	}
 	return map[string]any{
 		"id":                sub["id"],
 		"name":              sub["name"],
-		"url_masked":        MaskURL(pyStr(sub["url"])),
+		"url_masked":        MaskURL(jsonval.String(sub["url"])),
 		"auto_update_hours": hours,
 		"enabled":           enabled(sub),
 		"node_count":        count,
-		"updated_at":        getOr(sub, "updated_at", ""),
-		"last_error":        getOr(sub, "last_error", ""),
+		"updated_at":        jsonval.Get(sub, "updated_at", ""),
+		"last_error":        jsonval.Get(sub, "last_error", ""),
 		"last_result":       copyValue(sub["last_result"]),
 		"userinfo":          copyValue(userinfo),
-		"created_at":        getOr(sub, "created_at", ""),
+		"created_at":        jsonval.Get(sub, "created_at", ""),
 	}
 }
 
@@ -437,7 +408,7 @@ func (p *ProxyPool) ListSubscriptions() []map[string]any {
 	defer p.mu.Unlock()
 	subs := p.subs.values()
 	sort.SliceStable(subs, func(i, j int) bool {
-		return pyStr(getOr(subs[i], "created_at", "")) < pyStr(getOr(subs[j], "created_at", ""))
+		return jsonval.String(jsonval.Get(subs[i], "created_at", "")) < jsonval.String(jsonval.Get(subs[j], "created_at", ""))
 	})
 	out := make([]map[string]any, len(subs))
 	for i, s := range subs {
@@ -469,7 +440,7 @@ func (p *ProxyPool) Status() map[string]any {
 	if p.applyError != "" {
 		out["error"] = p.applyError
 	} else {
-		out["error"] = getOr(runner, "error", "")
+		out["error"] = jsonval.Get(runner, "error", "")
 	}
 	out["node_count"] = p.nodes.len()
 	out["enabled_count"] = enabledCount
@@ -493,7 +464,7 @@ func (p *ProxyPool) ProxyEntries() []map[string]any {
 			continue
 		}
 		out = append(out, map[string]any{
-			"id":       "pool-" + pyStr(node["id"]),
+			"id":       "pool-" + jsonval.String(node["id"]),
 			"label":    node["name"],
 			"url":      node["url"],
 			"custom":   false,
@@ -508,7 +479,7 @@ func (p *ProxyPool) ProxyEntries() []map[string]any {
 
 // TimezoneForURL returns the cached probe IANA timezone for a pool node URL, or "" if unknown.
 func (p *ProxyPool) TimezoneForURL(u string) string {
-	target := pyStrip(u)
+	target := jsonval.Strip(u)
 	if target == "" {
 		return ""
 	}
@@ -516,8 +487,8 @@ func (p *ProxyPool) TimezoneForURL(u string) string {
 	defer p.mu.Unlock()
 	for _, node := range p.nodes.values() {
 		if NodeURL(node) == target {
-			if test, ok := asMap(node["test"]); ok && pyTruthy(test["ok"]) && pyTruthy(test["timezone"]) {
-				return pyStrip(pyStr(test["timezone"]))
+			if test, ok := asMap(node["test"]); ok && jsonval.Bool(test["ok"]) && jsonval.Bool(test["timezone"]) {
+				return jsonval.Strip(jsonval.String(test["timezone"]))
 			}
 			break
 		}
@@ -552,8 +523,8 @@ func (p *ProxyPool) merge(sourceID string, parsed []Node, replace bool) (map[str
 		}
 		var gone []string
 		for _, n := range p.nodes.values() {
-			if n["source_id"] == sourceID && !incoming[pyStr(n["key"])] {
-				gone = append(gone, pyStr(n["id"]))
+			if n["source_id"] == sourceID && !incoming[jsonval.String(n["key"])] {
+				gone = append(gone, jsonval.String(n["id"]))
 			}
 		}
 		for _, nid := range gone {
@@ -564,7 +535,7 @@ func (p *ProxyPool) merge(sourceID string, parsed []Node, replace bool) (map[str
 	byKey := map[string]map[string]any{}
 	used := map[int]bool{}
 	for _, n := range p.nodes.values() {
-		byKey[pyStr(n["key"])] = n
+		byKey[jsonval.String(n["key"])] = n
 		used[nodePort(n)] = true
 	}
 	seen := map[string]bool{}
@@ -606,7 +577,7 @@ func (p *ProxyPool) merge(sourceID string, parsed []Node, replace bool) (map[str
 			"local_port": port,
 			"enabled":    true,
 			"test":       nil,
-			"created_at": nowISO(),
+			"created_at": jsonval.NowISO(),
 		}
 		p.nodes.set(nid, node)
 		byKey[key] = node
@@ -745,7 +716,7 @@ func randomHex(n int) string {
 }
 
 func clampHours(v any) (int, error) {
-	h, err := pyInt(pyOr(v, 0))
+	h, err := jsonval.Int(jsonval.Or(v, 0))
 	if err != nil {
 		return 0, err
 	}
@@ -755,7 +726,7 @@ func clampHours(v any) (int, error) {
 // AddSubscription adds a subscription ({"url", "name", "auto_update_hours"}) and fetches it once.
 // Returns {"subscription": view|nil, "result": refresh result}.
 func (p *ProxyPool) AddSubscription(data map[string]any) (map[string]any, error) {
-	u, err := validateSubURL(strOr(data["url"]))
+	u, err := validateSubURL(jsonval.StringOr(data["url"], ""))
 	if err != nil {
 		return nil, err
 	}
@@ -787,7 +758,7 @@ func (p *ProxyPool) AddSubscription(data map[string]any) (map[string]any, error)
 		"url":               u,
 		"auto_update_hours": hours,
 		"enabled":           true,
-		"created_at":        nowISO(),
+		"created_at":        jsonval.NowISO(),
 		"updated_at":        "",
 		"last_error":        "",
 	}
@@ -831,10 +802,10 @@ func (p *ProxyPool) UpdateSubscription(sid string, data map[string]any) (map[str
 		return nil, &PoolNotFound{"subscription not found: " + sid}
 	}
 	if _, ok := data["name"]; ok {
-		sub["name"] = CleanName(data["name"], pyStr(sub["name"]))
+		sub["name"] = CleanName(data["name"], jsonval.String(sub["name"]))
 	}
-	if pyTruthy(data["url"]) {
-		u, err := validateSubURL(pyStr(data["url"]))
+	if jsonval.Bool(data["url"]) {
+		u, err := validateSubURL(jsonval.String(data["url"]))
 		if err != nil {
 			p.mu.Unlock()
 			return nil, err
@@ -856,7 +827,7 @@ func (p *ProxyPool) UpdateSubscription(sid string, data map[string]any) (map[str
 		sub["auto_update_hours"] = hours
 	}
 	if v, ok := data["enabled"]; ok {
-		sub["enabled"] = pyTruthy(v)
+		sub["enabled"] = jsonval.Bool(v)
 	}
 	err := p.saveLocked()
 	view := p.subViewLocked(sub)
@@ -879,7 +850,7 @@ func (p *ProxyPool) DeleteSubscription(sid string) (int, error) {
 	var gone []string
 	for _, n := range p.nodes.values() {
 		if n["source_id"] == sid {
-			gone = append(gone, pyStr(n["id"]))
+			gone = append(gone, jsonval.String(n["id"]))
 		}
 	}
 	for _, nid := range gone {
@@ -909,7 +880,7 @@ func (p *ProxyPool) RefreshSubscription(sid string) (map[string]any, error) {
 		p.mu.Unlock()
 		return nil, &PoolNotFound{"subscription not found: " + sid}
 	}
-	u := pyStr(sub["url"])
+	u := jsonval.String(sub["url"])
 	p.mu.Unlock()
 
 	var parsed *ParseResult
@@ -932,7 +903,7 @@ func (p *ProxyPool) RefreshSubscription(sid string) (map[string]any, error) {
 		var serr error
 		if s, ok := p.subs.get(sid); ok {
 			s["last_error"] = err.Error()
-			s["updated_at"] = nowISO()
+			s["updated_at"] = jsonval.NowISO()
 			serr = p.saveLocked()
 		}
 		p.mu.Unlock()
@@ -953,7 +924,7 @@ func (p *ProxyPool) RefreshSubscription(sid string) (map[string]any, error) {
 	var serr error
 	if s, ok := p.subs.get(sid); ok {
 		s["last_error"] = ""
-		s["updated_at"] = nowISO()
+		s["updated_at"] = jsonval.NowISO()
 		s["last_result"] = copyValue(result)
 		info := map[string]any{}
 		for k, v := range ParseUserinfoHeader(headers["subscription-userinfo"]) {
@@ -984,13 +955,13 @@ func (p *ProxyPool) RefreshDue() ([]string, error) { return p.RefreshDueAt(time.
 // RefreshDueAt is refresh_due(now=...). Failures are logged and alerted; an unexpected error
 // (e.g. the store cannot be written) stops the run and is returned.
 func (p *ProxyPool) RefreshDueAt(now time.Time) ([]string, error) {
-	ts := float64(now.UnixNano()) / 1e9
 	p.mu.Lock()
 	var due []string
 	for _, s := range p.subs.values() {
-		hours, _ := pyInt(pyOr(s["auto_update_hours"], 0))
-		if enabled(s) && hours > 0 && ts-parseISO(strOr(s["updated_at"])) >= float64(hours*3600) {
-			due = append(due, pyStr(s["id"]))
+		hours, _ := jsonval.Int(jsonval.Or(s["auto_update_hours"], 0))
+		updated, _ := jsonval.ParseISO(jsonval.String(s["updated_at"]))
+		if enabled(s) && hours > 0 && now.Sub(updated) >= time.Duration(hours)*time.Hour {
+			due = append(due, jsonval.String(s["id"]))
 		}
 	}
 	p.mu.Unlock()
@@ -1007,7 +978,7 @@ func (p *ProxyPool) RefreshDueAt(now time.Time) ([]string, error) {
 				p.mu.Lock()
 				name := sid
 				if s, ok := p.subs.get(sid); ok {
-					name = pyStr(getOr(s, "name", sid))
+					name = jsonval.String(jsonval.Get(s, "name", sid))
 				}
 				p.mu.Unlock()
 				func() {
@@ -1079,11 +1050,11 @@ func (p *ProxyPool) UpdateNode(nid string, data map[string]any) (map[string]any,
 	}
 	restart := false
 	if _, ok := data["name"]; ok {
-		node["name"] = CleanName(data["name"], pyStr(node["name"]))
+		node["name"] = CleanName(data["name"], jsonval.String(node["name"]))
 		node["name_locked"] = true
 	}
-	if v, ok := data["enabled"]; ok && pyTruthy(v) != enabled(node) {
-		node["enabled"] = pyTruthy(v)
+	if v, ok := data["enabled"]; ok && jsonval.Bool(v) != enabled(node) {
+		node["enabled"] = jsonval.Bool(v)
 		restart = true
 	}
 	err := p.saveLocked()
@@ -1134,8 +1105,8 @@ func (p *ProxyPool) DeleteFailed() (int, error) {
 	p.mu.Lock()
 	var ids []string
 	for _, n := range p.nodes.values() {
-		if test, ok := asMap(n["test"]); ok && !pyTruthy(test["ok"]) {
-			ids = append(ids, pyStr(n["id"]))
+		if test, ok := asMap(n["test"]); ok && !jsonval.Bool(test["ok"]) {
+			ids = append(ids, jsonval.String(n["id"]))
 		}
 	}
 	p.mu.Unlock()
@@ -1147,7 +1118,7 @@ func (p *ProxyPool) DeleteFailed() (int, error) {
 // TestNodes probes enabled nodes (all when ids is empty) through their local inbounds, on a
 // goroutine when background is true (the HTTP API uses true). Returns {"started": n}.
 func (p *ProxyPool) TestNodes(ids []string, background bool) (map[string]any, error) {
-	if p.runner == nil || !pyTruthy(p.runner.Status()["running"]) {
+	if p.runner == nil || !jsonval.Bool(p.runner.Status()["running"]) {
 		return nil, &PoolError{"sing-box is not running; nothing to test"}
 	}
 	p.mu.Lock()
@@ -1162,8 +1133,8 @@ func (p *ProxyPool) TestNodes(ids []string, background bool) (map[string]any, er
 	type target struct{ id, url string }
 	var targets []target
 	for _, n := range p.nodes.values() {
-		if enabled(n) && (len(ids) == 0 || want[pyStr(n["id"])]) {
-			targets = append(targets, target{pyStr(n["id"]), NodeURL(n)})
+		if enabled(n) && (len(ids) == 0 || want[jsonval.String(n["id"])]) {
+			targets = append(targets, target{jsonval.String(n["id"]), NodeURL(n)})
 		}
 	}
 	if len(targets) == 0 {
@@ -1199,7 +1170,7 @@ func (p *ProxyPool) TestNodes(ids []string, background bool) (map[string]any, er
 						out[k] = v
 					}
 				}
-				out["tested_at"] = nowISO()
+				out["tested_at"] = jsonval.NowISO()
 				p.mu.Lock()
 				if node, ok := p.nodes.get(t.id); ok {
 					node["test"] = out

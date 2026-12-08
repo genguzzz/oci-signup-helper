@@ -12,6 +12,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browser/human"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 func tokenLength(page dom.Page) int { return captcha.TokenLength(page) }
@@ -26,7 +27,7 @@ func hostOf(raw string) string {
 }
 
 func errLine(err error) string {
-	return runeTrunc(firstLine(err.Error()), 160)
+	return jsonval.TruncRunes(firstLine(err.Error()), 160)
 }
 
 func clickOpts(timeout float64) human.ClickOpts { return human.ClickOpts{Timeout: timeout} }
@@ -172,7 +173,7 @@ func (s *Session) fillIdentity(page dom.Page) {
 	s.emitShot("info", "Stage 1 fields filled", shotID(shot))
 	masked := ""
 	if i := strings.Index(email, "@"); i >= 0 {
-		masked = runeTrunc(email, 3) + "***@" + email[i+1:]
+		masked = jsonval.TruncRunes(email, 3) + "***@" + email[i+1:]
 	}
 	s.setStageOutput("stage1_basic", map[string]any{"country": country, "email_masked": masked, "form_filled": true})
 }
@@ -651,7 +652,7 @@ func (s *Session) stage1Email(page dom.Page) {
 			var res mailResult
 			defer func() {
 				if r := recover(); r != nil {
-					res.err = runeTrunc(fmt.Sprint(r), 240)
+					res.err = jsonval.TruncRunes(fmt.Sprint(r), 240)
 				}
 				results <- res
 			}()
@@ -676,7 +677,7 @@ func (s *Session) stage1Email(page dom.Page) {
 			}
 			l, err := s.mail.WaitForVerificationLink(email, since, 240)
 			if err != nil {
-				res.err = runeTrunc(err.Error(), 240)
+				res.err = jsonval.TruncRunes(err.Error(), 240)
 				return
 			}
 			res.link = l
@@ -770,7 +771,7 @@ func (s *Session) fillAlternateName(page dom.Page) {
 	if raw == "" {
 		raw = s.prof("first_name") + " " + s.prof("last_name")
 	}
-	value := runeTrunc(strings.Join(strings.Fields(nonEnglishRE.ReplaceAllString(raw, " ")), " "), 200)
+	value := jsonval.TruncRunes(strings.Join(strings.Fields(nonEnglishRE.ReplaceAllString(raw, " ")), " "), 200)
 	if value == "" {
 		s.emit("warn", "Alternate Name is required but no English name is available; fill it in noVNC")
 		return
@@ -798,7 +799,7 @@ func (s *Session) fillDepartmentName(page dom.Page) {
 		if err != nil || strings.TrimSpace(cur) != "" {
 			continue // keep what is there (an earlier attempt or the operator)
 		}
-		value := runeTrunc(strings.TrimSpace(s.prof(f.key)), 120)
+		value := jsonval.TruncRunes(strings.TrimSpace(s.prof(f.key)), 120)
 		if value == "" {
 			value = f.def
 		}
@@ -887,7 +888,7 @@ func (s *Session) stage2Account(page dom.Page) {
 		must(s.human.ClickLocator(page, page.Locator(radio).First(), clickOpts(8000)))
 		s.emit("info", "Selected account type: "+typeLabel)
 	}); err != nil {
-		s.emit("warn", "Account type selection failed: "+runeTrunc(err.Error(), 120))
+		s.emit("warn", "Account type selection failed: "+jsonval.TruncRunes(err.Error(), 120))
 	}
 
 	s.fillDepartmentName(page)
@@ -919,7 +920,7 @@ func (s *Session) stage2Account(page dom.Page) {
 			must(s.human.ClickLocator(page, opt, human.ClickOpts{Timeout: 8000, NoScroll: true}))
 			s.emit("info", fmt.Sprintf("Selected home region: %s (query=%s)", region, q))
 		}); err != nil {
-			s.emit("warn", "Home region selection failed: "+runeTrunc(err.Error(), 140))
+			s.emit("warn", "Home region selection failed: "+jsonval.TruncRunes(err.Error(), 140))
 		}
 	}
 
@@ -1024,7 +1025,7 @@ func (s *Session) stage2Address(page dom.Page) {
 				}
 			}
 		}); err != nil {
-			s.emit("warn", "State/province selection failed: "+runeTrunc(err.Error(), 140))
+			s.emit("warn", "State/province selection failed: "+jsonval.TruncRunes(err.Error(), 140))
 		}
 	}
 
@@ -1118,14 +1119,14 @@ func (s *Session) detectSiteErrorBanner(page dom.Page) string {
 		if err != nil {
 			continue
 		}
-		txt = runeTrunc(txt, 3000)
+		txt = jsonval.TruncRunes(txt, 3000)
 		low := strings.ToLower(txt)
 		for _, pat := range SiteErrorPatterns {
 			if strings.Contains(low, pat) {
 				for _, line := range strings.Split(txt, "\n") {
 					c := strings.TrimSpace(line)
 					if c != "" && strings.Contains(strings.ToLower(c), pat) {
-						return runeTrunc(c, 220)
+						return jsonval.TruncRunes(c, 220)
 					}
 				}
 				return pat
@@ -1389,7 +1390,7 @@ func (s *Session) selectCardBrand(pframe dom.Target, brand CardBrand) {
 		}
 		s.emit("warn", fmt.Sprintf("Clicked %s but %s stayed unchecked; trying radio fallback", labelSel, radioSel))
 	}); err != nil {
-		s.emit("warn", fmt.Sprintf("Card brand label click (%s) failed: %s", labelSel, runeTrunc(err.Error(), 120)))
+		s.emit("warn", fmt.Sprintf("Card brand label click (%s) failed: %s", labelSel, jsonval.TruncRunes(err.Error(), 120)))
 	}
 	if done {
 		return
@@ -1406,7 +1407,7 @@ func (s *Session) selectCardBrand(pframe dom.Target, brand CardBrand) {
 			done = true
 		}
 	}); err != nil {
-		s.emit("warn", fmt.Sprintf("Card brand fallback check (%s) failed: %s", radioSel, runeTrunc(err.Error(), 120)))
+		s.emit("warn", fmt.Sprintf("Card brand fallback check (%s) failed: %s", radioSel, jsonval.TruncRunes(err.Error(), 120)))
 	}
 	if done {
 		return
@@ -1641,7 +1642,7 @@ func (s *Session) stage3Payment(page dom.Page) {
 		}
 		s.emit("info", "Selected card expiry [redacted]")
 	}); err != nil {
-		s.emit("warn", "Failed to select card expiry: "+runeTrunc(err.Error(), 120))
+		s.emit("warn", "Failed to select card expiry: "+jsonval.TruncRunes(err.Error(), 120))
 	}
 	s.typ(pframe, "#card_cvn", cardStr(card, "cvv"), "Security Code (CVV)", typOpts{redact: true, delay: 105, mode: "card"})
 	s.wait(900)
@@ -1794,7 +1795,7 @@ func (s *Session) stage3Submit(page dom.Page) {
 		if err != nil {
 			return "", ""
 		}
-		return u, runeTrunc(t, 5000)
+		return u, jsonval.TruncRunes(t, 5000)
 	}
 	end := time.Now().Add(s.scaled(45))
 	outcomeText, outcomeStatus, rejection := "", "", ""
@@ -1814,7 +1815,7 @@ func (s *Session) stage3Submit(page dom.Page) {
 			// Let the full error paragraph (e.g. an a/b/c list) finish rendering.
 			s.wait(2500)
 			if t, err := page.Locator("body").First().InnerText(3000); err == nil {
-				body = runeTrunc(t, 5000)
+				body = jsonval.TruncRunes(t, 5000)
 				bl = strings.ToLower(body)
 			}
 			m := oopsRE.FindStringSubmatch(body)
@@ -1828,7 +1829,7 @@ func (s *Session) stage3Submit(page dom.Page) {
 						lines = append(lines, t)
 					}
 				}
-				outcomeText = runeTrunc(strings.Join(lines, " | "), 520)
+				outcomeText = jsonval.TruncRunes(strings.Join(lines, " | "), 520)
 			} else {
 				outcomeText = "Site rejected the final submission"
 			}
@@ -1870,14 +1871,14 @@ func (s *Session) stage3Submit(page dom.Page) {
 			}
 			latest = map[string]any{
 				"code": "ABC", "http_status": 200, "title": "OCI ABC · 账号注册/交易风控拒审", "category": "signup_reject",
-				"endpoint": ep, "message": runeTrunc(outcomeText, 220),
+				"endpoint": ep, "message": jsonval.TruncRunes(outcomeText, 220),
 				"hint":  "经典 OCI ABC 拒审错误（a/b/c 提示），建议切换银行卡或更换干净代理 IP 后重试。",
-				"stage": "stage3_submit", "at": utcISO(),
+				"stage": "stage3_submit", "at": jsonval.NowISO(),
 			}
 			s.recordNetworkError(latest, "stage3_submit")
 		}
 		shot := s.captureMilestone("submit_failed",
-			fmt.Sprintf("Final submission rejected (%s): %s", rejection, runeTrunc(outcomeText, 100)), "stage3_submit")
+			fmt.Sprintf("Final submission rejected (%s): %s", rejection, jsonval.TruncRunes(outcomeText, 100)), "stage3_submit")
 		out := map[string]any{"submitted": true, "outcome": "rejected", "rejection_type": rejection, "summary": outcomeText}
 		if latest != nil {
 			out["latest_error_code"] = latest["code"]
@@ -1898,7 +1899,7 @@ func (s *Session) stage3Submit(page dom.Page) {
 		}
 		blk := map[string]any{
 			"stage": "stage3_submit", "reason": reason, "hint": hint,
-			"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": utcISO(),
+			"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": jsonval.NowISO(),
 		}
 		if latest != nil {
 			blk["error_code"] = latest["code"]

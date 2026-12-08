@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 func isAlnumRune(r rune) bool {
@@ -48,20 +49,20 @@ func (s *Session) run() {
 				st.status = "stopped"
 				st.detail = "Session stopped by operator (browser force-closed)"
 			})
-			s.emit("warn", "Browser force-closed during stop: "+runeTrunc(err.Error(), 160))
+			s.emit("warn", "Browser force-closed during stop: "+jsonval.TruncRunes(err.Error(), 160))
 			return
 		}
 		browserLog.Error("Browser session crashed", "err", err)
-		msg := runeTrunc(err.Error(), 300)
+		msg := jsonval.TruncRunes(err.Error(), 300)
 		if msg == "" {
 			msg = fmt.Sprintf("%T", r)
 		}
 		s.set(func(st *browserState) {
 			st.status = "error"
 			st.err = msg
-			st.detail = "Browser launch/session error: " + runeTrunc(msg, 140)
+			st.detail = "Browser launch/session error: " + jsonval.TruncRunes(msg, 140)
 		})
-		s.emit("error", "Browser session terminated with error: "+runeTrunc(msg, 240))
+		s.emit("error", "Browser session terminated with error: "+jsonval.TruncRunes(msg, 240))
 	}()
 	s.drive()
 }
@@ -213,7 +214,7 @@ func (s *Session) waitForOperator(page dom.Page, idx int, stageID string) int {
 			s.state.blocker = nil
 			s.state.stageStates[stageID]["blocker"] = nil
 			s.state.status = "running"
-			s.state.updatedAt = utcISO()
+			s.state.updatedAt = jsonval.NowISO()
 			s.mu.Unlock()
 			if a.advance {
 				if s.isStageManuallyCompleted(page, stageID) {
@@ -235,7 +236,7 @@ func (s *Session) waitForOperator(page dom.Page, idx int, stageID string) int {
 			s.state.stageStates[stageID]["blocker"] = nil
 			s.state.stageStates[target]["blocker"] = nil
 			s.state.status = "running"
-			s.state.updatedAt = utcISO()
+			s.state.updatedAt = jsonval.NowISO()
 			s.mu.Unlock()
 			s.emitStage("info", fmt.Sprintf("Jumping to retry stage '%s'", target), target, "")
 			return slices.Index(Stages, target)
@@ -249,7 +250,7 @@ func (s *Session) waitForOperator(page dom.Page, idx int, stageID string) int {
 				s.mu.Lock()
 				s.state.blocker = nil
 				s.state.status = "running"
-				s.state.updatedAt = utcISO()
+				s.state.updatedAt = jsonval.NowISO()
 				s.mu.Unlock()
 				return idx + 1
 			}
@@ -270,7 +271,7 @@ func (s *Session) keepAliveLoop() int {
 		if s.state.detail == "" {
 			s.state.detail = "All stages completed"
 		}
-		s.state.updatedAt = utcISO()
+		s.state.updatedAt = jsonval.NowISO()
 	}
 	status := s.state.status
 	s.mu.Unlock()
@@ -303,7 +304,7 @@ func (s *Session) keepAliveLoop() int {
 			s.state.blocker = nil
 			s.state.err = ""
 			s.state.status = "running"
-			s.state.updatedAt = utcISO()
+			s.state.updatedAt = jsonval.NowISO()
 			s.mu.Unlock()
 			s.emitStage("info", fmt.Sprintf("Retrying stage '%s' from keep-alive state", target), target, "")
 			return slices.Index(Stages, target)
@@ -311,7 +312,7 @@ func (s *Session) keepAliveLoop() int {
 			s.mu.Lock()
 			s.state.blocker = nil
 			s.state.status = "running"
-			s.state.updatedAt = utcISO()
+			s.state.updatedAt = jsonval.NowISO()
 			s.mu.Unlock()
 			return len(Stages) - 1
 		}
@@ -379,7 +380,7 @@ func (s *Session) onNetworkResponse(resp dom.Response) {
 	tooLarge := err == nil && clen != "" && isAllDigits(clen) && n > 524_288
 	if !tooLarge {
 		if t, err := resp.Text(); err == nil {
-			body = runeTrunc(t, 32768)
+			body = jsonval.TruncRunes(t, 32768)
 		}
 	}
 	s.mu.Lock()
@@ -739,7 +740,7 @@ func (s *Session) driveBrowser() {
 		}
 		handler := s.stageHandler(stageID)
 		startedAt := time.Now()
-		s.beginStage(stageID, utcISO())
+		s.beginStage(stageID, jsonval.NowISO())
 
 		sig := s.runStage(page, stageID, handler)
 		durationMs := int(time.Since(startedAt).Milliseconds())
@@ -759,20 +760,20 @@ func (s *Session) driveBrowser() {
 			blocker := map[string]any{
 				"stage": stageID, "reason": sv.reason,
 				"hint":          "Click Resume to retry this stage, Skip to advance, or choose another stage to retry.",
-				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": utcISO(),
+				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": jsonval.NowISO(),
 			}
 			s.markStagePaused(stageID, durationMs, blocker)
 			s.emitStage("warn", fmt.Sprintf("Stage '%s' paused: %s", stageID, sv.reason), stageID, shotID(shot))
 			idx = s.waitForOperator(page, idx, stageID)
 		case *stageBlocked:
-			shot := s.captureMilestone("blocked", "Blocked in "+stageID+": "+runeTrunc(sv.reason, 80), stageID)
+			shot := s.captureMilestone("blocked", "Blocked in "+stageID+": "+jsonval.TruncRunes(sv.reason, 80), stageID)
 			hint := sv.hint
 			if hint == "" {
 				hint = "Inspect the live browser view (noVNC), resolve the issue, then Resume or Skip."
 			}
 			blocker := map[string]any{
 				"stage": stageID, "reason": sv.reason, "hint": hint,
-				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": utcISO(),
+				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": jsonval.NowISO(),
 			}
 			if net := s.latestNetworkError(stageID); net != nil {
 				code := fmt.Sprint(net["code"])
@@ -790,16 +791,16 @@ func (s *Session) driveBrowser() {
 			idx = s.waitForOperator(page, idx, stageID)
 		default:
 			err := panicErr(sig)
-			msg := runeTrunc(err.Error(), 300)
+			msg := jsonval.TruncRunes(err.Error(), 300)
 			if msg == "" {
 				msg = fmt.Sprintf("%T", sig)
 			}
 			browserLog.Warn(fmt.Sprintf("Stage '%s' raised unexpected error: %s", stageID, msg))
-			shot := s.captureMilestone("error", "Error in "+stageID+": "+runeTrunc(msg, 80), stageID)
+			shot := s.captureMilestone("error", "Error in "+stageID+": "+jsonval.TruncRunes(msg, 80), stageID)
 			blocker := map[string]any{
 				"stage": stageID, "reason": msg,
 				"hint":          "Inspect the screenshot or noVNC view, then Retry this stage, Skip it, or Stop.",
-				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": utcISO(),
+				"screenshot_id": shotID(shot), "screenshot_url": shotURL(shot), "occurred_at": jsonval.NowISO(),
 			}
 			s.markStageBlocked(stageID, durationMs, blocker, true, msg, "")
 			s.emitStage("error", fmt.Sprintf("Stage '%s' failed: %s", stageID, msg), stageID, shotID(shot))

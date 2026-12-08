@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
@@ -126,8 +126,8 @@ func cleanTiles(items any, tileCount int) []int {
 	set := map[int]bool{}
 	if list, ok := items.([]any); ok {
 		for _, x := range list {
-			n, ok := pyInt(x)
-			if ok && 1 <= n && n <= tileCount {
+			n, err := jsonval.Int(x)
+			if err == nil && 1 <= n && n <= tileCount {
 				set[n] = true
 			}
 		}
@@ -140,73 +140,13 @@ func cleanTiles(items any, tileCount int) []int {
 	return out
 }
 
-// pyInt mirrors int(x) for JSON values.
-func pyInt(x any) (int, bool) {
-	switch v := x.(type) {
-	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			return int(i), true
-		}
-		if f, err := v.Float64(); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
-			return int(f), true
-		}
-	case bool:
-		if v {
-			return 1, true
-		}
-		return 0, true
-	case string:
-		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-			return i, true
-		}
-	}
-	return 0, false
-}
-
-func pyTruthy(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return t
-	case string:
-		return t != ""
-	case []any:
-		return len(t) > 0
-	case map[string]any:
-		return len(t) > 0
-	case json.Number:
-		f, _ := t.Float64()
-		return f != 0
-	}
-	return true
-}
-
 func firstTruthy(m map[string]any, keys ...string) any {
 	for _, k := range keys {
-		if v, ok := m[k]; ok && pyTruthy(v) {
+		if v, ok := m[k]; ok && jsonval.Bool(v) {
 			return v
 		}
 	}
 	return nil
-}
-
-func pyStr(v any) string {
-	switch t := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return t
-	case json.Number:
-		return t.String()
-	case bool:
-		if t {
-			return "True"
-		}
-		return "False"
-	}
-	b, _ := json.Marshal(v)
-	return string(b)
 }
 
 func loadJSON(s string) (any, bool) {
@@ -224,7 +164,7 @@ func loadJSON(s string) (any, bool) {
 
 func fromDict(m map[string]any, tileCount int) ([]int, string) {
 	tiles := cleanTiles(firstTruthy(m, "tiles", "indices", "selected"), tileCount)
-	reason := truncate(strings.TrimSpace(pyStr(firstTruthy(m, "reason", "explanation"))), 160)
+	reason := jsonval.TruncRunes(strings.TrimSpace(jsonval.String(firstTruthy(m, "reason", "explanation"))), 160)
 	return tiles, reason
 }
 
@@ -257,7 +197,7 @@ func ParseTileSelection(text string, tileCount int) ([]int, string) {
 	}
 	if m := arrRE.FindString(candidate); m != "" {
 		if v, ok := loadJSON(m); ok {
-			return cleanTiles(v, tileCount), truncate(candidate, 120)
+			return cleanTiles(v, tileCount), jsonval.TruncRunes(candidate, 120)
 		}
 	}
 	set := map[int]bool{}
@@ -272,7 +212,7 @@ func ParseTileSelection(text string, tileCount int) ([]int, string) {
 		nums = append(nums, n)
 	}
 	slices.Sort(nums)
-	return nums, truncate(candidate, 120)
+	return nums, jsonval.TruncRunes(candidate, 120)
 }
 
 // TileDecision is VisionClient.select_tiles' result.
@@ -451,8 +391,8 @@ func (c *VisionClient) ListModels(timeout time.Duration) ([]string, error) {
 	}
 	set := map[string]bool{}
 	for _, it := range items {
-		if d, ok := it.(map[string]any); ok && pyTruthy(d["id"]) {
-			set[pyStr(d["id"])] = true
+		if d, ok := it.(map[string]any); ok && jsonval.Bool(d["id"]) {
+			set[jsonval.String(d["id"])] = true
 		}
 	}
 	out := make([]string, 0, len(set))
@@ -510,8 +450,8 @@ func extractResponseText(provider string, payload map[string]any) string {
 		var parts []string
 		list, _ := blocks.([]any)
 		for _, b := range list {
-			if d, ok := b.(map[string]any); ok && d["type"] == "text" && pyTruthy(d["text"]) {
-				parts = append(parts, pyStr(d["text"]))
+			if d, ok := b.(map[string]any); ok && d["type"] == "text" && jsonval.Bool(d["text"]) {
+				parts = append(parts, jsonval.String(d["text"]))
 			}
 		}
 		return strings.TrimSpace(strings.Join(parts, "\n"))
@@ -576,7 +516,7 @@ func (c *VisionClient) SelectTiles(ctx context.Context, ch Challenge) (TileDecis
 	payload, _ := v.(map[string]any)
 	text := extractResponseText(c.provider, payload)
 	tiles, reason := ParseTileSelection(text, len(ch.Tiles))
-	return TileDecision{Tiles: tiles, Reason: reason, RawText: truncate(text, 300), Provider: c.provider, Model: c.ModelID}, nil
+	return TileDecision{Tiles: tiles, Reason: reason, RawText: jsonval.TruncRunes(text, 300), Provider: c.provider, Model: c.ModelID}, nil
 }
 
 // SolveResult is CaptchaSolver.solve's outcome.
@@ -714,14 +654,6 @@ func pyList(v []int) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// pyRepr renders a string like Python repr() (single quotes unless the text has one).
-func pyRepr(s string) string {
-	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
-		return `"` + s + `"`
-	}
-	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", `\'`) + "'"
-}
-
 // Solve runs up to maxRounds rounds. onEvent receives (level, message) progress lines.
 // A returned error mirrors an exception escaping CaptchaSolver.solve.
 func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error) {
@@ -817,8 +749,8 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 			}
 		}
 
-		emit("info", fmt.Sprintf("Vision solver (%s/%s) round %d/%d: %s (%d tiles, %d examples)",
-			client.Provider(), client.Model(), n, maxRounds, pyRepr(ch.Prompt), len(ch.Tiles), len(ch.Examples)))
+		emit("info", fmt.Sprintf("Vision solver (%s/%s) round %d/%d: %q (%d tiles, %d examples)",
+			client.Provider(), client.Model(), n, maxRounds, ch.Prompt, len(ch.Tiles), len(ch.Examples)))
 		if cancelled(nil) {
 			return SolveResult{Cancelled: true, Rounds: rounds}, nil
 		}
@@ -832,7 +764,7 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 				return SolveResult{Rounds: rounds}, err
 			}
 			emit("error", fmt.Sprintf("Vision API failed on round %d: %s", n, err))
-			rounds = append(rounds, map[string]any{"round": n, "error": truncate(err.Error(), 300)})
+			rounds = append(rounds, map[string]any{"round": n, "error": jsonval.TruncRunes(err.Error(), 300)})
 			break
 		}
 		picked := decision.Tiles

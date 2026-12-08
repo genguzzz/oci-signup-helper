@@ -27,6 +27,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
@@ -100,15 +101,15 @@ func isSupportedType(t string) bool {
 
 // CleanName strips control characters and whitespace, falls back, and caps the length.
 func CleanName(raw any, fallback string) string {
-	name := pyStrip(ctrlRE.ReplaceAllString(strOr(raw), ""))
+	name := jsonval.Strip(ctrlRE.ReplaceAllString(strOr(raw), ""))
 	if name == "" {
 		name = fallback
 	}
-	return truncRunes(name, MaxNameLen)
+	return jsonval.TruncRunes(name, MaxNameLen)
 }
 
 func parseHost(raw any) (string, error) {
-	host := strings.Trim(pyStrip(strOr(raw)), "[]")
+	host := strings.Trim(jsonval.Strip(strOr(raw)), "[]")
 	if host == "" || !hostRE.MatchString(host) || len([]rune(host)) > 253 {
 		return "", parseErr("invalid server address")
 	}
@@ -116,7 +117,7 @@ func parseHost(raw any) (string, error) {
 }
 
 func parsePort(raw any) (int, error) {
-	n, err := pyIntFromString(pyStrip(pyStr(raw)))
+	n, err := pyIntFromString(jsonval.Strip(pyStr(raw)))
 	if err != nil {
 		return 0, parseErr("invalid port")
 	}
@@ -127,7 +128,7 @@ func parsePort(raw any) (int, error) {
 }
 
 func truthyFlag(raw any) bool {
-	switch strings.ToLower(pyStrip(strOr(raw))) {
+	switch strings.ToLower(jsonval.Strip(strOr(raw))) {
 	case "1", "true", "yes", "on":
 		return true
 	}
@@ -147,7 +148,7 @@ func parseALPN(raw any) []string {
 	out := []string{}
 	if list, ok := raw.([]any); ok {
 		for _, a := range list {
-			if s := pyStrip(pyStr(a)); s != "" {
+			if s := jsonval.Strip(pyStr(a)); s != "" {
 				out = append(out, s)
 			}
 		}
@@ -155,14 +156,14 @@ func parseALPN(raw any) []string {
 	}
 	if list, ok := raw.([]string); ok {
 		for _, a := range list {
-			if s := pyStrip(a); s != "" {
+			if s := jsonval.Strip(a); s != "" {
 				out = append(out, s)
 			}
 		}
 		return out
 	}
 	for _, a := range strings.Split(strOr(raw), ",") {
-		if s := pyStrip(a); s != "" {
+		if s := jsonval.Strip(a); s != "" {
 			out = append(out, s)
 		}
 	}
@@ -209,7 +210,7 @@ func makeTLS(o tlsOpts) map[string]any {
 func splitHosts(host string) []string {
 	out := []string{}
 	for _, h := range strings.Split(host, ",") {
-		if h = pyStrip(h); h != "" {
+		if h = jsonval.Strip(h); h != "" {
 			out = append(out, h)
 		}
 	}
@@ -220,7 +221,7 @@ func makeTransport(net, host, path, service, headerType string) (map[string]any,
 	if net == "" {
 		net = "tcp"
 	}
-	net = strings.ToLower(pyStrip(net))
+	net = strings.ToLower(jsonval.Strip(net))
 	switch net {
 	case "", "tcp", "raw", "none":
 		if headerType == "http" {
@@ -384,7 +385,7 @@ func ParseSS(link string) (Node, error) {
 		userinfo = decoded
 	}
 	method, password, _ := strings.Cut(userinfo, ":")
-	method = strings.ToLower(pyStrip(method))
+	method = strings.ToLower(jsonval.Strip(method))
 	if !SSMethods[method] {
 		return Node{}, parseErr("unsupported ss method '%s'", method)
 	}
@@ -440,11 +441,11 @@ func ParseVmess(link string) (Node, error) {
 		return Node{}, err
 	}
 	security := "auto"
-	if pyTruthy(cfg["scy"]) {
+	if jsonval.Bool(cfg["scy"]) {
 		security = pyStr(cfg["scy"])
 	}
 	aidRaw := "0"
-	if pyTruthy(cfg["aid"]) {
+	if jsonval.Bool(cfg["aid"]) {
 		aidRaw = pyStr(cfg["aid"])
 	}
 	alterID := 0
@@ -457,7 +458,7 @@ func ParseVmess(link string) (Node, error) {
 		"type":        "vmess",
 		"server":      server,
 		"server_port": port,
-		"uuid":        pyStrip(strOr(cfg["id"])),
+		"uuid":        jsonval.Strip(strOr(cfg["id"])),
 		"security":    security,
 		"alter_id":    alterID,
 	}
@@ -473,12 +474,12 @@ func ParseVmess(link string) (Node, error) {
 	tls := makeTLS(tlsOpts{
 		enabled:     tlsOn,
 		sni:         sni,
-		insecure:    truthyFlag(pyOr(cfg["allowInsecure"], cfg["skip-cert-verify"])),
+		insecure:    truthyFlag(jsonval.Or(cfg["allowInsecure"], cfg["skip-cert-verify"])),
 		alpn:        parseALPN(cfg["alpn"]),
 		fingerprint: strOr(cfg["fp"]),
 	})
 	net := "tcp"
-	if pyTruthy(cfg["net"]) {
+	if jsonval.Bool(cfg["net"]) {
 		net = pyStr(cfg["net"])
 	}
 	transport, err := makeTransport(net, hostHeader, strOr(cfg["path"]), strOr(cfg["path"]), strOr(cfg["type"]))
@@ -581,7 +582,7 @@ func ParseHysteria2(link string) (Node, error) {
 	if mport != "" {
 		ports := []string{}
 		for _, r := range strings.Split(mport, ",") {
-			if r = pyStrip(r); r == "" {
+			if r = jsonval.Strip(r); r == "" {
 				continue
 			}
 			r = strings.ReplaceAll(r, "-", ":")
@@ -754,7 +755,7 @@ func ParseLink(link string) (Node, error) {
 
 // optMap is `p.get(key) or {}` followed by attribute access: a truthy non-dict is an error.
 func optMap(v any) (map[string]any, error) {
-	if !pyTruthy(v) {
+	if !jsonval.Bool(v) {
 		return map[string]any{}, nil
 	}
 	m, ok := asMap(v)
@@ -770,9 +771,9 @@ func clashTLS(p map[string]any, force bool) map[string]any {
 		reality = map[string]any{}
 	}
 	return makeTLS(tlsOpts{
-		enabled:     force || pyTruthy(p["tls"]),
-		sni:         strOr(pyOr(p["servername"], p["sni"])),
-		insecure:    pyTruthy(p["skip-cert-verify"]),
+		enabled:     force || jsonval.Bool(p["tls"]),
+		sni:         strOr(jsonval.Or(p["servername"], p["sni"])),
+		insecure:    jsonval.Bool(p["skip-cert-verify"]),
 		alpn:        parseALPN(p["alpn"]),
 		fingerprint: strOr(p["client-fingerprint"]),
 		realityPBK:  strOr(reality["public-key"]),
@@ -782,7 +783,7 @@ func clashTLS(p map[string]any, force bool) map[string]any {
 
 func clashTransport(p map[string]any) (map[string]any, error) {
 	net := "tcp"
-	if pyTruthy(p["network"]) {
+	if jsonval.Bool(p["network"]) {
 		net = pyStr(p["network"])
 	}
 	switch net {
@@ -796,21 +797,21 @@ func clashTransport(p map[string]any) (map[string]any, error) {
 			return nil, err
 		}
 		path := "/"
-		if pyTruthy(opts["path"]) {
+		if jsonval.Bool(opts["path"]) {
 			path = pyStr(opts["path"])
 		}
-		out, err := makeTransport("ws", strOr(pyOr(headers["Host"], headers["host"])), path, "", "")
+		out, err := makeTransport("ws", strOr(jsonval.Or(headers["Host"], headers["host"])), path, "", "")
 		if err != nil {
 			return nil, err
 		}
-		if out != nil && pyTruthy(opts["max-early-data"]) {
+		if out != nil && jsonval.Bool(opts["max-early-data"]) {
 			ed, err := pyInt(opts["max-early-data"])
 			if err != nil {
 				return nil, err
 			}
 			out["max_early_data"] = ed
 			name := "Sec-WebSocket-Protocol"
-			if pyTruthy(opts["early-data-header-name"]) {
+			if jsonval.Bool(opts["early-data-header-name"]) {
 				name = pyStr(opts["early-data-header-name"])
 			}
 			out["early_data_header_name"] = name
@@ -827,8 +828,8 @@ func clashTransport(p map[string]any) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		hosts := pyOr(opts["host"], []any{})
-		path := pyOr(opts["path"], "")
+		hosts := jsonval.Or(opts["host"], []any{})
+		path := jsonval.Or(opts["path"], "")
 		if list, ok := path.([]any); ok {
 			if len(list) > 0 {
 				path = list[0]
@@ -897,20 +898,20 @@ func ParseClashProxy(p map[string]any) (Node, error) {
 			case "obfs":
 				out["plugin"] = "obfs-local"
 				parts := []string{"obfs=" + optStr(opts, "mode", "http")}
-				if pyTruthy(opts["host"]) {
+				if jsonval.Bool(opts["host"]) {
 					parts = append(parts, "obfs-host="+pyStr(opts["host"]))
 				}
 				out["plugin_opts"] = strings.Join(parts, ";")
 			case "v2ray-plugin":
 				out["plugin"] = "v2ray-plugin"
 				parts := []string{"mode=" + optStr(opts, "mode", "websocket")}
-				if pyTruthy(opts["tls"]) {
+				if jsonval.Bool(opts["tls"]) {
 					parts = append(parts, "tls")
 				}
-				if pyTruthy(opts["host"]) {
+				if jsonval.Bool(opts["host"]) {
 					parts = append(parts, "host="+pyStr(opts["host"]))
 				}
-				if pyTruthy(opts["path"]) {
+				if jsonval.Bool(opts["path"]) {
 					parts = append(parts, "path="+pyStr(opts["path"]))
 				}
 				out["plugin_opts"] = strings.Join(parts, ";")
@@ -920,10 +921,10 @@ func ParseClashProxy(p map[string]any) (Node, error) {
 		}
 	case "vmess":
 		security := "auto"
-		if pyTruthy(p["cipher"]) {
+		if jsonval.Bool(p["cipher"]) {
 			security = pyStr(p["cipher"])
 		}
-		aid, err := pyInt(pyOr(p["alterId"], 0))
+		aid, err := pyInt(jsonval.Or(p["alterId"], 0))
 		if err != nil {
 			return Node{}, err
 		}
@@ -953,7 +954,7 @@ func ParseClashProxy(p map[string]any) (Node, error) {
 		for k, v := range p {
 			q[k] = v
 		}
-		q["servername"] = pyOr(p["sni"], p["servername"])
+		q["servername"] = jsonval.Or(p["sni"], p["servername"])
 		tls := clashTLS(q, true)
 		transport, err := clashTransport(p)
 		if err != nil {
@@ -962,17 +963,17 @@ func ParseClashProxy(p map[string]any) (Node, error) {
 		with(out, "tls", tls, "transport", transport)
 	case "hysteria2", "hy2":
 		out = base("hysteria2")
-		with(out, "password", strOr(pyOr(p["password"], p["auth"])))
-		if pyTruthy(p["ports"]) {
+		with(out, "password", strOr(jsonval.Or(p["password"], p["auth"])))
+		if jsonval.Bool(p["ports"]) {
 			ports := []string{}
 			for _, r := range strings.Split(pyStr(p["ports"]), ",") {
-				if r = pyStrip(r); r != "" {
+				if r = jsonval.Strip(r); r != "" {
 					ports = append(ports, strings.ReplaceAll(r, "-", ":"))
 				}
 			}
 			out["server_ports"] = ports
 		}
-		if pyTruthy(p["obfs"]) {
+		if jsonval.Bool(p["obfs"]) {
 			out["obfs"] = map[string]any{"type": pyStr(p["obfs"]), "password": strOr(p["obfs-password"])}
 		}
 		out["tls"] = clashTLS(p, true)
@@ -986,7 +987,7 @@ func ParseClashProxy(p map[string]any) (Node, error) {
 		for k, v := range p {
 			q[k] = v
 		}
-		q["alpn"] = pyOr(p["alpn"], []any{"h3"})
+		q["alpn"] = jsonval.Or(p["alpn"], []any{"h3"})
 		out["tls"] = clashTLS(q, true)
 	case "anytls":
 		out = base("anytls")
@@ -1093,7 +1094,7 @@ func safeMake[T any](make func(T) (Node, error), item T) (node Node, err error) 
 func parseLinks(text string) []string {
 	var out []string
 	for _, ln := range pySplitlines(text) {
-		if s := pyStrip(ln); strings.Contains(s, "://") {
+		if s := jsonval.Strip(ln); strings.Contains(s, "://") {
 			out = append(out, s)
 		}
 	}
@@ -1104,7 +1105,7 @@ func parseLinks(text string) []string {
 // only on empty or unrecognisable input.
 func ParseSubscription(text string) (*ParseResult, error) {
 	result := &ParseResult{Nodes: []Node{}, Skipped: []string{}}
-	body := strings.TrimLeft(pyStrip(text), "\ufeff")
+	body := strings.TrimLeft(jsonval.Strip(text), "\ufeff")
 	if body == "" {
 		return nil, parseErr("subscription is empty")
 	}
@@ -1169,13 +1170,13 @@ func ParseSubscription(text string) (*ParseResult, error) {
 func ParseUserinfoHeader(raw string) map[string]int {
 	out := map[string]int{}
 	for _, part := range strings.Split(raw, ";") {
-		key, val, _ := strings.Cut(pyStrip(part), "=")
+		key, val, _ := strings.Cut(jsonval.Strip(part), "=")
 		switch key {
 		case "upload", "download", "total", "expire":
 		default:
 			continue
 		}
-		f, err := strconv.ParseFloat(pyStrip(strings.ReplaceAll(val, "_", "")), 64)
+		f, err := strconv.ParseFloat(jsonval.Strip(strings.ReplaceAll(val, "_", "")), 64)
 		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || strings.ContainsAny(val, "xXpP") {
 			// TODO(port): Python's int(float("inf")) raises OverflowError; here the field is skipped.
 			continue

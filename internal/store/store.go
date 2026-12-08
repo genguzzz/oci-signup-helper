@@ -207,12 +207,10 @@ func idString(v any) string {
 
 func (s *Store) pathFor(name string) (string, error) {
 	if !SafeNameRE.MatchString(name) {
-		return "", fmt.Errorf("invalid store name: %s", pyRepr(name))
+		return "", fmt.Errorf("invalid store name: %q", name)
 	}
 	return filepath.Join(s.DataDir, name+".enc"), nil
 }
-
-func pyRepr(s string) string { return "'" + strings.ReplaceAll(s, "'", "\\'") + "'" }
 
 // MarshalCompact is json.dumps(separators=(",", ":"), ensure_ascii=False).
 func MarshalCompact(v any) ([]byte, error) {
@@ -263,11 +261,11 @@ func (s *Store) LoadNamedRaw(name string) ([]byte, error) {
 		return nil, err
 	}
 	if len(raw) < 4+12+16 || !bytes.Equal(raw[:4], Version) {
-		return nil, &VaultKeyError{fmt.Sprintf("encrypted store %s has an unknown format", pyRepr(name))}
+		return nil, &VaultKeyError{fmt.Sprintf("encrypted store %q has an unknown format", name)}
 	}
 	pt, err := s.aead.Open(nil, raw[4:16], raw[16:], aad)
 	if err != nil {
-		return nil, &VaultKeyError{fmt.Sprintf("encrypted store %s cannot be decrypted with SELFHOST_PASSWORD", pyRepr(name))}
+		return nil, &VaultKeyError{fmt.Sprintf("encrypted store %q cannot be decrypted with SELFHOST_PASSWORD", name)}
 	}
 	return pt, nil
 }

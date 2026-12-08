@@ -46,6 +46,10 @@ func Bool(v any) bool {
 	switch rv.Kind() {
 	case reflect.Map, reflect.Slice, reflect.Array:
 		return rv.Len() > 0
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int() != 0
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return rv.Uint() != 0
 	}
 	return true
 }

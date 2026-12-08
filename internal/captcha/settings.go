@@ -17,6 +17,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 const (
@@ -68,45 +69,16 @@ func maskKey(key string) string {
 }
 
 func cleanToken(raw any, name string, limit int) (string, error) {
-	v := strings.TrimSpace(anyStr(raw))
+	v := strings.TrimSpace(jsonval.StringOr(raw, ""))
 	if len([]rune(v)) > limit {
 		return "", sErr("%s is invalid", name)
 	}
 	for _, c := range v {
-		if c < 32 || isPySpace(c) {
+		if c < 32 || jsonval.IsSpace(c) {
 			return "", sErr("%s is invalid", name)
 		}
 	}
 	return v, nil
-}
-
-func isPySpace(c rune) bool {
-	return strings.ContainsRune(" \t\n\r\v\f\x1c\x1d\x1e\x1f\x85                 　", c)
-}
-
-func anyStr(v any) string {
-	switch t := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return t
-	case bool:
-		if !t {
-			return ""
-		}
-		return "True"
-	case float64:
-		if t == 0 {
-			return ""
-		}
-		return strconv.FormatFloat(t, 'f', -1, 64)
-	case int:
-		if t == 0 {
-			return ""
-		}
-		return strconv.Itoa(t)
-	}
-	return fmt.Sprint(v)
 }
 
 // Settings are the effective solver settings: environment defaults overlaid with panel values.
@@ -171,7 +143,7 @@ func normalize(k string, v any) any {
 		}
 		return 0
 	}
-	return anyStr(v)
+	return jsonval.StringOr(v, "")
 }
 
 func (s *Settings) effective() map[string]any {
@@ -235,36 +207,20 @@ func (s *Settings) PublicSettings() map[string]any {
 	}
 }
 
-func pyBool(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return t
-	case string:
-		return t != ""
-	case float64:
-		return t != 0
-	case int:
-		return t != 0
-	}
-	return true
-}
-
 func (s *Settings) validated(data, base map[string]any) (map[string]any, error) {
 	nw := maps.Clone(base)
 	if v, ok := data["enabled"]; ok {
-		nw["enabled"] = pyBool(v)
+		nw["enabled"] = jsonval.Bool(v)
 	}
 	if v, ok := data["provider"]; ok {
-		p := strings.ToLower(strings.TrimSpace(anyStr(v)))
+		p := strings.ToLower(strings.TrimSpace(jsonval.StringOr(v, "")))
 		if p != "openai" && p != "anthropic" {
 			return nil, sErr("provider must be openai or anthropic")
 		}
 		nw["provider"] = p
 	}
 	if v, ok := data["api_base"]; ok {
-		u, err := config.ValidateHTTPURL(strings.TrimSpace(anyStr(v)), "API base URL")
+		u, err := config.ValidateHTTPURL(strings.TrimSpace(jsonval.StringOr(v, "")), "API base URL")
 		if err != nil {
 			return nil, sErr("%s", err.Error())
 		}
@@ -288,8 +244,8 @@ func (s *Settings) validated(data, base map[string]any) (map[string]any, error) 
 		return nil, sErr("API base URL changed: enter the API key for the new endpoint")
 	}
 	if v, ok := data["max_rounds"]; ok {
-		rounds, ok := toInt(v)
-		if !ok {
+		rounds, err := jsonval.Int(v)
+		if err != nil {
 			return nil, sErr("max_rounds must be a number")
 		}
 		if rounds < MinRounds || rounds > MaxRounds {
@@ -301,24 +257,6 @@ func (s *Settings) validated(data, base map[string]any) (map[string]any, error) 
 }
 
 // toInt mirrors int(x) for JSON-decoded values.
-func toInt(v any) (int, bool) {
-	switch t := v.(type) {
-	case bool:
-		if t {
-			return 1, true
-		}
-		return 0, true
-	case float64:
-		return int(t), true
-	case int:
-		return t, true
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(t))
-		return n, err == nil
-	}
-	return 0, false
-}
-
 // Update validates data, persists the overrides and reconfigures the running solver.
 func (s *Settings) Update(data map[string]any) (map[string]any, error) {
 	s.mu.Lock()
@@ -340,16 +278,9 @@ func (s *Settings) Update(data map[string]any) (map[string]any, error) {
 	s.saved = saved
 	s.applyLocked()
 	settingsLog.Info(fmt.Sprintf("hCaptcha solver settings saved: enabled=%s provider=%s model=%s max_rounds=%d",
-		pyBoolStr(boolv(nw, "enabled")), str(nw, "provider"), str(nw, "model"), intv(nw, "max_rounds")))
+		strconv.FormatBool(boolv(nw, "enabled")), str(nw, "provider"), str(nw, "model"), intv(nw, "max_rounds")))
 	s.mu.Unlock()
 	return s.PublicSettings(), nil
-}
-
-func pyBoolStr(b bool) string {
-	if b {
-		return "True"
-	}
-	return "False"
 }
 
 func (s *Settings) apply() {
@@ -389,7 +320,7 @@ func (s *Settings) ListModels(data map[string]any) ([]string, error) {
 	if err != nil {
 		var ve *VisionAPIError
 		if errors.As(err, &ve) {
-			return nil, sErr("%s", truncate(err.Error(), 300))
+			return nil, sErr("%s", jsonval.TruncRunes(err.Error(), 300))
 		}
 		return nil, err
 	}

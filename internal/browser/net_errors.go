@@ -11,9 +11,9 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 	"unicode/utf8"
 
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/privacy"
 )
 
@@ -70,11 +70,6 @@ var (
 	wsRE           = regexp.MustCompile(`\s+`)
 	tagRE          = regexp.MustCompile(`<[^>]+>`)
 )
-
-// utcISO mirrors datetime.now(timezone.utc).isoformat() with a Z suffix.
-func utcISO() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05.000000") + "Z"
-}
 
 // parseURLLoose parses like urllib.parse.urlparse would for the parts we use.
 func parseURLLoose(raw string) (scheme, host, hostname, path string) {
@@ -333,8 +328,6 @@ func runeSlice(s string, from, to int) string {
 	return string(r[from:to])
 }
 
-func runeTrunc(s string, n int) string { return runeSlice(s, 0, n) }
-
 func isKnownCode(c string) bool {
 	up := strings.ToUpper(c)
 	_, ok := KnownErrorCatalog[up]
@@ -344,7 +337,7 @@ func isKnownCode(c string) bool {
 // ParseNetworkError parses an HTTP response into a structured, redacted error, or nil.
 func ParseNetworkError(rawURL string, status int, contentType, bodyText, stage string) map[string]any {
 	endpoint := safeEndpoint(rawURL)
-	rawBody := runeTrunc(bodyText, 32768)
+	rawBody := jsonval.TruncRunes(bodyText, 32768)
 	code, decision, message := "", "", ""
 
 	stripped := strings.TrimSpace(rawBody)
@@ -417,12 +410,12 @@ func ParseNetworkError(rawURL string, status int, contentType, bodyText, stage s
 
 	if message == "" {
 		if stripped != "" && !strings.HasPrefix(stripped, "<") {
-			message = runeTrunc(wsRE.ReplaceAllString(stripped, " "), 220)
+			message = jsonval.TruncRunes(wsRE.ReplaceAllString(stripped, " "), 220)
 		} else if csdmLoc != nil {
 			startR := utf8.RuneCountInString(rawBody[:csdmLoc[0]]) - 60
 			endR := utf8.RuneCountInString(rawBody[:csdmLoc[1]]) + 120
 			msg := tagRE.ReplaceAllString(runeSlice(rawBody, startR, endR), " ")
-			message = runeTrunc(strings.TrimSpace(wsRE.ReplaceAllString(msg, " ")), 220)
+			message = jsonval.TruncRunes(strings.TrimSpace(wsRE.ReplaceAllString(msg, " ")), 220)
 		} else {
 			message = fmt.Sprintf("HTTP %d from %s", status, endpoint)
 		}
@@ -433,9 +426,9 @@ func ParseNetworkError(rawURL string, status int, contentType, bodyText, stage s
 		"title":       meta.Title,
 		"category":    meta.Category,
 		"endpoint":    endpoint,
-		"message":     runeTrunc(privacy.RedactText(message), 240),
+		"message":     jsonval.TruncRunes(privacy.RedactText(message), 240),
 		"hint":        meta.Hint,
 		"stage":       stage,
-		"at":          utcISO(),
+		"at":          jsonval.NowISO(),
 	}
 }

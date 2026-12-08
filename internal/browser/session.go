@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browser/human"
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 var browserLog = captcha.NamedLogger("backend.browser")
@@ -152,7 +154,7 @@ func safeLabel(label string) string {
 	if cleaned == "" {
 		cleaned = "shot"
 	}
-	return runeTrunc(cleaned, 40)
+	return jsonval.TruncRunes(cleaned, 40)
 }
 
 func defaultRunID() string {
@@ -166,7 +168,7 @@ func sanitizeRunID(runID string) string {
 	if cleaned == "" {
 		return defaultRunID()
 	}
-	return runeTrunc(cleaned, 64)
+	return jsonval.TruncRunes(cleaned, 64)
 }
 
 // CanonicalStage maps legacy stage ids (stage_state.canonical_stage).
@@ -517,7 +519,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 	s.state = browserState{
 		taskID: c.TaskID, runID: s.RunID, status: "idle", currentStage: start, stageStates: stageStates,
 		completedStages: []string{}, networkErrors: []map[string]any{}, screenshots: []map[string]any{},
-		log: []map[string]any{}, updatedAt: utcISO(), novncURL: c.NovncURL, display: c.Display,
+		log: []map[string]any{}, updatedAt: jsonval.NowISO(), novncURL: c.NovncURL, display: c.Display,
 		proxyURL: c.ProxyURL, filledFields: []string{},
 	}
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
@@ -715,7 +717,7 @@ func (s *Session) emitFull(level, message string, stage *string, shotID string) 
 	if stage != nil {
 		stageID = *stage
 	}
-	entry := map[string]any{"at": utcISO(), "level": lvl, "stage": stageID, "message": message, "screenshot_id": shotID}
+	entry := map[string]any{"at": jsonval.NowISO(), "level": lvl, "stage": stageID, "message": message, "screenshot_id": shotID}
 	s.state.log = append(s.state.log, entry)
 	if len(s.state.log) > MaxLogEntries {
 		s.state.log = s.state.log[len(s.state.log)-MaxLogEntries:]
@@ -768,7 +770,7 @@ func (s *Session) notifyLive() {
 func (s *Session) set(fn func(st *browserState)) {
 	s.mu.Lock()
 	fn(&s.state)
-	s.state.updatedAt = utcISO()
+	s.state.updatedAt = jsonval.NowISO()
 	s.settleOpenStagesLocked()
 	s.mu.Unlock()
 	s.notifyState()
@@ -805,7 +807,7 @@ func (s *Session) beginStage(stageID, startedISO string) {
 }
 
 func (s *Session) finishStageCompleted(stageID string, durationMs int, detail string) {
-	now := utcISO()
+	now := jsonval.NowISO()
 	s.mu.Lock()
 	st := s.state.stageStates[stageID]
 	st["status"] = "completed"
@@ -827,7 +829,7 @@ func (s *Session) finishStageCompleted(stageID string, durationMs int, detail st
 }
 
 func (s *Session) markStageSkipped(stageID, detail string) {
-	now := utcISO()
+	now := jsonval.NowISO()
 	s.mu.Lock()
 	st := s.state.stageStates[stageID]
 	st["status"] = "skipped"
@@ -843,7 +845,7 @@ func (s *Session) markStageSkipped(stageID, detail string) {
 }
 
 func (s *Session) markStagePaused(stageID string, durationMs int, blocker map[string]any) {
-	now := utcISO()
+	now := jsonval.NowISO()
 	s.mu.Lock()
 	st := s.state.stageStates[stageID]
 	st["status"] = "paused"
@@ -863,7 +865,7 @@ func (s *Session) markStageBlocked(stageID string, durationMs int, blocker map[s
 	if sessionStatus == "" {
 		sessionStatus = "awaiting_human"
 	}
-	now := utcISO()
+	now := jsonval.NowISO()
 	s.mu.Lock()
 	st := s.state.stageStates[stageID]
 	if isError {
@@ -917,7 +919,7 @@ func (s *Session) Start() browserapi.State {
 	s.pending = nil
 	s.state.status = "starting"
 	s.state.detail = "Launching browser session"
-	s.state.updatedAt = utcISO()
+	s.state.updatedAt = jsonval.NowISO()
 	s.mu.Unlock()
 	s.started = true
 	done := s.done
@@ -1052,7 +1054,7 @@ func (s *Session) Stop() browserapi.State {
 		s.state.status = "stopped"
 		s.state.detail = "Stopped by operator"
 	}
-	s.state.updatedAt = utcISO()
+	s.state.updatedAt = jsonval.NowISO()
 	s.settleOpenStagesLocked()
 	s.mu.Unlock()
 	s.notifyState()
@@ -1189,7 +1191,7 @@ func (s *Session) setStageOutput(stageID string, output map[string]any) {
 			merged[k] = v
 		}
 		st["output"] = merged
-		s.state.updatedAt = utcISO()
+		s.state.updatedAt = jsonval.NowISO()
 	}
 	s.mu.Unlock()
 	s.notifyState()
@@ -1266,7 +1268,7 @@ func (s *Session) captureMilestone(label, caption, stage string) map[string]any 
 
 	filename := fmt.Sprintf("%02d_%s_%s.png", seq, stageID, safeLabel(label))
 	shotID := fmt.Sprintf("shot-%02d", seq)
-	takenAt := utcISO()
+	takenAt := jsonval.NowISO()
 	if s.screenshotsDir != "" {
 		runDir := filepath.Join(s.screenshotsDir, s.TaskID, s.RunID)
 		if err := writeFileMkdir(filepath.Join(runDir, filename), data); err != nil {
@@ -1391,7 +1393,7 @@ func (s *Session) errs(target dom.Target) []string {
 		if txt == "" {
 			continue
 		}
-		snip := runeTrunc(txt, 180)
+		snip := jsonval.TruncRunes(txt, 180)
 		if !seen[snip] {
 			seen[snip] = true
 			out = append(out, snip)
@@ -1427,7 +1429,7 @@ func (s *Session) typ(target dom.Target, selector, value, label string, o typOpt
 		}); terr != nil {
 			// A floating label or overlay over an empty input fails the click's hit test
 			// (e.g. Department Name in its error state). fill() needs no pointer hit.
-			s.emit("warn", fmt.Sprintf("Could not type into %s (%s); filling it directly", label, runeTrunc(firstLine(terr.Error()), 80)))
+			s.emit("warn", fmt.Sprintf("Could not type into %s (%s); filling it directly", label, jsonval.TruncRunes(firstLine(terr.Error()), 80)))
 			if s.human.Debug != nil {
 				s.human.Debug("fill (click failed): " + label)
 			}
@@ -1455,7 +1457,7 @@ func (s *Session) typ(target dom.Target, selector, value, label string, o typOpt
 		s.emit("info", "Filled "+label+suffix)
 	})
 	if err != nil {
-		s.emit("warn", fmt.Sprintf("Failed to fill %s: %s", label, runeTrunc(err.Error(), 140)))
+		s.emit("warn", fmt.Sprintf("Failed to fill %s: %s", label, jsonval.TruncRunes(err.Error(), 140)))
 		return false
 	}
 	return true
@@ -1650,17 +1652,10 @@ func (s *Session) tickBox(target dom.Target, labelSelectors []string, label stri
 		s.human.ScrollIntoView(s.pageOr(target), chosen)
 		must(chosen.Check(true, 5000))
 		checked, _ := chosen.IsChecked(1500)
-		s.emit("info", fmt.Sprintf("Checked %s via native fallback (checked=%s)", label, pyBool(checked)))
+		s.emit("info", fmt.Sprintf("Checked %s via native fallback (checked=%s)", label, strconv.FormatBool(checked)))
 		result = checked
 	}); err != nil {
-		s.emit("warn", fmt.Sprintf("Failed to check %s: %s", label, runeTrunc(err.Error(), 140)))
+		s.emit("warn", fmt.Sprintf("Failed to check %s: %s", label, jsonval.TruncRunes(err.Error(), 140)))
 	}
 	return result
-}
-
-func pyBool(b bool) string {
-	if b {
-		return "True"
-	}
-	return "False"
 }

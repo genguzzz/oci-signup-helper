@@ -18,6 +18,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 // MailLocator implements browserapi.MailLocator against mailhub.
@@ -134,7 +135,7 @@ func (m *MailLocator) LocateVerificationMail(mailbox string, sinceSeconds int) (
 		notice = fmt.Sprintf("Verification email arrived: '%s' (%s)", matches[0]["subject"], matches[0]["received_at"])
 	}
 	return map[string]any{
-		"checked_at": utcISO(),
+		"checked_at": jsonval.NowISO(),
 		"found":      found,
 		"mailbox":    mailbox,
 		"matches":    matches,

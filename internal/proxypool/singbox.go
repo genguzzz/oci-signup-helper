@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 // logger is logging.getLogger("backend.proxy_pool"); resolved per call so a default logger
@@ -69,7 +71,7 @@ func probeOnce(url, endpoint string, timeout int) (map[string]any, int, string) 
 	t0 := time.Now()
 	stdout, stderr, code, err := runCapture(cmd, time.Duration(timeout+2)*time.Second)
 	if err != nil {
-		return nil, 0, truncRunes("probe failed: "+err.Error(), 200)
+		return nil, 0, jsonval.TruncRunes("probe failed: "+err.Error(), 200)
 	}
 	latencyMS := int(time.Since(t0) / time.Millisecond)
 	if code != 0 {
@@ -80,14 +82,14 @@ func probeOnce(url, endpoint string, timeout int) (map[string]any, int, string) 
 		if msg == "" {
 			msg = fmt.Sprintf("exit %d", code)
 		}
-		return nil, latencyMS, truncRunes(pyStrip(msg), 200)
+		return nil, latencyMS, jsonval.TruncRunes(jsonval.Strip(msg), 200)
 	}
 	v, jerr := decodeJSON(stdout)
 	if jerr != nil {
 		return nil, latencyMS, "unexpected response from the IP lookup service"
 	}
 	info, ok := asMap(v)
-	if !ok || !pyTruthy(info["ip"]) {
+	if !ok || !jsonval.Bool(info["ip"]) {
 		return nil, latencyMS, "IP lookup service refused the request (rate limited?)"
 	}
 	return info, latencyMS, ""
@@ -109,7 +111,7 @@ func ProbeProxy(url string, timeout int) map[string]any {
 		if info != nil {
 			out := map[string]any{"ok": true, "url": url, "latency_ms": latencyMS}
 			for _, f := range ep.fields {
-				out[f[0]] = strOr(info[f[1]])
+				out[f[0]] = jsonval.StringOr(info[f[1]], "")
 			}
 			return out
 		}
@@ -129,8 +131,8 @@ func BuildSingboxConfig(nodes []map[string]any) map[string]any {
 	outbounds := []any{}
 	rules := []any{}
 	for _, node := range nodes {
-		nid := pyStr(node["id"])
-		port, _ := pyInt(node["local_port"])
+		nid := jsonval.String(node["id"])
+		port, _ := jsonval.Int(node["local_port"])
 		inbounds = append(inbounds, map[string]any{
 			"type":        "mixed",
 			"tag":         "in-" + nid,

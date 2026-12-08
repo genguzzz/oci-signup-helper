@@ -28,6 +28,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 	"github.com/genguzzz/oci-signup-helper/internal/browser/human"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 const (
@@ -628,14 +629,6 @@ func SelectTiles(frame dom.Frame, indices []int) map[string]any {
 	return map[string]any{"requested": req, "selected": SelectedTiles(frame)}
 }
 
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
 // Submit presses the challenge's submit button and reports whether hCaptcha accepted it.
 func Submit(frame dom.Frame) map[string]any {
 	if !IsFrameAttached(frame) {
@@ -648,7 +641,7 @@ func Submit(frame dom.Frame) map[string]any {
 	page, h := humanForFrame(frame)
 	h.Pause(280, 720)
 	if err := h.ClickLocator(page, frame.Locator(".button-submit").First(), human.ClickOpts{Timeout: 8_000}); err != nil {
-		return map[string]any{"clicked": false, "error": truncate(err.Error(), 200)}
+		return map[string]any{"clicked": false, "error": jsonval.TruncRunes(err.Error(), 200)}
 	}
 	deadline := time.Now().Add(4500 * time.Millisecond)
 	for time.Now().Before(deadline) {
@@ -669,7 +662,7 @@ func Submit(frame dom.Frame) map[string]any {
 	}
 	text := ""
 	if t, err := after.Locator("body").First().InnerText(4000); err == nil {
-		text = truncate(t, 400)
+		text = jsonval.TruncRunes(t, 400)
 	}
 	retry := strings.Contains(strings.ToLower(text), "please try again")
 	button := ""
@@ -681,7 +674,7 @@ func Submit(frame dom.Frame) map[string]any {
 		"accepted":       false,
 		"button":         button,
 		"retry":          retry,
-		"challenge_text": truncate(strings.ReplaceAll(text, "\n", " "), 300),
+		"challenge_text": jsonval.TruncRunes(strings.ReplaceAll(text, "\n", " "), 300),
 	}
 }
 
