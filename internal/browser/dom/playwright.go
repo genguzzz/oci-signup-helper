@@ -1,6 +1,7 @@
 package dom
 
 import (
+	"errors"
 	"regexp"
 	"sync"
 
@@ -10,6 +11,12 @@ import (
 // The adapter below maps the interfaces in dom.go onto playwright-go. It only uses native
 // locator, frame, mouse and keyboard calls (no Evaluate / EvaluateHandle / AddInitScript /
 // ExposeFunction).
+
+// ErrTimeout lets test doubles report a Playwright-style timeout.
+var ErrTimeout = playwright.ErrTimeout
+
+// IsTimeout reports a Playwright TimeoutError (or a client-side timeout).
+func IsTimeout(err error) bool { return err != nil && errors.Is(err, playwright.ErrTimeout) }
 
 func fptr(v float64) *float64 {
 	if v <= 0 {
