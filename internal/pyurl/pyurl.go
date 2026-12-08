@@ -94,10 +94,6 @@ func (p Parts) hostinfo() (host, port string, hasPort bool) {
 // Hostname is the lowercased host without brackets, "" when absent (Python None).
 func (p Parts) Hostname() string {
 	h, _, _ := p.hostinfo()
-	if i := strings.Index(h, "%"); i >= 0 && strings.Contains(h, ":") {
-		// keep zone ids as Python does (lowercases everything)
-		_ = i
-	}
 	return strings.ToLower(h)
 }
 

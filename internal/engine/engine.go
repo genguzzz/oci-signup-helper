@@ -12,7 +12,6 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
-	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 	"github.com/genguzzz/oci-signup-helper/internal/scheduler"
 	"github.com/genguzzz/oci-signup-helper/internal/store"
 	"github.com/genguzzz/oci-signup-helper/internal/version"
@@ -1208,6 +1207,3 @@ func (e *Engine) CheckEmailResource(emailID string) (M, error) {
 	e.publishState()
 	return M{"email": updated, "result": result}, nil
 }
-
-// silence unused import when pyurl is only used in links.go
-var _ = pyurl.Split

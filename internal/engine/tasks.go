@@ -30,7 +30,6 @@ type sanitized struct {
 	profile, options, schedule       M
 }
 
-// scheduleErr converts scheduler errors into the error the server maps (ScheduleError is a 400).
 func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	if raw == nil {
 		return nil, &ValidationError{"task payload must be a JSON object"}
