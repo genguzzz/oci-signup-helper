@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/genguzzz/oci-signup-helper/internal/catalog/pyval"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 // Countries is COUNTRIES.
@@ -111,7 +112,7 @@ func copyPresets(in []map[string]string) []map[string]string {
 // ParseProxyPresets parses the optional SELFHOST_PROXY_PRESETS env var (JSON array or
 // 'Label=url;Label2=url2').
 func ParseProxyPresets(raw string) []map[string]string {
-	text := pyval.Strip(raw)
+	text := jsonval.Strip(raw)
 	if text == "" {
 		return copyPresets(DefaultProxyPresets)
 	}
@@ -125,13 +126,13 @@ func ParseProxyPresets(raw string) []map[string]string {
 					var out []map[string]string
 					for idx, it := range list {
 						item, ok := it.(map[string]any)
-						if !ok || !pyval.Truthy(item["label"]) {
+						if !ok || !jsonval.Bool(item["label"]) {
 							continue
 						}
 						out = append(out, map[string]string{
-							"id":    pyval.OrStr(item["id"], fmt.Sprintf("env-%d", idx+1)),
-							"label": pyval.Strip(pyval.Str(item["label"])),
-							"url":   pyval.Strip(pyval.OrStr(item["url"], "")),
+							"id":    jsonval.StringOr(item["id"], fmt.Sprintf("env-%d", idx+1)),
+							"label": jsonval.Strip(jsonval.String(item["label"])),
+							"url":   jsonval.Strip(jsonval.StringOr(item["url"], "")),
 						})
 					}
 					if len(out) > 0 {
@@ -143,13 +144,13 @@ func ParseProxyPresets(raw string) []map[string]string {
 	}
 	var out []map[string]string
 	for idx, chunk := range strings.Split(text, ";") {
-		part := pyval.Strip(chunk)
+		part := jsonval.Strip(chunk)
 		if part == "" || !strings.Contains(part, "=") {
 			continue
 		}
 		label, url, _ := strings.Cut(part, "=")
-		label = pyval.Strip(label)
-		url = pyval.Strip(url)
+		label = jsonval.Strip(label)
+		url = jsonval.Strip(url)
 		if label != "" {
 			out = append(out, map[string]string{"id": fmt.Sprintf("env-%d", idx+1), "label": label, "url": url})
 		}
@@ -171,18 +172,18 @@ func DetectCardBrand(digits string) string {
 	}
 	n := pyval.Len(d)
 	if n >= 2 {
-		if h := pyval.Head(d, 2); h == "34" || h == "37" {
+		if h := jsonval.TruncRunes(d, 2); h == "34" || h == "37" {
 			return "amex"
 		}
 	}
 	if n >= 2 {
-		p2 := pyval.Atoi(pyval.Head(d, 2))
+		p2 := pyval.Atoi(jsonval.TruncRunes(d, 2))
 		if p2 >= 51 && p2 <= 55 {
 			return "mastercard"
 		}
 	}
 	if n >= 4 {
-		p4 := pyval.Atoi(pyval.Head(d, 4))
+		p4 := pyval.Atoi(jsonval.TruncRunes(d, 4))
 		if p4 >= 2221 && p4 <= 2720 {
 			return "mastercard"
 		}
@@ -200,7 +201,7 @@ var wsRunRE = regexp.MustCompile(`[` + pyval.SpaceClass + `]+`)
 
 // SplitCardholderName splits a full name into (first_name, last_name) for billing fields.
 func SplitCardholderName(fullName string) (string, string) {
-	cleaned := wsRunRE.ReplaceAllString(pyval.Strip(fullName), " ")
+	cleaned := wsRunRE.ReplaceAllString(jsonval.Strip(fullName), " ")
 	if cleaned == "" {
 		return "", ""
 	}
@@ -221,7 +222,7 @@ var ErrExpiry = errors.New("expiry must be MM/YYYY (e.g. 10/2029)")
 
 // ParseExpiry parses '10/2029', '10/29', '2029-10', '10-2029' into ("MM", "YYYY").
 func ParseExpiry(raw string) (string, string, error) {
-	s := pyval.Strip(raw)
+	s := jsonval.Strip(raw)
 	if m := expiryMYRE.FindStringSubmatch(s); m != nil {
 		monthI := pyval.Atoi(m[1])
 		yearS := m[2]
@@ -250,7 +251,7 @@ var cardSplitRE = regexp.MustCompile(`[，,;\t|]+`)
 func splitFields(line string) []string {
 	var parts []string
 	for _, p := range cardSplitRE.Split(line, -1) {
-		if q := pyval.Strip(p); q != "" {
+		if q := jsonval.Strip(p); q != "" {
 			parts = append(parts, q)
 		}
 	}
@@ -279,7 +280,7 @@ func IterCardSources(text string) ([]CardSource, error) {
 	var pending []pend
 	for i, raw := range pyval.SplitLines(text) {
 		lineno := i + 1
-		line := strings.TrimLeft(pyval.Strip(raw), "\ufeff")
+		line := strings.TrimLeft(jsonval.Strip(raw), "\ufeff")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -313,7 +314,7 @@ func IterCardSources(text string) ([]CardSource, error) {
 // ParseCardLine parses one '姓名，卡号，安全码，xx/xxxx' line (Chinese or ASCII comma/tab).
 // An empty or comment line returns an empty map. Errors are plain ValueErrors.
 func ParseCardLine(line string) (map[string]any, error) {
-	raw := pyval.Strip(line)
+	raw := jsonval.Strip(line)
 	if raw == "" || strings.HasPrefix(raw, "#") {
 		return map[string]any{}, nil
 	}
@@ -359,7 +360,7 @@ var parenRE = regexp.MustCompile(`\(([^)]+)\)`)
 
 // RegionSearchQuery resolves a home-region label to the search string for the region combobox.
 func RegionSearchQuery(regionName string) string {
-	target := pyval.Strip(regionName)
+	target := jsonval.Strip(regionName)
 	if target == "" {
 		return "San Jose"
 	}
@@ -370,7 +371,7 @@ func RegionSearchQuery(regionName string) string {
 		}
 	}
 	if m := parenRE.FindStringSubmatch(target); m != nil {
-		return pyval.Strip(m[1])
+		return jsonval.Strip(m[1])
 	}
 	return target
 }
@@ -381,7 +382,7 @@ func CountryDefaults(countryName string) map[string]string {
 	if name == "" {
 		name = "United States"
 	}
-	target := strings.ToLower(pyval.Strip(name))
+	target := strings.ToLower(jsonval.Strip(name))
 	for _, item := range Countries {
 		if strings.ToLower(item["name"]) == target {
 			return map[string]string{"locale": item["locale"], "timezone": item["timezone"]}

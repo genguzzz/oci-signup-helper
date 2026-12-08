@@ -30,6 +30,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/catalog/pyval"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/privacy"
 	"github.com/genguzzz/oci-signup-helper/internal/store"
 )
@@ -167,7 +168,7 @@ func (v *CardVault) sealPayload(card map[string]any) ([]byte, error) {
 			buf.WriteByte(',')
 		}
 		kb, _ := store.MarshalCompact(k)
-		vb, err := store.MarshalCompact(pyval.Or(card[k], ""))
+		vb, err := store.MarshalCompact(jsonval.Or(card[k], ""))
 		if err != nil {
 			return nil, err
 		}
@@ -176,7 +177,7 @@ func (v *CardVault) sealPayload(card map[string]any) ([]byte, error) {
 		buf.Write(vb)
 	}
 	buf.WriteByte('}')
-	return v.store.Seal(aad(pyval.Str(card["id"])), buf.Bytes())
+	return v.store.Seal(aad(jsonval.String(card["id"])), buf.Bytes())
 }
 
 func (v *CardVault) openPayload(cardID string, blob []byte) (map[string]any, error) {
@@ -200,7 +201,7 @@ func dbValue(x any) any {
 	case nil, string, int, int64, float64, bool, []byte:
 		return t
 	default:
-		return pyval.Str(t)
+		return jsonval.String(t)
 	}
 }
 
@@ -234,13 +235,13 @@ func (v *CardVault) persistWith(ex execer, card map[string]any) error {
                 created_at=excluded.created_at,
                 updated_at=excluded.updated_at
             `,
-		pyval.Str(card["id"]),
+		jsonval.String(card["id"]),
 		dbValue(card["brand"]),
-		pyval.Tail(pyval.Str(card["number"]), 4),
+		pyval.Tail(jsonval.String(card["number"]), 4),
 		dbValue(card["exp_month"]),
 		dbValue(card["exp_year"]),
 		payload,
-		int64(pyval.Int(pyval.Or(card["used_count"], 0))),
+		int64(intOrZero(card["used_count"])),
 		dbValue(card["last_used_at"]),
 		dbValue(card["created_at"]),
 		dbValue(card["updated_at"]),
@@ -286,26 +287,26 @@ func (v *CardVault) load() error {
 		return v.migrateLegacy()
 	}
 	for _, r := range all {
-		cardID := pyval.Str(colStr(r.id))
+		cardID := jsonval.String(colStr(r.id))
 		secret, err := v.openPayload(cardID, r.payload)
 		if err != nil {
 			return vaultErr(fmt.Sprintf("card %s cannot be decrypted; the vault is corrupt", cardID))
 		}
 		full := map[string]any{
 			"id":               cardID,
-			"label":            pyval.Or(secret["label"], ""),
-			"brand":            pyval.OrStr(colStr(r.brand), "visa"),
-			"cardholder_name":  pyval.Or(secret["cardholder_name"], ""),
-			"cardholder_first": pyval.Or(secret["cardholder_first"], ""),
-			"cardholder_last":  pyval.Or(secret["cardholder_last"], ""),
-			"number":           pyval.Digits(pyval.OrStr(secret["number"], "")),
-			"exp_month":        pyval.OrStr(colStr(r.expMonth), ""),
-			"exp_year":         pyval.OrStr(colStr(r.expYear), ""),
-			"notes":            pyval.Or(secret["notes"], ""),
-			"used_count":       pyval.Int(pyval.Or(r.usedCount, 0)),
+			"label":            jsonval.Or(secret["label"], ""),
+			"brand":            jsonval.StringOr(colStr(r.brand), "visa"),
+			"cardholder_name":  jsonval.Or(secret["cardholder_name"], ""),
+			"cardholder_first": jsonval.Or(secret["cardholder_first"], ""),
+			"cardholder_last":  jsonval.Or(secret["cardholder_last"], ""),
+			"number":           pyval.Digits(jsonval.StringOr(secret["number"], "")),
+			"exp_month":        jsonval.StringOr(colStr(r.expMonth), ""),
+			"exp_year":         jsonval.StringOr(colStr(r.expYear), ""),
+			"notes":            jsonval.Or(secret["notes"], ""),
+			"used_count":       intOrZero(r.usedCount),
 			"last_used_at":     colStr(r.lastUsedAt),
-			"created_at":       pyval.OrStr(colStr(r.createdAt), ""),
-			"updated_at":       pyval.OrStr(colStr(r.updatedAt), ""),
+			"created_at":       jsonval.StringOr(colStr(r.createdAt), ""),
+			"updated_at":       jsonval.StringOr(colStr(r.updatedAt), ""),
 		}
 		v.cards.Set(cardID, v.indexEntry(full))
 	}
@@ -333,10 +334,10 @@ func (v *CardVault) migrateLegacy() error {
 		return err
 	}
 	var migrated []map[string]any
-	now := pyval.UTCISO()
+	now := jsonval.NowISO()
 	for _, it := range list {
 		item, ok := it.(map[string]any)
-		if !ok || !pyval.Truthy(item["id"]) || !pyval.Truthy(item["number"]) {
+		if !ok || !jsonval.Bool(item["id"]) || !jsonval.Bool(item["number"]) {
 			continue
 		}
 		// Python raised KeyError on a legacy record without these keys, and NULL would violate
@@ -345,7 +346,7 @@ func (v *CardVault) migrateLegacy() error {
 		fillMissing(item, "exp_month", "")
 		fillMissing(item, "exp_year", "")
 		fillMissing(item, "created_at", now)
-		fillMissing(item, "updated_at", pyval.OrStr(item["created_at"], now))
+		fillMissing(item, "updated_at", jsonval.StringOr(item["created_at"], now))
 		if err := v.persistWith(tx, item); err != nil {
 			_ = tx.Rollback()
 			return err
@@ -356,7 +357,7 @@ func (v *CardVault) migrateLegacy() error {
 		return err
 	}
 	for _, item := range migrated {
-		v.cards.Set(pyval.Str(item["id"]), v.indexEntry(item))
+		v.cards.Set(jsonval.String(item["id"]), v.indexEntry(item))
 	}
 	_, err = v.store.PurgeNamed(StoreName)
 	return err
@@ -418,7 +419,7 @@ func luhnValid(digits string) bool {
 
 // indexEntry drops the PAN and CVV, keeping what listing, selection, and dedupe need.
 func (v *CardVault) indexEntry(card map[string]any) map[string]any {
-	digits := pyval.OrStr(card["number"], "")
+	digits := jsonval.StringOr(card["number"], "")
 	entry := make(map[string]any, len(card)+1)
 	for k, val := range card {
 		if k != "number" && k != "cvv" {
@@ -431,7 +432,7 @@ func (v *CardVault) indexEntry(card map[string]any) map[string]any {
 		entry["last4"] = "????"
 	}
 	entry["luhn_valid"] = luhnValid(digits)
-	entry["fingerprint"] = v.fingerprint(digits, pyval.OrStr(card["exp_month"], ""), pyval.OrStr(card["exp_year"], ""))
+	entry["fingerprint"] = v.fingerprint(digits, jsonval.StringOr(card["exp_month"], ""), jsonval.StringOr(card["exp_year"], ""))
 	return entry
 }
 
@@ -448,37 +449,37 @@ func (v *CardVault) readSecretUnlocked(cardID string) (map[string]any, error) {
 		return nil, err
 	}
 	return map[string]any{
-		"number": pyval.Digits(pyval.OrStr(secret["number"], "")),
-		"cvv":    pyval.Digits(pyval.OrStr(secret["cvv"], "")),
+		"number": pyval.Digits(jsonval.StringOr(secret["number"], "")),
+		"cvv":    pyval.Digits(jsonval.StringOr(secret["cvv"], "")),
 	}, nil
 }
 
 // PublicView is the safe representation. Never includes the PAN or CVV.
 func PublicView(card map[string]any) map[string]any {
-	last4 := pyval.OrStr(card["last4"], "????")
-	brand := pyval.OrStr(card["brand"], "visa")
+	last4 := jsonval.StringOr(card["last4"], "????")
+	brand := jsonval.StringOr(card["brand"], "visa")
 	info, ok := catalog.CardBrands[brand]
 	if !ok {
 		info = catalog.CardBrands["visa"]
 	}
 	return map[string]any{
 		"id":               card["id"],
-		"label":            pyval.Or(card["label"], info["label"]+" •••• "+last4),
+		"label":            jsonval.Or(card["label"], info["label"]+" •••• "+last4),
 		"brand":            brand,
 		"brand_label":      info["label"],
-		"cardholder_name":  pyval.Or(card["cardholder_name"], ""),
-		"cardholder_first": pyval.Or(card["cardholder_first"], ""),
-		"cardholder_last":  pyval.Or(card["cardholder_last"], ""),
+		"cardholder_name":  jsonval.Or(card["cardholder_name"], ""),
+		"cardholder_first": jsonval.Or(card["cardholder_first"], ""),
+		"cardholder_last":  jsonval.Or(card["cardholder_last"], ""),
 		"last4":            last4,
 		"masked":           "•••• •••• •••• " + last4,
-		"exp_month":        pyval.Or(card["exp_month"], ""),
-		"exp_year":         pyval.Or(card["exp_year"], ""),
-		"luhn_valid":       pyval.Truthy(card["luhn_valid"]),
-		"notes":            pyval.Or(card["notes"], ""),
-		"used_count":       pyval.Int(pyval.Or(card["used_count"], 0)),
+		"exp_month":        jsonval.Or(card["exp_month"], ""),
+		"exp_year":         jsonval.Or(card["exp_year"], ""),
+		"luhn_valid":       jsonval.Bool(card["luhn_valid"]),
+		"notes":            jsonval.Or(card["notes"], ""),
+		"used_count":       intOrZero(card["used_count"]),
 		"last_used_at":     card["last_used_at"],
-		"created_at":       pyval.Or(card["created_at"], ""),
-		"updated_at":       pyval.Or(card["updated_at"], ""),
+		"created_at":       jsonval.Or(card["created_at"], ""),
+		"updated_at":       jsonval.Or(card["updated_at"], ""),
 	}
 }
 
@@ -541,8 +542,8 @@ func (v *CardVault) MarkUsed(cardID string) error {
 	if !ok || len(card) == 0 {
 		return nil
 	}
-	card["used_count"] = pyval.Int(pyval.Or(card["used_count"], 0)) + 1
-	card["last_used_at"] = pyval.UTCISO()
+	card["used_count"] = intOrZero(card["used_count"]) + 1
+	card["last_used_at"] = jsonval.NowISO()
 	_, err := v.db.Exec("UPDATE cards SET used_count = ?, last_used_at = ? WHERE id = ?",
 		int64(card["used_count"].(int)), card["last_used_at"], cardID)
 	return err
@@ -566,40 +567,40 @@ func (v *CardVault) normalizeFields(data map[string]any, existing map[string]any
 	hasExisting := len(existing) > 0
 
 	var digits string
-	if rawNum := pyval.Strip(pyval.OrStr(data["number"], "")); rawNum != "" {
+	if rawNum := jsonval.Strip(jsonval.StringOr(data["number"], "")); rawNum != "" {
 		digits = pyval.Digits(rawNum)
 		if n := pyval.Len(digits); n < 13 || n > 19 {
 			return nil, vaultErr("card number must be 13-19 digits")
 		}
 	} else if hasExisting {
-		digits = pyval.Str(existing["number"])
+		digits = jsonval.String(existing["number"])
 	} else {
 		return nil, vaultErr("card number is required")
 	}
 
 	var cvv string
-	if rawCVV := pyval.Strip(pyval.OrStr(data["cvv"], "")); rawCVV != "" {
+	if rawCVV := jsonval.Strip(jsonval.StringOr(data["cvv"], "")); rawCVV != "" {
 		cvv = pyval.Digits(rawCVV)
 		if n := pyval.Len(cvv); n < 3 || n > 4 {
 			return nil, vaultErr("security code (CVV) must be 3-4 digits")
 		}
 	} else if hasExisting {
-		cvv = pyval.Str(existing["cvv"])
+		cvv = jsonval.String(existing["cvv"])
 	} else {
 		return nil, vaultErr("security code (CVV) is required")
 	}
 
 	var expMonth, expYear string
 	var err error
-	if pyval.Strip(pyval.OrStr(data["expiry"], "")) != "" {
-		expMonth, expYear, err = catalog.ParseExpiry(pyval.Str(data["expiry"]))
+	if jsonval.Strip(jsonval.StringOr(data["expiry"], "")) != "" {
+		expMonth, expYear, err = catalog.ParseExpiry(jsonval.String(data["expiry"]))
 	} else {
 		fallback := func(key string) string {
-			if pyval.Truthy(data[key]) {
-				return pyval.Strip(pyval.Str(data[key]))
+			if jsonval.Bool(data[key]) {
+				return jsonval.Strip(jsonval.String(data[key]))
 			}
 			if hasExisting {
-				return pyval.Strip(pyval.Str(existing[key]))
+				return jsonval.Strip(jsonval.String(existing[key]))
 			}
 			return ""
 		}
@@ -613,7 +614,7 @@ func (v *CardVault) normalizeFields(data map[string]any, existing map[string]any
 		return nil, err // plain ValueError in Python, not CardVaultError
 	}
 
-	brandRaw := strings.ToLower(pyval.Strip(pyval.OrStr(data["brand"], "")))
+	brandRaw := strings.ToLower(jsonval.Strip(jsonval.StringOr(data["brand"], "")))
 	var brand string
 	if brandRaw == "" || brandRaw == "auto" {
 		brand = catalog.DetectCardBrand(digits)
@@ -624,16 +625,16 @@ func (v *CardVault) normalizeFields(data map[string]any, existing map[string]any
 		}
 	}
 
-	first := pyval.Strip(pyval.OrStr(data["cardholder_first"], ""))
-	last := pyval.Strip(pyval.OrStr(data["cardholder_last"], ""))
-	full := pyval.Strip(pyval.OrStr(data["cardholder_name"], ""))
+	first := jsonval.Strip(jsonval.StringOr(data["cardholder_first"], ""))
+	last := jsonval.Strip(jsonval.StringOr(data["cardholder_last"], ""))
+	full := jsonval.Strip(jsonval.StringOr(data["cardholder_name"], ""))
 	if first == "" && last == "" {
 		if full != "" {
 			first, last = catalog.SplitCardholderName(full)
 		} else if hasExisting {
-			first = pyval.OrStr(existing["cardholder_first"], "")
-			last = pyval.OrStr(existing["cardholder_last"], "")
-			full = pyval.OrStr(existing["cardholder_name"], "")
+			first = jsonval.StringOr(existing["cardholder_first"], "")
+			last = jsonval.StringOr(existing["cardholder_last"], "")
+			full = jsonval.StringOr(existing["cardholder_name"], "")
 		} else {
 			return nil, vaultErr("cardholder name is required")
 		}
@@ -649,10 +650,10 @@ func (v *CardVault) normalizeFields(data map[string]any, existing map[string]any
 	}
 
 	brandLabel := catalog.CardBrands[brand]["label"]
-	label := pyval.Strip(pyval.OrStr(data["label"], ""))
+	label := jsonval.Strip(jsonval.StringOr(data["label"], ""))
 	if label == "" {
-		if hasExisting && pyval.Truthy(existing["label"]) {
-			label = pyval.Str(existing["label"])
+		if hasExisting && jsonval.Bool(existing["label"]) {
+			label = jsonval.String(existing["label"])
 		} else {
 			label = brandLabel + " •••• " + pyval.Tail(digits, 4)
 		}
@@ -667,21 +668,21 @@ func (v *CardVault) normalizeFields(data map[string]any, existing map[string]any
 		if hasExisting {
 			e = existing["notes"]
 		}
-		notesV = pyval.Or(e, "")
+		notesV = jsonval.Or(e, "")
 	}
-	notes := pyval.Strip(pyval.Str(notesV))
+	notes := jsonval.Strip(jsonval.String(notesV))
 
 	return map[string]any{
-		"label":            pyval.Head(label, 80),
+		"label":            jsonval.TruncRunes(label, 80),
 		"brand":            brand,
-		"cardholder_name":  pyval.Head(full, 100),
-		"cardholder_first": pyval.Head(first, 60),
-		"cardholder_last":  pyval.Head(last, 60),
+		"cardholder_name":  jsonval.TruncRunes(full, 100),
+		"cardholder_first": jsonval.TruncRunes(first, 60),
+		"cardholder_last":  jsonval.TruncRunes(last, 60),
 		"number":           digits,
 		"cvv":              cvv,
 		"exp_month":        expMonth,
 		"exp_year":         expYear,
-		"notes":            pyval.Head(notes, 240),
+		"notes":            jsonval.TruncRunes(notes, 240),
 	}, nil
 }
 
@@ -705,7 +706,7 @@ func (v *CardVault) addCardUnlocked(data map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
-	now := pyval.UTCISO()
+	now := jsonval.NowISO()
 	card := map[string]any{"id": tokenHex(6)}
 	for k, val := range fields {
 		card[k] = val
@@ -747,7 +748,7 @@ func (v *CardVault) UpdateCard(cardID string, data map[string]any) (map[string]a
 	for k, val := range fields {
 		updated[k] = val
 	}
-	updated["updated_at"] = pyval.UTCISO()
+	updated["updated_at"] = jsonval.NowISO()
 	delete(updated, "last4")
 	delete(updated, "luhn_valid")
 	delete(updated, "fingerprint")
@@ -794,7 +795,7 @@ func (v *CardVault) ImportText(text string) map[string]any {
 	v.mu.Lock()
 	existingFPs := map[string]bool{}
 	for _, c := range v.cards.Values() {
-		existingFPs[pyval.OrStr(c["fingerprint"], "")] = true
+		existingFPs[jsonval.StringOr(c["fingerprint"], "")] = true
 	}
 	for _, src := range sources {
 		parsed, err := catalog.ParseCardLine(src.Raw)
@@ -880,4 +881,10 @@ func (v *CardVault) PlaintextLeaked() (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// intOrZero reads a stored counter; a missing or malformed value counts as 0.
+func intOrZero(v any) int {
+	n, _ := jsonval.Int(v)
+	return n
 }

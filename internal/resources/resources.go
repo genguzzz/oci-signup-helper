@@ -21,6 +21,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/catalog/pyval"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/store"
 )
 
@@ -81,7 +82,7 @@ var PresetRequiredProfileFields = []string{
 const StoreName = "resources"
 
 // CleanPhoneDigits normalizes a phone to digits only (country code included, no leading '+').
-func CleanPhoneDigits(raw string) string { return pyval.Digits(pyval.Strip(raw)) }
+func CleanPhoneDigits(raw string) string { return pyval.Digits(jsonval.Strip(raw)) }
 
 // ResourceError is the HTTP 400 validation error for resource vault operations.
 type ResourceError struct{ Msg string }
@@ -140,8 +141,8 @@ func (v *ResourceVault) load() error {
 	} {
 		list, _ := m[key].([]any) // TODO(port): Python iterates any truthy iterable here
 		for _, it := range list {
-			if item, ok := it.(map[string]any); ok && pyval.Truthy(item["id"]) {
-				dst.Set(pyval.Str(item["id"]), item)
+			if item, ok := it.(map[string]any); ok && jsonval.Bool(item["id"]) {
+				dst.Set(jsonval.String(item["id"]), item)
 			}
 		}
 	}
@@ -181,10 +182,10 @@ func tokenHex(n int) string {
 func picker(data, existing map[string]any) func(key, def string) string {
 	return func(key, def string) string {
 		if val, ok := data[key]; ok && val != nil {
-			return pyval.Strip(pyval.Str(val))
+			return jsonval.Strip(jsonval.String(val))
 		}
 		if existing != nil {
-			return pyval.Strip(pyval.OrStr(existing[key], def))
+			return jsonval.Strip(jsonval.StringOr(existing[key], def))
 		}
 		return def
 	}
@@ -258,17 +259,17 @@ func (v *ResourceVault) normalizeAddress(data, existing map[string]any) (map[str
 	}
 
 	return map[string]any{
-		"label":          pyval.Head(label, 100),
-		"country":        pyval.Head(country, 80),
-		"address_line1":  pyval.Head(addressLine1, 160),
-		"address_line2":  pyval.Head(addressLine2, 160),
-		"city":           pyval.Head(city, 80),
-		"state_province": pyval.Head(stateProvince, 80),
-		"postal_code":    pyval.Head(postalCode, 32),
-		"county":         pyval.Head(county, 80),
-		"locale":         pyval.Head(locale, 32),
-		"timezone_id":    pyval.Head(timezoneID, 64),
-		"notes":          pyval.Head(notes, 240),
+		"label":          jsonval.TruncRunes(label, 100),
+		"country":        jsonval.TruncRunes(country, 80),
+		"address_line1":  jsonval.TruncRunes(addressLine1, 160),
+		"address_line2":  jsonval.TruncRunes(addressLine2, 160),
+		"city":           jsonval.TruncRunes(city, 80),
+		"state_province": jsonval.TruncRunes(stateProvince, 80),
+		"postal_code":    jsonval.TruncRunes(postalCode, 32),
+		"county":         jsonval.TruncRunes(county, 80),
+		"locale":         jsonval.TruncRunes(locale, 32),
+		"timezone_id":    jsonval.TruncRunes(timezoneID, 64),
+		"notes":          jsonval.TruncRunes(notes, 240),
 	}, nil
 }
 
@@ -299,7 +300,7 @@ func (v *ResourceVault) AddAddress(data map[string]any) (map[string]any, error) 
 	if err != nil {
 		return nil, err
 	}
-	now := pyval.UTCISO()
+	now := jsonval.NowISO()
 	entry := merge(map[string]any{"id": "addr-" + tokenHex(4)}, fields, map[string]any{"created_at": now, "updated_at": now})
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -322,7 +323,7 @@ func (v *ResourceVault) UpdateAddress(addressID string, data map[string]any) (ma
 	if err != nil {
 		return nil, err
 	}
-	updated := merge(existing, fields, map[string]any{"updated_at": pyval.UTCISO()})
+	updated := merge(existing, fields, map[string]any{"updated_at": jsonval.NowISO()})
 	v.addresses.Set(addressID, updated)
 	if err := v.saveUnlocked(); err != nil {
 		return nil, err
@@ -384,7 +385,7 @@ func (v *ResourceVault) normalizePhone(data, existing map[string]any) (map[strin
 		if strings.HasPrefix(digits, "1") && pyval.Len(digits) == 11 {
 			cc = "1"
 		} else {
-			cc = pyval.Head(digits, 2)
+			cc = jsonval.TruncRunes(digits, 2)
 		}
 	}
 
@@ -403,11 +404,11 @@ func (v *ResourceVault) normalizePhone(data, existing map[string]any) (map[strin
 	notes := pick("notes", "")
 
 	return map[string]any{
-		"label":        pyval.Head(label, 80),
-		"country_code": pyval.Head(cc, 4),
+		"label":        jsonval.TruncRunes(label, 80),
+		"country_code": jsonval.TruncRunes(cc, 4),
 		"number":       digits,
 		"status":       status,
-		"notes":        pyval.Head(notes, 240),
+		"notes":        jsonval.TruncRunes(notes, 240),
 	}, nil
 }
 
@@ -431,7 +432,7 @@ func (v *ResourceVault) AddPhone(data map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := pyval.UTCISO()
+	now := jsonval.NowISO()
 	entry := merge(map[string]any{"id": "phn-" + tokenHex(4)}, fields, map[string]any{
 		"used_count": float64(0),
 		"created_at": now,
@@ -458,7 +459,7 @@ func (v *ResourceVault) UpdatePhone(phoneID string, data map[string]any) (map[st
 	if err != nil {
 		return nil, err
 	}
-	updated := merge(existing, fields, map[string]any{"updated_at": pyval.UTCISO()})
+	updated := merge(existing, fields, map[string]any{"updated_at": jsonval.NowISO()})
 	v.phones.Set(phoneID, updated)
 	if err := v.saveUnlocked(); err != nil {
 		return nil, err
@@ -538,11 +539,11 @@ func (v *ResourceVault) normalizeEmail(data, existing map[string]any) (map[strin
 	notes := pick("notes", "")
 
 	return map[string]any{
-		"label":    pyval.Head(label, 100),
-		"address":  pyval.Head(address, 160),
+		"label":    jsonval.TruncRunes(label, 100),
+		"address":  jsonval.TruncRunes(address, 160),
 		"provider": provider,
 		"status":   status,
-		"notes":    pyval.Head(notes, 240),
+		"notes":    jsonval.TruncRunes(notes, 240),
 	}, nil
 }
 
@@ -566,7 +567,7 @@ func (v *ResourceVault) AddEmail(data map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := pyval.UTCISO()
+	now := jsonval.NowISO()
 	entry := merge(map[string]any{"id": "eml-" + tokenHex(4)}, fields, map[string]any{
 		"used_count":        float64(0),
 		"last_checked_at":   nil,
@@ -595,7 +596,7 @@ func (v *ResourceVault) UpdateEmail(emailID string, data map[string]any) (map[st
 	if err != nil {
 		return nil, err
 	}
-	updated := merge(existing, fields, map[string]any{"updated_at": pyval.UTCISO()})
+	updated := merge(existing, fields, map[string]any{"updated_at": jsonval.NowISO()})
 	v.emails.Set(emailID, updated)
 	if err := v.saveUnlocked(); err != nil {
 		return nil, err
@@ -611,9 +612,9 @@ func (v *ResourceVault) RecordEmailCheck(emailID, notice string) (map[string]any
 	if !ok || len(existing) == 0 {
 		return nil, notFound("email", emailID)
 	}
-	existing["last_checked_at"] = pyval.UTCISO()
-	existing["last_check_notice"] = pyval.Head(notice, 240)
-	existing["updated_at"] = pyval.UTCISO()
+	existing["last_checked_at"] = jsonval.NowISO()
+	existing["last_check_notice"] = jsonval.TruncRunes(notice, 240)
+	existing["updated_at"] = jsonval.NowISO()
 	if err := v.saveUnlocked(); err != nil {
 		return nil, err
 	}
@@ -633,7 +634,7 @@ func (v *ResourceVault) DeleteEmail(emailID string) error {
 
 // FindOrCreateEmail is find_or_create_email(address, label=label).
 func (v *ResourceVault) FindOrCreateEmail(address, label string) (map[string]any, error) {
-	cleaned := strings.ToLower(pyval.Strip(address))
+	cleaned := strings.ToLower(jsonval.Strip(address))
 	v.mu.Lock()
 	for _, existing := range v.emails.Values() {
 		if strings.ToLower(pyval.AsString(existing["address"])) == cleaned {
@@ -672,13 +673,13 @@ func (v *ResourceVault) unlockedLookups() lookups {
 // keyOrExisting is str(data.get(k) if k in data else (existing.get(k) if existing else "") or "").
 func keyOrExisting(data, existing map[string]any, key string) string {
 	if val, ok := data[key]; ok {
-		return pyval.Str(val)
+		return jsonval.String(val)
 	}
 	var e any = ""
 	if len(existing) > 0 {
 		e = existing[key]
 	}
-	return pyval.OrStr(e, "")
+	return jsonval.StringOr(e, "")
 }
 
 func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExists func(string) bool, defaultProxy string, lk lookups) (map[string]any, error) {
@@ -696,9 +697,9 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 	}
 
 	// Optional linked resource IDs: hydrate missing fields from saved address/email/phone
-	addressID := pyval.Strip(keyOrExisting(data, existing, "address_id"))
-	emailID := pyval.Strip(keyOrExisting(data, existing, "email_id"))
-	phoneID := pyval.Strip(keyOrExisting(data, existing, "phone_id"))
+	addressID := jsonval.Strip(keyOrExisting(data, existing, "address_id"))
+	emailID := jsonval.Strip(keyOrExisting(data, existing, "email_id"))
+	phoneID := jsonval.Strip(keyOrExisting(data, existing, "phone_id"))
 
 	var linkedAddr, linkedEmail, linkedPhone map[string]any
 	if addressID != "" {
@@ -716,16 +717,16 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 		var val string
 		sv, inSrc := srcProfile[key]
 		switch {
-		case inSrc && sv != nil && pyval.Strip(pyval.Str(sv)) != "":
-			val = pyval.Strip(pyval.Str(sv))
+		case inSrc && sv != nil && jsonval.Strip(jsonval.String(sv)) != "":
+			val = jsonval.Strip(jsonval.String(sv))
 		case key == "email" && len(linkedEmail) > 0:
-			val = pyval.Strip(pyval.OrStr(linkedEmail["address"], ""))
+			val = jsonval.Strip(jsonval.StringOr(linkedEmail["address"], ""))
 		case key == "phone" && len(linkedPhone) > 0:
-			val = pyval.Strip(pyval.OrStr(linkedPhone["number"], ""))
-		case len(linkedAddr) > 0 && pyval.Truthy(linkedAddr[key]):
-			val = pyval.Strip(pyval.Str(linkedAddr[key]))
+			val = jsonval.Strip(jsonval.StringOr(linkedPhone["number"], ""))
+		case len(linkedAddr) > 0 && jsonval.Bool(linkedAddr[key]):
+			val = jsonval.Strip(jsonval.String(linkedAddr[key]))
 		default:
-			val = pyval.Strip(pyval.OrStr(prevProfile[key], ""))
+			val = jsonval.Strip(jsonval.StringOr(prevProfile[key], ""))
 		}
 		profile[key] = val
 	}
@@ -767,7 +768,7 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 		return nil, resErr("preset password must be 8-40 characters")
 	}
 
-	cardID := pyval.Strip(keyOrExisting(data, existing, "card_id"))
+	cardID := jsonval.Strip(keyOrExisting(data, existing, "card_id"))
 	if cardID != "" && cardExists != nil && !cardExists(cardID) {
 		return nil, resErr("payment card does not exist: %s", cardID)
 	}
@@ -776,12 +777,12 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 	if pv, ok := data["proxy_url"]; ok {
 		var err error
 		// The ValueError from validate_loopback_proxy_url is passed through unchanged.
-		proxyURL, err = config.ValidateLoopbackProxyURL(pyval.OrStr(pv, ""), true, v.allowNonLocal)
+		proxyURL, err = config.ValidateLoopbackProxyURL(jsonval.StringOr(pv, ""), true, v.allowNonLocal)
 		if err != nil {
 			return nil, err
 		}
 	} else if existing != nil {
-		proxyURL = pyval.OrStr(existing["proxy_url"], "")
+		proxyURL = jsonval.StringOr(existing["proxy_url"], "")
 	} else {
 		proxyURL = defaultProxy
 	}
@@ -796,10 +797,10 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 	}
 	opt := func(key string) bool {
 		if x, ok := srcOpts[key]; ok {
-			return pyval.Truthy(x)
+			return jsonval.Bool(x)
 		}
 		if x, ok := prevOpts[key]; ok {
-			return pyval.Truthy(x)
+			return jsonval.Bool(x)
 		}
 		return true
 	}
@@ -810,11 +811,11 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 		"auto_start_trial":    opt("auto_start_trial"),
 	}
 
-	name := pyval.Strip(keyOrExisting(data, existing, "name"))
+	name := jsonval.Strip(keyOrExisting(data, existing, "name"))
 	if name == "" {
 		name = profile["account_name"] + " · " + profile["home_region"]
 	}
-	description := pyval.Strip(keyOrExisting(data, existing, "description"))
+	description := jsonval.Strip(keyOrExisting(data, existing, "description"))
 
 	profileAny := make(map[string]any, len(profile))
 	for k, s := range profile {
@@ -827,8 +828,8 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 		return ""
 	}
 	return map[string]any{
-		"name":        pyval.Head(name, 100),
-		"description": pyval.Head(description, 240),
+		"name":        jsonval.TruncRunes(name, 100),
+		"description": jsonval.TruncRunes(description, 240),
 		"profile":     profileAny,
 		"card_id":     cardID,
 		"address_id":  linked(addressID, linkedAddr),
@@ -875,7 +876,7 @@ func (v *ResourceVault) AddPreset(data map[string]any, cardExists func(string) b
 	if err != nil {
 		return nil, err
 	}
-	now := pyval.UTCISO()
+	now := jsonval.NowISO()
 	entry := merge(map[string]any{"id": "prs-" + tokenHex(4)}, fields, map[string]any{"created_at": now, "updated_at": now})
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -899,7 +900,7 @@ func (v *ResourceVault) UpdatePreset(presetID string, data map[string]any, cardE
 	if err != nil {
 		return nil, err
 	}
-	updated := merge(existing, fields, map[string]any{"updated_at": pyval.UTCISO()})
+	updated := merge(existing, fields, map[string]any{"updated_at": jsonval.NowISO()})
 	v.presets.Set(presetID, updated)
 	if err := v.saveUnlocked(); err != nil {
 		return nil, err
@@ -922,7 +923,7 @@ func (v *ResourceVault) ClonePreset(presetID string) (map[string]any, error) {
 		return ""
 	}
 	payload := map[string]any{
-		"name":        pyval.Str(src["name"]) + " (Copy)",
+		"name":        jsonval.String(src["name"]) + " (Copy)",
 		"description": get("description"),
 		"profile":     pyval.CopyMap(pyval.AsMap(src["profile"])),
 		"card_id":     get("card_id"),
