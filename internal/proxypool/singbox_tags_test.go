@@ -20,7 +20,7 @@ func TestEmbeddedAcceptsAllParsedProtocols(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", link, err)
 		}
-		cfg := BuildSingboxConfig([]map[string]any{{"id": "n", "local_port": 20000 + i, "outbound": n.Outbound}}, "")
+		cfg := BuildSingboxConfig([]map[string]any{{"id": "n", "local_port": 20000 + i, "outbound": n.Outbound}})
 		if msg := r.Check(cfg); msg != "" {
 			t.Errorf("%s: %s", link, msg)
 		}

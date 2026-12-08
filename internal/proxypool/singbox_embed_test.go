@@ -46,7 +46,7 @@ func TestEmbeddedRunnerLifecycle(t *testing.T) {
 	node := func(id string, port int) map[string]any {
 		return map[string]any{"id": id, "local_port": port, "outbound": map[string]any{"type": "direct"}}
 	}
-	if err := r.Apply(BuildSingboxConfig([]map[string]any{node("n1", p1)}, "")); err != "" {
+	if err := r.Apply(BuildSingboxConfig([]map[string]any{node("n1", p1)})); err != "" {
 		t.Fatal(err)
 	}
 	st := r.Status()
@@ -59,7 +59,7 @@ func TestEmbeddedRunnerLifecycle(t *testing.T) {
 
 	// Reload with a second node: both ports serve.
 	p2 := freePort(t)
-	if err := r.Apply(BuildSingboxConfig([]map[string]any{node("n1", p1), node("n2", p2)}, "")); err != "" {
+	if err := r.Apply(BuildSingboxConfig([]map[string]any{node("n1", p1), node("n2", p2)})); err != "" {
 		t.Fatal(err)
 	}
 	for _, p := range []int{p1, p2} {
@@ -69,7 +69,7 @@ func TestEmbeddedRunnerLifecycle(t *testing.T) {
 	}
 
 	// A config sing-box rejects keeps the running instance and reports the error.
-	bad := BuildSingboxConfig([]map[string]any{{"id": "x", "local_port": p1, "outbound": map[string]any{"type": "nope"}}}, "")
+	bad := BuildSingboxConfig([]map[string]any{{"id": "x", "local_port": p1, "outbound": map[string]any{"type": "nope"}}})
 	if err := r.Apply(bad); err == "" || r.Status()["running"] != true {
 		t.Fatalf("bad config accepted: %q", err)
 	}
@@ -101,7 +101,7 @@ func TestEmbeddedRunnerRetriesFailedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := busy.Addr().(*net.TCPAddr).Port
-	cfg := BuildSingboxConfig([]map[string]any{{"id": "n1", "local_port": port, "outbound": map[string]any{"type": "direct"}}}, "")
+	cfg := BuildSingboxConfig([]map[string]any{{"id": "n1", "local_port": port, "outbound": map[string]any{"type": "direct"}}})
 	if msg := r.Apply(cfg); !strings.Contains(msg, "failed to start") || r.Status()["running"] != false {
 		t.Fatalf("apply on a busy port: %q %v", msg, r.Status())
 	}
@@ -134,7 +134,7 @@ func TestEmbeddedRunnerRetryBudget(t *testing.T) {
 	}
 	defer busy.Close()
 	port := busy.Addr().(*net.TCPAddr).Port
-	r.Apply(BuildSingboxConfig([]map[string]any{{"id": "n1", "local_port": port, "outbound": map[string]any{"type": "direct"}}}, ""))
+	r.Apply(BuildSingboxConfig([]map[string]any{{"id": "n1", "local_port": port, "outbound": map[string]any{"type": "direct"}}}))
 	deadline := time.Now().Add(10 * time.Second)
 	for !strings.Contains(fmt.Sprint(r.Status()["error"]), "automatic restart paused") {
 		if time.Now().After(deadline) {

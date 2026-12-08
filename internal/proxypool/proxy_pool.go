@@ -10,17 +10,13 @@
 // after the subscription is refreshed. Nodes are de-duplicated by NodeKey across all sources: a
 // server imported twice is kept once.
 //
-// Node credentials live in the encrypted store; the generated sing-box config is written mode
-// 0600 under the runtime directory and removed on shutdown.
+// Node credentials live in the encrypted store; sing-box is embedded and its config is built in
+// memory only (see SingBoxRunner).
 //
 // Construction (Python: ProxyPool(store, runner, port_base=..., fetcher=..., prober=...,
 // on_change=..., on_alert=...)):
 //
-//	var runner proxypool.Runner // nil when no sing-box binary was found
-//	if bin := proxypool.ResolveSingboxBinary(cfg.SingboxBin, cfg.DataDir); bin != "" {
-//		runner = proxypool.NewSingBoxRunner() // embedded sing-box
-//	}
-//	pool, err := proxypool.NewProxyPool(st, runner, proxypool.Options{
+//	pool, err := proxypool.NewProxyPool(st, proxypool.NewSingBoxRunner(), proxypool.Options{
 //		PortBase: cfg.SingboxPortBase,
 //		OnChange: func() { ... },
 //		OnAlert:  func(title, body string) { ... },
@@ -207,16 +203,12 @@ type ProxyPool struct {
 
 	applyMu sync.Mutex // serializes runner.Apply so a stale config never lands last
 
-	autoMu  sync.Mutex
+	autoMu   sync.Mutex
 	autoStop chan struct{}
 }
 
-// NewProxyPool loads the pool from the store. runner may be nil (no sing-box binary); a typed
-// nil *SingBoxRunner is treated as nil too.
+// NewProxyPool loads the pool from the store. runner may be nil (tests without sing-box).
 func NewProxyPool(st *store.Store, runner Runner, opts Options) (*ProxyPool, error) {
-	if r, ok := runner.(*SingBoxRunner); ok && r == nil {
-		runner = nil
-	}
 	p := &ProxyPool{
 		store:    st,
 		runner:   runner,
@@ -641,7 +633,7 @@ func (p *ProxyPool) Apply() string {
 	}
 	var config map[string]any
 	if len(nodes) > 0 {
-		config = BuildSingboxConfig(nodes, p.runner.LogPath())
+		config = BuildSingboxConfig(nodes)
 	}
 	p.configGen++
 	gen := p.configGen

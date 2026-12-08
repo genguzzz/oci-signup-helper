@@ -58,9 +58,6 @@ func NewSingBoxRunner() *SingBoxRunner { return &SingBoxRunner{logLevel: sblog.L
 // Available is always true: sing-box is linked into the binary.
 func (r *SingBoxRunner) Available() bool { return true }
 
-// LogPath is empty: sing-box logs go to the panel logger and an in-memory tail.
-func (r *SingBoxRunner) LogPath() string { return "" }
-
 var singboxVersion = func() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, d := range bi.Deps {

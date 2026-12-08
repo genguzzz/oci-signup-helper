@@ -37,15 +37,6 @@ func truncRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-// lastRunes is s[-n:] on a Python str.
-func lastRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[len(r)-n:])
-}
-
 // pySplitlines is str.splitlines() (keepends=False).
 func pySplitlines(s string) []string {
 	var out []string
@@ -678,21 +669,6 @@ func writeCanonical(b *bytes.Buffer, v any) {
 		raw, _ := json.Marshal(x)
 		b.Write(raw)
 	}
-}
-
-// marshalNoEscape is json.dumps(ensure_ascii=False) with Go's map key ordering; indent "" for
-// compact output.
-func marshalNoEscape(v any, indent string) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if indent != "" {
-		enc.SetIndent("", indent)
-	}
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 func asMap(v any) (map[string]any, bool) {
