@@ -3,6 +3,7 @@ package resources
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -226,7 +227,13 @@ func python(t *testing.T) (string, string) {
 		t.Skip("python cryptography not available")
 	}
 	_, file, _, _ := runtime.Caller(0)
-	return py, filepath.Join(filepath.Dir(file), "..", "..")
+	repo := filepath.Join(filepath.Dir(file), "..", "..")
+	// The Python implementation was removed from the tree; the interop checks only run
+	// against a checkout that still has it.
+	if _, err := os.Stat(filepath.Join(repo, "backend")); err != nil {
+		t.Skip("python backend not in this checkout")
+	}
+	return py, repo
 }
 
 const pyPrelude = `
