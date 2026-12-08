@@ -241,7 +241,7 @@ func panelMain(argv []string) int {
 
 	eng.StartReaper()
 	trimmer.StartBackground()
-	// TODO(port): backend/vnc_guard.ensure_healthy_x11vnc for the legacy shared display mode.
+	// The legacy shared-display mode has no x11vnc health guard (per-session displays cap x11vnc's fds).
 
 	pe := &panelEngine{Engine: eng, cards: vault, pool: pool, hub: hub}
 	httpd := server.NewServer(cfg, pe, st.SessionSecret, browser)

@@ -76,22 +76,38 @@ type proc struct {
 	err  error
 }
 
+// noFileFailureLog surfaces the capping shell's failure line; the server's own stderr is dropped.
+type noFileFailureLog struct{ name string }
+
+func (w noFileFailureLog) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), "cannot lower RLIMIT_NOFILE") {
+		displayLog.Warn(fmt.Sprintf("%s: could not cap RLIMIT_NOFILE at %d before exec", w.name, X11VNCNoFile))
+	}
+	return len(b), nil
+}
+
 func startProc(name string, args []string, lowerNoFile bool) (*proc, error) {
 	cmd := exec.Command(name, args...)
+	if lowerNoFile {
+		// x11vnc sizes per-fd tables from RLIMIT_NOFILE at startup, so the cap must be in place
+		// before it execs (Go has no pre-exec hook): a shell lowers the limit, then execs it.
+		lim := uint64(X11VNCNoFile)
+		var cur unix.Rlimit
+		if unix.Getrlimit(unix.RLIMIT_NOFILE, &cur) == nil && cur.Max > 0 && cur.Max < lim {
+			lim = cur.Max
+		}
+		script := fmt.Sprintf(`ulimit -n %d || echo "cannot lower RLIMIT_NOFILE" >&2; exec "$0" "$@"`, lim)
+		cmd = exec.Command("sh", append([]string{"-c", script, name}, args...)...)
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if lowerNoFile {
+		cmd.Stderr = noFileFailureLog{name}
+	}
+	// Setsid: terminate() signals the whole group. Pdeathsig: if this process dies without a
+	// teardown, the X/VNC servers go with it instead of holding display numbers as orphans.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {
 		return nil, err
-	}
-	if lowerNoFile {
-		// Python sets this in preexec_fn; Go has no pre-exec hook, so cap the child right after
-		// it starts (x11vnc allocates per-fd tables from the limit at startup, not from fork).
-		lim := unix.Rlimit{Cur: X11VNCNoFile, Max: X11VNCNoFile}
-		var cur unix.Rlimit
-		if unix.Getrlimit(unix.RLIMIT_NOFILE, &cur) == nil && cur.Max > 0 && cur.Max < X11VNCNoFile {
-			lim = unix.Rlimit{Cur: min(cur.Cur, cur.Max), Max: cur.Max}
-		}
-		_ = unix.Prlimit(cmd.Process.Pid, unix.RLIMIT_NOFILE, &lim, nil)
 	}
 	p := &proc{cmd: cmd, done: make(chan struct{})}
 	go func() {
