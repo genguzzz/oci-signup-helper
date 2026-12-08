@@ -525,9 +525,6 @@ func NewSession(c SessionConfig) (*Session, error) {
 	// filter at the log platform if needed.
 	// Debug lines reach the panel's live view but never trigger a state save on their own.
 	s.human.Debug = func(m string) { s.emit("debug", "act "+m) }
-	if c.Headless {
-		s.human.ViewportWidth, s.human.ViewportHeight = 1280, 900 // the emulated headless viewport
-	}
 	return s, nil
 }
 

@@ -61,6 +61,14 @@ func (p *PWPage) wrapFrame(f playwright.Frame) *PWFrame {
 
 func (p *PWPage) Locator(selector string) Locator { return &pwLocator{l: p.P.Locator(selector)} }
 func (p *PWPage) URL() string                     { return p.P.URL() }
+// Viewport implements Viewporter.
+func (p *PWPage) Viewport() (float64, float64, bool) {
+	if v := p.P.ViewportSize(); v != nil && v.Width > 0 && v.Height > 0 {
+		return float64(v.Width), float64(v.Height), true
+	}
+	return 0, 0, false
+}
+
 func (p *PWPage) WaitForTimeout(ms float64)       { p.P.WaitForTimeout(ms) }
 
 func (p *PWPage) Frames() []Frame {

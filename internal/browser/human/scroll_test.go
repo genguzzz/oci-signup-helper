@@ -68,6 +68,20 @@ func TestScrollReachesTheBandOverSeveralBursts(t *testing.T) {
 	}
 }
 
+type smallViewportPage struct{ wheelPage }
+
+func (smallViewportPage) Viewport() (float64, float64, bool) { return 800, 400, true }
+
+func TestScrollUsesThePagesOwnViewport(t *testing.T) {
+	// y=500 is on screen in the 878-high default but below a 400-high page viewport.
+	sim := &listSim{y: 500, minY: -1e9}
+	page := &smallViewportPage{wheelPage{FakePage: domtest.NewFakePage(""), sim: sim}}
+	New(0).ScrollIntoView(page, simLoc{sim: sim})
+	if sim.notches == 0 || sim.y+30 > 390 {
+		t.Fatal("did not scroll into the page viewport", sim.y, sim.notches)
+	}
+}
+
 type failingClickLoc struct {
 	domtest.ErrLocator
 	err    error

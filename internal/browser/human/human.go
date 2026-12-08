@@ -251,8 +251,9 @@ type Input struct {
 	// CheckControl is called before every pause and click; the session's hook panics with its
 	// control signals (stop / pause / stage redirect), exactly as the Python hook raises.
 	CheckControl func()
-	// ViewportWidth / ViewportHeight are the visible page size in CSS pixels, used to decide
-	// whether an element needs scrolling. Zero means the headed default (1440x878).
+	// ViewportWidth / ViewportHeight override the visible page size in CSS pixels, used to decide
+	// whether an element needs scrolling. Zero means the page's own viewport (dom.Viewporter), or
+	// the headed default (1440x878) when it has none.
 	ViewportWidth  float64
 	ViewportHeight float64
 	// Debug, when set, receives a one-line note for each scroll/click/type (verbose action log).
@@ -451,6 +452,11 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	vw, vh := h.ViewportWidth, h.ViewportHeight
 	if vw <= 0 || vh <= 0 {
 		vw, vh = 1440, 878
+		if vp, ok := page.(dom.Viewporter); ok {
+			if w, hh, ok := vp.Viewport(); ok {
+				vw, vh = w, hh
+			}
+		}
 	}
 	box, err := loc.BoundingBox(2000)
 	if err != nil || box == nil || box.Height <= 0 {
