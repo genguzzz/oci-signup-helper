@@ -335,17 +335,10 @@ func (s *Session) latestNetworkError(stageID string) map[string]any {
 	return nil
 }
 
-// onRequestFinished observes completed requests (the body is already buffered).
-func (s *Session) onRequestFinished(resourceType string, resp dom.Response) {
-	defer func() { _ = recover() }()
+// networkResourceType reports the resource types whose responses are inspected for site errors.
+func networkResourceType(resourceType string) bool {
 	rt := strings.ToLower(resourceType)
-	if rt != "" && !inList(rt, []string{"xhr", "fetch", "document", "other"}) {
-		return
-	}
-	if resp == nil {
-		return
-	}
-	s.onNetworkResponse(resp)
+	return rt == "" || inList(rt, []string{"xhr", "fetch", "document", "other"})
 }
 
 func (s *Session) onNetworkResponse(resp dom.Response) {
@@ -695,7 +688,32 @@ func (s *Session) driveBrowser() {
 	must(err)
 	s.setPage(page)
 	if src, ok := page.(dom.RequestFinishedSource); ok {
-		src.OnRequestFinished(s.onRequestFinished)
+		// Page events arrive on the Playwright dispatcher goroutine; reading bodies and saving
+		// state there would stall every other page event. One worker keeps them in order.
+		responses := make(chan dom.Response, 256)
+		stopNet := make(chan struct{})
+		defer close(stopNet)
+		go func() {
+			for {
+				select {
+				case r := <-responses:
+					s.onNetworkResponse(r)
+				case <-stopNet:
+					return
+				}
+			}
+		}()
+		src.OnRequestFinished(func(resourceType string, resp dom.Response) {
+			if !networkResourceType(resourceType) || resp == nil {
+				return
+			}
+			select {
+			case responses <- resp:
+			case <-stopNet:
+			default:
+				browserLog.Debug("network response queue full; dropping " + SafeURL(resp.URL()))
+			}
+		})
 	}
 
 	idx := slices.Index(Stages, s.StartStage)
