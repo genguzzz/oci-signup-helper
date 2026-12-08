@@ -60,6 +60,18 @@ func TestSafeExtractRejectsWritesThroughArchiveSymlinks(t *testing.T) {
 	}
 }
 
+func TestDebugRejectsANonNumericFrameIndex(t *testing.T) {
+	_, err := RunExtendedDebugAction(nil, domtest.NewFakePage(""), map[string]any{"action": "screenshot_b64", "frame_index": "top"})
+	if _, ok := err.(*DebugActionError); !ok {
+		t.Fatalf("want a DebugActionError (400), got %v", err)
+	}
+	for _, ok := range []any{nil, "", "2", 1.0} {
+		if err := checkFrameIndex(ok); err != nil {
+			t.Fatalf("%v rejected: %v", ok, err)
+		}
+	}
+}
+
 func TestEveryCatalogCountryHasAnISOCodeForTheGeoCheck(t *testing.T) {
 	for _, c := range catalog.Countries {
 		if countryISO2[strings.ToLower(c["name"])] == "" {

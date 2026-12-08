@@ -95,6 +95,21 @@ func payloadBool(p map[string]any, k string) bool {
 	return true
 }
 
+// checkFrameIndex rejects a frame_index that is set but not an integer (it used to match every
+// frame silently). Empty means "all frames".
+func checkFrameIndex(v any) error {
+	if v == nil {
+		return nil
+	}
+	if str, ok := v.(string); ok && strings.TrimSpace(str) == "" {
+		return nil
+	}
+	if _, ok := payloadInt(v); !ok {
+		return dErr("frame_index must be an integer")
+	}
+	return nil
+}
+
 // selectFrames filters attached frames by index and URL substring.
 func selectFrames(page dom.Page, frameIndex any, urlContains string) []indexedFrame {
 	needle := strings.ToLower(strings.TrimSpace(urlContains))
@@ -284,6 +299,9 @@ func (s *Session) debugActionOnThread(payload map[string]any) (res map[string]an
 	}
 	selector := strings.TrimSpace(payloadStr(payload, "selector"))
 	frameIndex := payload["frame_index"]
+	if err := checkFrameIndex(frameIndex); err != nil {
+		return nil, err
+	}
 	urlContains := strings.ToLower(strings.TrimSpace(payloadStr(payload, "frame_url_contains")))
 	timeoutMs := 8000
 	if n, ok := payloadInt(payload["timeout_ms"]); ok && n != 0 {
@@ -510,6 +528,9 @@ func CaptureCompressedB64(page dom.Page, selector string, frameIndex any, urlCon
 func RunExtendedDebugAction(s *Session, page dom.Page, payload map[string]any) (map[string]any, error) {
 	action := strings.ToLower(strings.TrimSpace(payloadStr(payload, "action")))
 	frameIndex := payload["frame_index"]
+	if err := checkFrameIndex(frameIndex); err != nil {
+		return nil, err
+	}
 	urlContains := strings.TrimSpace(payloadStr(payload, "frame_url_contains"))
 	switch action {
 	case "screenshot_b64":
