@@ -208,6 +208,8 @@ commands:
   text [SELECTOR]                 Read visible inner_text from selector (default body)
   screenshot [--out PATH] [--label L]
   snap [--selector S] [--quality Q] [--max-width W] [--full-page] [--out PATH] [--raw-b64]
+  hittest SELECTOR                Show which points inside the matching elements are covered by
+                                  another element (where a click would land elsewhere)
   eval SCRIPT                     Evaluate JavaScript in the page (debug only)
   start TASK_ID [--stage S]
   retry TASK_ID [--stage S]
@@ -295,7 +297,7 @@ func (c *command) define(fs *flag.FlagSet) {
 		c.subTask = fs.String("task", "", "Target task_id")
 	case "logs":
 		c.limit = fs.Int("limit", 30, "Number of log entries (0 = all)")
-	case "query", "fill", "text", "eval":
+	case "query", "fill", "text", "eval", "hittest":
 		c.frameFlags(fs)
 	case "click":
 		c.frameFlags(fs)
@@ -330,7 +332,7 @@ func (c *command) bindPositionals(pos []string) bool {
 		return true
 	}
 	switch c.name {
-	case "query", "click", "eval":
+	case "query", "click", "eval", "hittest":
 		if c.name == "eval" {
 			return one(&c.script)
 		}
@@ -549,6 +551,18 @@ func (c *command) exec(client *PanelClient) error {
 			}
 			delete(res, "base64")
 			res["saved_to"] = *c.out
+		}
+		pp(w, res)
+	case "hittest":
+		fi, err := c.frameIndexValue()
+		if err != nil {
+			return err
+		}
+		res, err := client.Request("POST", "/api/browser/debug/action", M{
+			"task_id": tid, "action": "hittest", "selector": *c.selector, "frame_index": fi, "frame_url_contains": *c.frameURL,
+		})
+		if err != nil {
+			return err
 		}
 		pp(w, res)
 	case "eval":

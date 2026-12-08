@@ -293,7 +293,7 @@ func (s *Session) debugActionOnThread(payload map[string]any) (res map[string]an
 	if action == "" {
 		action = "query"
 	}
-	if action == "screenshot_b64" || action == "eval_js" || action == "exec_python" {
+	if action == "screenshot_b64" || action == "eval_js" || action == "hittest" || action == "exec_python" {
 		if ext, err := RunExtendedDebugAction(s, page, payload); ext != nil || err != nil {
 			return ext, err
 		}
@@ -524,7 +524,8 @@ func CaptureCompressedB64(page dom.Page, selector string, frameIndex any, urlCon
 	}, nil
 }
 
-// RunExtendedDebugAction handles screenshot_b64 and the opt-in eval_js; (nil, nil) means "not
+// RunExtendedDebugAction handles screenshot_b64, hittest (a fixed read-only probe) and the
+// opt-in eval_js; (nil, nil) means "not
 // handled here" so the caller falls through to the native actions.
 func RunExtendedDebugAction(s *Session, page dom.Page, payload map[string]any) (map[string]any, error) {
 	action := strings.ToLower(strings.TrimSpace(payloadStr(payload, "action")))
@@ -559,6 +560,30 @@ func RunExtendedDebugAction(s *Session, page dom.Page, payload map[string]any) (
 			return nil, dErr("eval_js failed: %s", jsonval.TruncRunes(err.Error(), 300))
 		}
 		return map[string]any{"ok": true, "action": "eval_js", "frame_index": c.idx, "frame_url": SafeURL(c.fr.URL()), "result": result}, nil
+	case "hittest":
+		selector := strings.TrimSpace(payloadStr(payload, "selector"))
+		if selector == "" {
+			return nil, dErr("selector is required for hittest")
+		}
+		frames := selectFrames(page, frameIndex, urlContains)
+		if len(frames) == 0 {
+			return nil, dErr("no matching frame for hittest")
+		}
+		var matches []any
+		for _, c := range frames {
+			res, err := debugeval.HitTest(c.fr, selector)
+			if err != nil {
+				return nil, dErr("hittest failed: %s", jsonval.TruncRunes(err.Error(), 300))
+			}
+			if m, ok := res.(map[string]any); ok {
+				if els, _ := m["elements"].([]any); len(els) == 0 {
+					continue
+				}
+				m["frame_index"], m["frame_url"] = c.idx, SafeURL(c.fr.URL())
+			}
+			matches = append(matches, res)
+		}
+		return map[string]any{"ok": true, "action": "hittest", "selector": selector, "matches": matches}, nil
 	case "exec_python":
 		return nil, dErr("exec_python is permanently disabled for security")
 	}
