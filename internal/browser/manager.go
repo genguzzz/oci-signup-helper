@@ -53,6 +53,9 @@ type ManagerOptions struct {
 	CountryDefaults   func(country string) (locale, timezone string)
 	RegionSearchQuery func(region string) string
 	ProbeExitIP       func(proxyURL string, timeoutSeconds int) map[string]any
+
+	// OnLiveState publishes live-only snapshots (debug lines) without persisting them.
+	OnLiveState browserapi.StateListener
 }
 
 // DefaultManagerOptions returns the Python defaults.
@@ -316,6 +319,7 @@ func (m *Manager) Start(req browserapi.StartRequest) (browserapi.State, error) {
 		KeepAliveSeconds: m.opts.KeepAliveSeconds, Launcher: m.opts.Launcher, WaitScale: m.opts.WaitScale,
 		DisplayPool: m.opts.DisplayPool, OperatorIdleSeconds: m.opts.OperatorIdleSeconds,
 		CountryDefaults: m.opts.CountryDefaults, RegionSearchQuery: m.opts.RegionSearchQuery, ProbeExitIP: m.opts.ProbeExitIP,
+		OnLiveState: m.opts.OnLiveState,
 	}
 	sess, err := NewSession(cfg)
 	if err != nil {

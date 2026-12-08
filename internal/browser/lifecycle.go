@@ -335,17 +335,10 @@ func (s *Session) latestNetworkError(stageID string) map[string]any {
 	return nil
 }
 
-// onRequestFinished observes completed requests (the body is already buffered).
-func (s *Session) onRequestFinished(resourceType string, resp dom.Response) {
-	defer func() { _ = recover() }()
+// networkResourceType reports the resource types whose responses are inspected for site errors.
+func networkResourceType(resourceType string) bool {
 	rt := strings.ToLower(resourceType)
-	if rt != "" && !inList(rt, []string{"xhr", "fetch", "document", "other"}) {
-		return
-	}
-	if resp == nil {
-		return
-	}
-	s.onNetworkResponse(resp)
+	return rt == "" || inList(rt, []string{"xhr", "fetch", "document", "other"})
 }
 
 func (s *Session) onNetworkResponse(resp dom.Response) {
@@ -451,7 +444,6 @@ func (s *Session) drive() {
 		must(err)
 		disp = d
 		s.setDisplay(d)
-		s.display = d.Name()
 		s.set(func(st *browserState) { st.display = d.Name() })
 	}
 	defer func() {
@@ -549,13 +541,14 @@ func (s *Session) buildFingerprint(country, localeDefault, tzDefault string) ses
 	return fp
 }
 
-// countryISO2 maps the task country names in use to their ISO-3166 alpha-2 code, for the
-// exit-IP consistency check. Unknown countries are skipped (best-effort warning only).
+// countryISO2 maps the task country names (catalog.Countries; a test keeps them covered) to
+// their ISO-3166 alpha-2 code, for the exit-IP consistency check.
 var countryISO2 = map[string]string{
 	"united states": "US", "japan": "JP", "singapore": "SG", "china": "CN",
 	"united kingdom": "GB", "germany": "DE", "canada": "CA", "australia": "AU",
 	"france": "FR", "india": "IN", "brazil": "BR", "south korea": "KR",
 	"netherlands": "NL", "hong kong": "HK", "taiwan": "TW",
+	"switzerland": "CH", "sweden": "SE", "mexico": "MX",
 }
 
 // warnGeoInconsistency compares the proxy exit country to the task (billing) country and warns on
@@ -601,7 +594,7 @@ func (s *Session) driveBrowser() {
 	if proxyShown == "" {
 		proxyShown = "direct"
 	}
-	dispShown := s.display
+	dispShown := s.displayName()
 	if dispShown == "" {
 		dispShown = "headless"
 	}
@@ -658,8 +651,8 @@ func (s *Session) driveBrowser() {
 		opts.ProxyServer = s.ProxyURL
 	}
 	env := environMap()
-	if s.display != "" && !s.headless {
-		env["DISPLAY"] = s.display
+	if dn := s.displayName(); dn != "" && !s.headless {
+		env["DISPLAY"] = dn
 	}
 	opts.Env = env
 
@@ -695,7 +688,32 @@ func (s *Session) driveBrowser() {
 	must(err)
 	s.setPage(page)
 	if src, ok := page.(dom.RequestFinishedSource); ok {
-		src.OnRequestFinished(s.onRequestFinished)
+		// Page events arrive on the Playwright dispatcher goroutine; reading bodies and saving
+		// state there would stall every other page event. One worker keeps them in order.
+		responses := make(chan dom.Response, 256)
+		stopNet := make(chan struct{})
+		defer close(stopNet)
+		go func() {
+			for {
+				select {
+				case r := <-responses:
+					s.onNetworkResponse(r)
+				case <-stopNet:
+					return
+				}
+			}
+		}()
+		src.OnRequestFinished(func(resourceType string, resp dom.Response) {
+			if !networkResourceType(resourceType) || resp == nil {
+				return
+			}
+			select {
+			case responses <- resp:
+			case <-stopNet:
+			default:
+				browserLog.Debug("network response queue full; dropping " + SafeURL(resp.URL()))
+			}
+		})
 	}
 
 	idx := slices.Index(Stages, s.StartStage)

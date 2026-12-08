@@ -14,10 +14,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -154,6 +156,11 @@ func str(v any) string {
 	return string(raw)
 }
 
+func isEmptyMap(v any) bool {
+	m, ok := v.(map[string]any)
+	return ok && len(m) == 0
+}
+
 func asMap(v any) M {
 	m, _ := v.(M)
 	return m
@@ -201,7 +208,7 @@ commands:
   text [SELECTOR]                 Read visible inner_text from selector (default body)
   screenshot [--out PATH] [--label L]
   snap [--selector S] [--quality Q] [--max-width W] [--full-page] [--out PATH] [--raw-b64]
-  eval SCRIPT                     Evaluate JavaScript (not supported by the Go port)
+  eval SCRIPT                     Evaluate JavaScript in the page (debug only)
   start TASK_ID [--stage S]
   retry TASK_ID [--stage S]
   skip TASK_ID [--stage S]
@@ -287,7 +294,7 @@ func (c *command) define(fs *flag.FlagSet) {
 	case "inspect":
 		c.subTask = fs.String("task", "", "Target task_id")
 	case "logs":
-		c.limit = fs.Int("limit", 30, "Number of log entries")
+		c.limit = fs.Int("limit", 30, "Number of log entries (0 = all)")
 	case "query", "fill", "text", "eval":
 		c.frameFlags(fs)
 	case "click":
@@ -450,14 +457,15 @@ func (c *command) exec(client *PanelClient) error {
 			raw, _ := json.Marshal(b["blocker"])
 			fmt.Fprintln(w, "BLOCKER:", string(raw))
 		}
-		for id, st := range asMap(b["stage_states"]) {
-			if out := asMap(st)["output"]; out != nil {
+		states := asMap(b["stage_states"])
+		for _, id := range slices.Sorted(maps.Keys(states)) {
+			if out := asMap(states[id])["output"]; out != nil && out != "" && !isEmptyMap(out) {
 				raw, _ := json.Marshal(out)
 				fmt.Fprintf(w, "  OUTPUT %s: %s\n", id, raw)
 			}
 		}
 		entries := asList(b["log"])
-		if n := *c.limit; n >= 0 && len(entries) > n {
+		if n := *c.limit; n > 0 && len(entries) > n { // 0 = all
 			entries = entries[len(entries)-n:]
 		}
 		for _, e := range entries {

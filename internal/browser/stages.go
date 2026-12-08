@@ -75,17 +75,7 @@ func (s *Session) stage1Basic(page dom.Page) {
 		if load > 1 {
 			s.emit("warn", fmt.Sprintf("Stage 1 try %d failed (%s); reloading the signup page", load-1, lastError))
 		}
-		var r any
-		func() {
-			defer func() {
-				r = recover()
-				if r == nil {
-					return
-				}
-				if _, ok := r.(*stageBlocked); ok || isControl(r) {
-					panic(r)
-				}
-			}()
+		err := tryKeepBlocked(func() {
 			s.openSignupPage(page)
 			s.fillIdentity(page)
 			if s.passCaptchaHook != nil {
@@ -94,17 +84,17 @@ func (s *Session) stage1Basic(page dom.Page) {
 				s.passCaptcha(page)
 			}
 			s.submitVerifyEmail(page)
-		}()
-		if r == nil {
+		})
+		if err == nil {
 			return
 		}
-		if rt, ok := r.(*stage1Retry); ok {
+		if rt, ok := err.(*stage1Retry); ok {
 			lastError = rt.msg
 		} else {
 			// page load timeout, detached frame, ...: a reload fixes these
-			lastError = errLine(panicErr(r))
+			lastError = errLine(err)
 			if lastError == "" {
-				lastError = fmt.Sprintf("%T", r)
+				lastError = fmt.Sprintf("%T", err)
 			}
 		}
 	}
@@ -585,8 +575,15 @@ func (s *Session) solveWithAgent(page dom.Page) bool {
 			defer func() {
 				if r := recover(); r != nil {
 					// Stop / pause / stage jump: tell the solver to give up before its next
-					// Vision API call instead of running against a dead page.
+					// Vision API call instead of running against a dead page. Cancel aborts its
+					// in-flight request; wait (bounded) for it to return before the shared solver
+					// lock is released, so it cannot overlap the next session's solve.
 					s.bridge.Cancel()
+					select {
+					case <-done:
+					case <-time.After(solverCancelWait):
+						browserLog.Warn("captcha solver did not stop within the cancel wait")
+					}
 					panic(r)
 				}
 			}()
@@ -1479,6 +1476,18 @@ func (s *Session) stage3Payment(page dom.Page) {
 	}
 
 	card := s.card
+	// An empty value would type nothing, pass the typed-value check and submit an empty form
+	// (Python raised KeyError here). Stop before touching the payment dialog.
+	var missing []string
+	for _, k := range []string{"number", "cvv", "exp_month", "exp_year"} {
+		if strings.TrimSpace(cardStr(card, k)) == "" {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) > 0 {
+		panic(blocked("Assigned card is missing required fields: "+strings.Join(missing, ", "),
+			"Edit the card in the vault (number, security code and expiry are required), then retry stage3_payment."))
+	}
 	brandKey := strings.ToLower(cardStr(card, "brand"))
 	if brandKey == "" {
 		brandKey = "visa"

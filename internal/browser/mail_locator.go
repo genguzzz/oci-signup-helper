@@ -47,8 +47,11 @@ func NewMailLocator(baseURL, token string, timeout time.Duration, allowNonLocal 
 	return &MailLocator{BaseURL: strings.TrimRight(baseURL, "/"), Token: token, Timeout: timeout}, nil
 }
 
+// mailTransport is shared by all requests (direct: mailhub is local), so connections are pooled.
+var mailTransport = &http.Transport{Proxy: nil, IdleConnTimeout: 90 * time.Second}
+
 func (m *MailLocator) client(timeout time.Duration) *http.Client {
-	return &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: timeout}
+	return &http.Client{Transport: mailTransport, Timeout: timeout}
 }
 
 func (m *MailLocator) get(u string, timeout time.Duration, limit int64) (int, []byte, error) {

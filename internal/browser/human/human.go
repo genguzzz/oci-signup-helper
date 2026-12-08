@@ -251,8 +251,9 @@ type Input struct {
 	// CheckControl is called before every pause and click; the session's hook panics with its
 	// control signals (stop / pause / stage redirect), exactly as the Python hook raises.
 	CheckControl func()
-	// ViewportWidth / ViewportHeight are the visible page size in CSS pixels, used to decide
-	// whether an element needs scrolling. Zero means the headed default (1440x878).
+	// ViewportWidth / ViewportHeight override the visible page size in CSS pixels, used to decide
+	// whether an element needs scrolling. Zero means the page's own viewport (dom.Viewporter), or
+	// the headed default (1440x878) when it has none.
 	ViewportWidth  float64
 	ViewportHeight float64
 	// Debug, when set, receives a one-line note for each scroll/click/type (verbose action log).
@@ -402,11 +403,15 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 		h.Debug(fmt.Sprintf("click: force=%t pos=%t", o.Force, rel != nil))
 	}
 	err = loc.Click(opts)
-	if err != nil && rel != nil && !o.Force {
+	if err != nil && rel != nil && !o.Force && !o.NoWaitAfter && dom.IsTimeout(err) {
 		// The offset click with a hold can wait out its timeout inside some iframes (seen on the
 		// CyberSource card-brand label) where a plain click goes through at once. The human
-		// touch is a nicety; do not fail the action over it.
-		plain := dom.ClickOptions{Timeout: math.Min(timeout, 5000), NoWaitAfter: o.NoWaitAfter}
+		// touch is a nicety; do not fail the action over it. Only after a timeout, and never for
+		// NoWaitAfter clicks (submit buttons): the first click may already have gone through.
+		if h.Debug != nil {
+			h.Debug("click: offset click timed out, retrying a plain click")
+		}
+		plain := dom.ClickOptions{Timeout: math.Min(timeout, 5000)}
 		if err2 := loc.Click(plain); err2 == nil {
 			return nil
 		}
@@ -447,6 +452,11 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	vw, vh := h.ViewportWidth, h.ViewportHeight
 	if vw <= 0 || vh <= 0 {
 		vw, vh = 1440, 878
+		if vp, ok := page.(dom.Viewporter); ok {
+			if w, hh, ok := vp.Viewport(); ok {
+				vw, vh = w, hh
+			}
+		}
 	}
 	box, err := loc.BoundingBox(2000)
 	if err != nil || box == nil || box.Height <= 0 {
@@ -463,10 +473,14 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	if bottom-top < 10 || (box.Y >= top && box.Y+box.Height <= bottom) {
 		return // already on screen; leave the page alone (page scroll closes open dropdowns)
 	}
-	// One pass of wheel notches toward the target. If the wheel scrolls a different container than
-	// the element (e.g. inside the payment iframe), it just does a few harmless notches and the
-	// click's own scroll finalises it — no looping, no oscillation.
-	delta := (box.Y + box.Height/2) - (top + (bottom-top)*0.45)
+	// Wheel toward the target in short bursts, re-measuring the element after each burst. A list
+	// can end before the computed distance is covered (the country menu holds ~250 entries); further
+	// notches would then chain to the page and close the menu, so stop as soon as the element is in
+	// the band, stops moving (the container hit its end, or the wheel scrolls another container,
+	// e.g. inside the payment iframe — the click's own scroll finalises that), or the remaining
+	// distance changes sign. The burst count is capped, so it never oscillates.
+	center := func(b *dom.Box) float64 { return (b.Y + b.Height/2) - (top + (bottom-top)*0.45) }
+	delta := center(box)
 	x := math.Max(left, math.Min(right, box.X+box.Width/2))
 	y := math.Max(top+6, math.Min(bottom-6, box.Y+box.Height/2))
 	h.MoveTo(page, x, y)
@@ -474,16 +488,38 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	if h.Debug != nil {
 		h.Debug(fmt.Sprintf("scroll: y=%.0f band=[%.0f,%.0f] delta=%.0f", box.Y, top, bottom, delta))
 	}
-	for math.Abs(delta) > 4 {
-		step := math.Min(uniform(90, 160), math.Abs(delta))
-		if delta < 0 {
-			step = -step
+	const notchesPerBurst, maxBursts = 2, 16
+	for burst := 0; burst < maxBursts && math.Abs(delta) > 4; burst++ {
+		remaining := delta
+		for n := 0; n < notchesPerBurst && math.Abs(remaining) > 4; n++ {
+			step := math.Min(uniform(90, 160), math.Abs(remaining))
+			if remaining < 0 {
+				step = -step
+			}
+			if wheel.Wheel(0, step) != nil {
+				return
+			}
+			remaining -= step
+			h.Pause(18, 55)
 		}
-		if wheel.Wheel(0, step) != nil {
+		nb, err := loc.BoundingBox(1500)
+		if err != nil || nb == nil || nb.Height <= 0 {
 			return
 		}
-		delta -= step
-		h.Pause(18, 55)
+		if nb.Y >= top && nb.Y+nb.Height <= bottom {
+			return // in the band
+		}
+		if math.Abs(nb.Y-box.Y) < 1 {
+			if h.Debug != nil {
+				h.Debug(fmt.Sprintf("scroll: stopped, element did not move (y=%.0f)", nb.Y))
+			}
+			return // the container is at its end (or the wheel scrolls something else)
+		}
+		next := center(nb)
+		if (next < 0) != (delta < 0) {
+			return // passed the target; do not turn back
+		}
+		box, delta = nb, next
 	}
 }
 
@@ -546,6 +582,10 @@ func (h *Input) TypeText(page dom.Page, loc dom.Locator, value string, o TypeOpt
 				return err
 			}
 		}
+	}
+	if h.Debug != nil {
+		// Length and mode only: the value may be a password or card number.
+		h.Debug(fmt.Sprintf("type: %d chars mode=%s field=%t", len([]rune(value)), mode, loc != nil))
 	}
 	delays := KeystrokeDelaysMs(value, base, mode)
 	kb := keyboardOf(page)

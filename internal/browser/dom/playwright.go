@@ -1,6 +1,7 @@
 package dom
 
 import (
+	"errors"
 	"regexp"
 	"sync"
 
@@ -10,6 +11,12 @@ import (
 // The adapter below maps the interfaces in dom.go onto playwright-go. It only uses native
 // locator, frame, mouse and keyboard calls (no Evaluate / EvaluateHandle / AddInitScript /
 // ExposeFunction).
+
+// ErrTimeout lets test doubles report a Playwright-style timeout.
+var ErrTimeout = playwright.ErrTimeout
+
+// IsTimeout reports a Playwright TimeoutError (or a client-side timeout).
+func IsTimeout(err error) bool { return err != nil && errors.Is(err, playwright.ErrTimeout) }
 
 func fptr(v float64) *float64 {
 	if v <= 0 {
@@ -54,7 +61,16 @@ func (p *PWPage) wrapFrame(f playwright.Frame) *PWFrame {
 
 func (p *PWPage) Locator(selector string) Locator { return &pwLocator{l: p.P.Locator(selector)} }
 func (p *PWPage) URL() string                     { return p.P.URL() }
-func (p *PWPage) WaitForTimeout(ms float64)       { p.P.WaitForTimeout(ms) }
+
+// Viewport implements Viewporter.
+func (p *PWPage) Viewport() (float64, float64, bool) {
+	if v := p.P.ViewportSize(); v != nil && v.Width > 0 && v.Height > 0 {
+		return float64(v.Width), float64(v.Height), true
+	}
+	return 0, 0, false
+}
+
+func (p *PWPage) WaitForTimeout(ms float64) { p.P.WaitForTimeout(ms) }
 
 func (p *PWPage) Frames() []Frame {
 	raw := p.P.Frames()

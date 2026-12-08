@@ -5,6 +5,7 @@ package captcha
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"image"
@@ -120,7 +121,7 @@ func TestVisionClientOpenAIAndAnthropicWireProtocols(t *testing.T) {
 		Examples: [][]byte{[]byte("\x89PNGex1")}, Grid: "2x2"}
 
 	oa := NewVisionClient(srv.URL+"/v1", "sk-oa-key", "cursor/claude-sonnet-5@300k", "openai", "")
-	res, err := oa.SelectTiles(ch)
+	res, err := oa.SelectTiles(context.Background(), ch)
 	if err != nil || !reflect.DeepEqual(res.Tiles, []int{1, 3}) || res.Reason != "contains bicycle" {
 		t.Fatal(res, err)
 	}
@@ -138,7 +139,7 @@ func TestVisionClientOpenAIAndAnthropicWireProtocols(t *testing.T) {
 	}
 
 	an := NewVisionClient(srv.URL, "sk-ant-key", "claude-sonnet-4-5", "anthropic", "")
-	res, err = an.SelectTiles(ch)
+	res, err = an.SelectTiles(context.Background(), ch)
 	if err != nil || !reflect.DeepEqual(res.Tiles, []int{2, 4}) || res.Reason != "contains bus" {
 		t.Fatal(res, err)
 	}
@@ -214,7 +215,7 @@ type recordingVision struct {
 func (v *recordingVision) Provider() string { return "openai" }
 func (v *recordingVision) Model() string    { return "fake-vision" }
 func (v *recordingVision) Configured() bool { return true }
-func (v *recordingVision) SelectTiles(Challenge) (TileDecision, error) {
+func (v *recordingVision) SelectTiles(context.Context, Challenge) (TileDecision, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.calls++

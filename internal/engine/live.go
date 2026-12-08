@@ -110,6 +110,17 @@ func last(l []any, n int) []any {
 	return append([]any{}, l...)
 }
 
+func dropDebugLogs(l []any) []any {
+	out := make([]any, 0, len(l))
+	for _, v := range l {
+		if m := AsMap(v); m != nil && S(m["level"]) == "debug" {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
 // OnBrowserState is the browserapi.StateListener: persists live state into the task and run.
 func (e *Engine) OnBrowserState(st browserapi.State) {
 	bstate := browserapi.StateMap(st)
@@ -203,7 +214,8 @@ func (e *Engine) onBrowserStateMap(bstate M, fromSession bool) {
 				matched["network_errors"] = last(AsList(bstate["network_errors"]), 25)
 			}
 			if isList(bstate["log"]) {
-				matched["logs"] = last(AsList(bstate["log"]), MaxRunLogs)
+				// Per-action debug lines are live-view only; keep them out of the persisted run log.
+				matched["logs"] = last(dropDebugLogs(AsList(bstate["log"])), MaxRunLogs)
 			}
 			if isList(bstate["screenshots"]) {
 				matched["screenshots"] = copyList(bstate["screenshots"])

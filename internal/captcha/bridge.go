@@ -4,6 +4,7 @@
 package captcha
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -14,6 +15,10 @@ import (
 
 // ErrCommandTimeout is BrowserCommandQueue.call's TimeoutError.
 var ErrCommandTimeout = errors.New("Browser thread did not respond in time")
+
+// ErrStaleBind is returned for solver work that belongs to an earlier Bind (a solver that outlived
+// its session must not act on the next session's page).
+var ErrStaleBind = errors.New("captcha bridge was re-bound; dropping stale solver work")
 
 type slot struct {
 	fn    func() (any, error)
@@ -36,6 +41,11 @@ func NewCommandQueue() *CommandQueue {
 
 // Call queues fn for the browser goroutine and waits up to timeout for its result.
 func (c *CommandQueue) Call(fn func() (any, error), timeout time.Duration) (any, error) {
+	return c.CallCtx(context.Background(), fn, timeout)
+}
+
+// CallCtx is Call that also gives up when ctx is done (the solve was cancelled).
+func (c *CommandQueue) CallCtx(ctx context.Context, fn func() (any, error), timeout time.Duration) (any, error) {
 	s := &slot{fn: fn, done: make(chan struct{})}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -43,12 +53,16 @@ func (c *CommandQueue) Call(fn func() (any, error), timeout time.Duration) (any,
 	case c.q <- s:
 	case <-timer.C:
 		return nil, ErrCommandTimeout
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	select {
 	case <-s.done:
 		return s.value, s.err
 	case <-timer.C:
 		return nil, ErrCommandTimeout
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 
@@ -113,41 +127,88 @@ func (e *Event) IsSet() bool {
 
 // Bridge is the state shared between the browser goroutine and the Vision API solver
 // (CaptchaBridge).
+//
+// Every Bind starts a new generation with its own context. A solve captures the generation it
+// started under (Binding); its browser commands run only while that generation is current, and
+// Cancel or the next Bind cancels its context (aborting an in-flight Vision request).
 type Bridge struct {
 	commands *CommandQueue
 
-	mu         sync.Mutex
-	page       dom.Page
-	attempt    int
-	lastSubmit map[string]any
-	log        []string
+	mu     sync.Mutex
+	page   dom.Page
+	gen    uint64
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	Solved    Event
-	Failed    Event
 	Cancelled Event // set when the session stops or pauses mid-solve
 }
 
 // NewBridge returns an unbound bridge.
-func NewBridge() *Bridge { return &Bridge{commands: NewCommandQueue()} }
+func NewBridge() *Bridge {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Bridge{commands: NewCommandQueue(), ctx: ctx, cancel: cancel}
+}
 
 // Commands returns the browser command queue.
 func (b *Bridge) Commands() *CommandQueue { return b.commands }
 
-// Bind points the bridge at page and resets the per-solve state.
+// Bind points the bridge at page, starts a new generation and resets the per-solve state. Work
+// of the previous generation is cancelled.
 func (b *Bridge) Bind(page dom.Page) {
+	ctx, cancel := context.WithCancel(context.Background())
 	b.mu.Lock()
+	if b.cancel != nil {
+		b.cancel()
+	}
 	b.page = page
-	b.attempt = 0
-	b.lastSubmit = map[string]any{}
-	b.log = nil
-	b.mu.Unlock()
+	b.gen++
+	b.ctx, b.cancel = ctx, cancel
+	// Cleared under mu so a solver checking (gen, Cancelled) never sees the new generation with
+	// the old flags.
 	b.Solved.Clear()
-	b.Failed.Clear()
 	b.Cancelled.Clear()
+	b.mu.Unlock()
 }
 
-// Cancel tells the solver goroutine to give up before its next Vision API call.
-func (b *Bridge) Cancel() { b.Cancelled.Set() }
+// Cancel tells the solver goroutine to give up: it stops before its next Vision API call and an
+// in-flight request or browser command is aborted.
+func (b *Bridge) Cancel() {
+	b.mu.Lock()
+	b.Cancelled.Set()
+	if b.cancel != nil {
+		b.cancel()
+	}
+	b.mu.Unlock()
+}
+
+// Binding returns the current generation and its context.
+func (b *Bridge) Binding() (uint64, context.Context) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.gen, b.ctx
+}
+
+// Stale reports that gen is no longer the live binding, or that it was cancelled.
+func (b *Bridge) Stale(gen uint64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return gen != b.gen || b.Cancelled.IsSet()
+}
+
+// CallBound queues fn for the browser goroutine on behalf of generation gen. fn does not run if
+// the bridge was re-bound in the meantime, and the wait ends when ctx is cancelled.
+func (b *Bridge) CallBound(ctx context.Context, gen uint64, fn func(page dom.Page) (any, error), timeout time.Duration) (any, error) {
+	return b.commands.CallCtx(ctx, func() (any, error) {
+		b.mu.Lock()
+		page, cur := b.page, b.gen
+		b.mu.Unlock()
+		if cur != gen {
+			return nil, ErrStaleBind
+		}
+		return fn(page)
+	}, timeout)
+}
 
 // Page returns the bound page.
 func (b *Bridge) Page() dom.Page {
@@ -156,48 +217,9 @@ func (b *Bridge) Page() dom.Page {
 	return b.page
 }
 
-func (b *Bridge) setAttempt(n int) {
-	b.mu.Lock()
-	b.attempt = n
-	b.mu.Unlock()
-}
-
-// Attempt returns the current solver round.
-func (b *Bridge) Attempt() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.attempt
-}
-
-func (b *Bridge) setLastSubmit(m map[string]any) {
-	b.mu.Lock()
-	b.lastSubmit = m
-	b.mu.Unlock()
-}
-
-// LastSubmit returns the last submit result.
-func (b *Bridge) LastSubmit() map[string]any {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.lastSubmit
-}
-
-// Note records a solver message (last 40 kept) and logs it when logIt is true.
+// Note logs a solver message when logIt is true (the session's event log covers the other case).
 func (b *Bridge) Note(message string, logIt bool) {
-	b.mu.Lock()
-	b.log = append(b.log, message)
-	if len(b.log) > 40 {
-		b.log = b.log[len(b.log)-40:]
-	}
-	b.mu.Unlock()
 	if logIt {
 		NamedLogger("backend.captcha_bridge").Info(message)
 	}
-}
-
-// Log returns a copy of the recent solver messages.
-func (b *Bridge) Log() []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]string(nil), b.log...)
 }

@@ -5,6 +5,7 @@ package browser
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -121,20 +122,39 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool) bool {
 
 func TestStaticZeroEvaluateInAutomationModules(t *testing.T) {
 	forbidden := regexp.MustCompile(`\.(Evaluate|EvaluateHandle|EvaluateAll|EvalOnSelector|EvalOnSelectorAll|AddInitScript|ExposeFunction|ExposeBinding)\(`)
-	for _, dir := range []string{".", "dom", "human", "../captcha"} {
-		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		for _, f := range files {
-			if strings.HasSuffix(f, "_test.go") {
-				continue
+	// Every package under internal/browser and internal/captcha, except the opt-in debug eval.
+	excluded := filepath.Join("dom", "debugeval")
+	scanned := 0
+	for _, root := range []string{".", filepath.Join("..", "captcha")} {
+		err := filepath.WalkDir(root, func(f string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if filepath.Clean(f) == excluded {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") {
+				return nil
 			}
 			src, err := os.ReadFile(f)
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
+			scanned++
 			if loc := forbidden.FindIndex(src); loc != nil {
-				t.Fatalf("%s uses forbidden JS evaluation: %s", f, src[loc[0]:loc[1]])
+				t.Errorf("%s uses forbidden JS evaluation: %s", f, src[loc[0]:loc[1]])
 			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
+	}
+	if scanned < 20 {
+		t.Fatalf("only %d files scanned", scanned)
 	}
 }
 

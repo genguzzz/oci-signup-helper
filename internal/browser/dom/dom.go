@@ -73,6 +73,12 @@ type Page interface {
 	Title() (string, error)
 }
 
+// Viewporter is page.viewport_size(): ok is false when the page has no fixed viewport (a headed
+// window sized by the display).
+type Viewporter interface {
+	Viewport() (width, height float64, ok bool)
+}
+
 // MouseMover is page.mouse.move.
 type MouseMover interface {
 	Move(x, y float64) error

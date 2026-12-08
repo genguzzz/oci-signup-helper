@@ -7,6 +7,7 @@ package captcha
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
@@ -49,9 +51,6 @@ var LocalHosts = config.LocalHosts
 func IsLocalOrPrivateHost(hostname string) bool { return config.IsLocalOrPrivateHost(hostname) }
 
 var sharedV4 = netip.MustParsePrefix("100.64.0.0/10")
-
-// PyIsPrivate mirrors Python ipaddress is_private (pyurl.IsPrivate).
-func PyIsPrivate(ip netip.Addr) bool { return pyurl.IsPrivate(ip) }
 
 // PyIsGlobal mirrors Python ipaddress is_global.
 func PyIsGlobal(ip netip.Addr) bool {
@@ -290,7 +289,8 @@ type Vision interface {
 	Provider() string
 	Model() string
 	Configured() bool
-	SelectTiles(ch Challenge) (TileDecision, error)
+	// SelectTiles must abort its request when ctx is cancelled.
+	SelectTiles(ctx context.Context, ch Challenge) (TileDecision, error)
 }
 
 // VisionClient is the standard OpenAI Chat Completions & Anthropic Messages vision client.
@@ -327,19 +327,46 @@ func (c *VisionClient) Model() string    { return c.ModelID }
 // Configured reports an endpoint, a key and a model.
 func (c *VisionClient) Configured() bool { return c.APIBase != "" && c.APIKey != "" && c.ModelID != "" }
 
-func (c *VisionClient) httpClient(target string, timeout time.Duration) *http.Client {
+// One transport per proxy setting ("" = direct), shared by every client, so connections are
+// pooled instead of a new transport (and its idle connections) leaking per request.
+var (
+	transportsMu sync.Mutex
+	transports   = map[string]*http.Transport{}
+)
+
+func transportFor(proxyURL string) (*http.Transport, error) {
+	transportsMu.Lock()
+	defer transportsMu.Unlock()
+	if tr, ok := transports[proxyURL]; ok {
+		return tr, nil
+	}
+	tr := &http.Transport{Proxy: nil, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 2}
+	if proxyURL != "" {
+		pu, err := url.Parse(proxyURL)
+		if err != nil || pu.Scheme == "" || pu.Host == "" {
+			return nil, vErr("invalid solver proxy URL") // never fall back to a direct connection
+		}
+		tr.Proxy = http.ProxyURL(pu)
+	}
+	transports[proxyURL] = tr
+	return tr, nil
+}
+
+func (c *VisionClient) httpClient(target string, timeout time.Duration) (*http.Client, error) {
 	host := ""
 	if u, err := url.Parse(target); err == nil {
 		host = strings.ToLower(u.Hostname())
 	}
-	tr := &http.Transport{Proxy: nil}
+	proxy := ""
 	// Never proxy local/container endpoints (e.g. a local API proxy on 127.0.0.1).
 	if c.ProxyURL != "" && !LocalHosts[host] && !IsLocalOrPrivateHost(host) {
-		if pu, err := url.Parse(c.ProxyURL); err == nil {
-			tr.Proxy = http.ProxyURL(pu)
-		}
+		proxy = c.ProxyURL
 	}
-	return &http.Client{Transport: tr, Timeout: timeout}
+	tr, err := transportFor(proxy)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Transport: tr, Timeout: timeout}, nil
 }
 
 func (c *VisionClient) headers(withContentType bool) http.Header {
@@ -357,9 +384,17 @@ func (c *VisionClient) headers(withContentType bool) http.Header {
 	return h
 }
 
-func readLimited(r io.Reader, n int64) []byte {
-	b, _ := io.ReadAll(io.LimitReader(r, n))
-	return b
+func readLimited(r io.Reader, n int64) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r, n))
+}
+
+// jsonError describes why s is not a single JSON value.
+func jsonError(s string) string {
+	var v any
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		return err.Error()
+	}
+	return "trailing data"
 }
 
 func urlReason(err error) string {
@@ -387,19 +422,27 @@ func (c *VisionClient) ListModels(timeout time.Duration) ([]string, error) {
 		return nil, vErr("model list failed: %v", err)
 	}
 	req.Header = c.headers(false)
-	resp, err := c.httpClient(u, timeout).Do(req)
+	hc, err := c.httpClient(u, timeout)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, vErr("model list unreachable: %s", urlReason(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		detail := string(readLimited(resp.Body, 300))
+		detail, _ := readLimited(resp.Body, 300)
 		return nil, vErr("model list HTTP %d: %s", resp.StatusCode, detail)
 	}
-	body := readLimited(resp.Body, 2*1024*1024)
-	payload, ok := loadJSON(string(bytes.ToValidUTF8(body, []byte("�"))))
+	body, err := readLimited(resp.Body, 2*1024*1024)
+	if err != nil {
+		return nil, vErr("model list failed: %v", err)
+	}
+	text := string(bytes.ToValidUTF8(body, []byte("�")))
+	payload, ok := loadJSON(text)
 	if !ok {
-		return nil, vErr("model list failed: invalid JSON")
+		return nil, vErr("model list failed: invalid JSON (%s)", jsonError(text))
 	}
 	m, _ := payload.(map[string]any)
 	items, ok := m["data"].([]any)
@@ -495,7 +538,7 @@ func extractResponseText(provider string, payload map[string]any) string {
 }
 
 // SelectTiles queries the vision model and returns the chosen tiles.
-func (c *VisionClient) SelectTiles(ch Challenge) (TileDecision, error) {
+func (c *VisionClient) SelectTiles(ctx context.Context, ch Challenge) (TileDecision, error) {
 	if !strings.HasPrefix(c.Endpoint, "http://") && !strings.HasPrefix(c.Endpoint, "https://") {
 		return TileDecision{}, vErr("vision API endpoint must use http:// or https://")
 	}
@@ -503,24 +546,32 @@ func (c *VisionClient) SelectTiles(ch Challenge) (TileDecision, error) {
 	if err != nil {
 		return TileDecision{}, vErr("%s request failed: %v", c.provider, err)
 	}
-	req, err := http.NewRequest(http.MethodPost, c.Endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return TileDecision{}, vErr("%s request failed: %v", c.provider, err)
 	}
 	req.Header = c.headers(true)
-	resp, err := c.httpClient(c.Endpoint, c.Timeout).Do(req)
+	hc, err := c.httpClient(c.Endpoint, c.Timeout)
+	if err != nil {
+		return TileDecision{}, err
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return TileDecision{}, vErr("%s unreachable: %s", c.provider, urlReason(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		detail := string(bytes.ToValidUTF8(readLimited(resp.Body, 1500), []byte("�")))
-		return TileDecision{}, vErr("%s HTTP %d: %s", c.provider, resp.StatusCode, detail)
+		detail, _ := readLimited(resp.Body, 1500)
+		return TileDecision{}, vErr("%s HTTP %d: %s", c.provider, resp.StatusCode, bytes.ToValidUTF8(detail, []byte("�")))
 	}
-	raw := string(bytes.ToValidUTF8(readLimited(resp.Body, 512*1024), []byte("�")))
+	respBody, err := readLimited(resp.Body, 512*1024)
+	if err != nil {
+		return TileDecision{}, vErr("%s request failed: %v", c.provider, err)
+	}
+	raw := string(bytes.ToValidUTF8(respBody, []byte("�")))
 	v, ok := loadJSON(raw)
 	if !ok {
-		return TileDecision{}, vErr("%s returned invalid JSON", c.provider)
+		return TileDecision{}, vErr("%s returned invalid JSON (%s)", c.provider, jsonError(raw))
 	}
 	payload, _ := v.(map[string]any)
 	text := extractResponseText(c.provider, payload)
@@ -603,9 +654,8 @@ type boardRead struct {
 
 var errNoPage = errors.New("No active browser page is bound to the captcha bridge")
 
-func (s *Solver) readBoard(attempt int) (boardRead, error) {
-	v, err := s.Bridge.Commands().Call(func() (any, error) {
-		page := s.Bridge.Page()
+func (s *Solver) readBoard(ctx context.Context, gen uint64, attempt int) (boardRead, error) {
+	v, err := s.Bridge.CallBound(ctx, gen, func(page dom.Page) (any, error) {
 		if page == nil {
 			return nil, errNoPage
 		}
@@ -629,9 +679,8 @@ func (s *Solver) readBoard(attempt int) (boardRead, error) {
 	return v.(boardRead), nil
 }
 
-func (s *Solver) applyAndSubmit(indices []int) (map[string]any, error) {
-	v, err := s.Bridge.Commands().Call(func() (any, error) {
-		page := s.Bridge.Page()
+func (s *Solver) applyAndSubmit(ctx context.Context, gen uint64, indices []int) (map[string]any, error) {
+	v, err := s.Bridge.CallBound(ctx, gen, func(page dom.Page) (any, error) {
 		if page == nil {
 			return nil, errNoPage
 		}
@@ -644,7 +693,6 @@ func (s *Solver) applyAndSubmit(indices []int) (map[string]any, error) {
 		res := s.Board.Submit(frame)
 		res["selected"] = sel["selected"]
 		res["token_length"] = s.Board.TokenLength(page)
-		s.Bridge.setLastSubmit(res)
 		if b, _ := res["accepted"].(bool); b {
 			s.Bridge.Solved.Set()
 		}
@@ -687,15 +735,23 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 	s.mu.Lock()
 	client, maxRounds := s.client, s.maxRounds
 	s.mu.Unlock()
+	// The generation this solve belongs to: once the session cancels or another session re-binds
+	// the bridge, every remaining step is dropped and the Vision request is aborted.
+	gen, ctx := s.Bridge.Binding()
 	rounds := []map[string]any{}
+	cancelled := func(err error) bool {
+		return s.Bridge.Stale(gen) || errors.Is(err, ErrStaleBind) || (err != nil && ctx.Err() != nil)
+	}
 	emptyRounds := 0
 	for n := 1; n <= maxRounds; n++ {
-		if s.Bridge.Cancelled.IsSet() {
+		if cancelled(nil) {
 			return SolveResult{Cancelled: true, Rounds: rounds}, nil
 		}
-		s.Bridge.setAttempt(n)
-		board, err := s.readBoard(n)
+		board, err := s.readBoard(ctx, gen, n)
 		if err != nil {
+			if cancelled(err) {
+				return SolveResult{Cancelled: true, Rounds: rounds}, nil
+			}
 			return SolveResult{Rounds: rounds}, err
 		}
 		if board.alreadySolved {
@@ -713,8 +769,11 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 		if ch == nil || len(ch.Tiles) == 0 {
 			// Brief grace wait in case hCaptcha is still swapping tiles between boards.
 			s.sleep(1200 * time.Millisecond)
-			board, err = s.readBoard(n)
+			board, err = s.readBoard(ctx, gen, n)
 			if err != nil {
+				if cancelled(err) {
+					return SolveResult{Cancelled: true, Rounds: rounds}, nil
+				}
 				return SolveResult{Rounds: rounds}, err
 			}
 			if board.alreadySolved {
@@ -738,8 +797,11 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 			// Answering a board of loading placeholders costs a round; let the images load.
 			emit("warn", fmt.Sprintf("Round %d/%d: %d tiles still loading; re-reading", n, maxRounds, ch.BlankTiles))
 			s.sleep(1500 * time.Millisecond)
-			board, err = s.readBoard(n)
+			board, err = s.readBoard(ctx, gen, n)
 			if err != nil {
+				if cancelled(err) {
+					return SolveResult{Cancelled: true, Rounds: rounds}, nil
+				}
 				return SolveResult{Rounds: rounds}, err
 			}
 			if board.alreadySolved {
@@ -757,11 +819,14 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 
 		emit("info", fmt.Sprintf("Vision solver (%s/%s) round %d/%d: %s (%d tiles, %d examples)",
 			client.Provider(), client.Model(), n, maxRounds, pyRepr(ch.Prompt), len(ch.Tiles), len(ch.Examples)))
-		if s.Bridge.Cancelled.IsSet() {
+		if cancelled(nil) {
 			return SolveResult{Cancelled: true, Rounds: rounds}, nil
 		}
-		decision, err := client.SelectTiles(*ch)
+		decision, err := client.SelectTiles(ctx, *ch)
 		if err != nil {
+			if cancelled(err) {
+				return SolveResult{Cancelled: true, Rounds: rounds}, nil
+			}
 			var ve *VisionAPIError
 			if !errors.As(err, &ve) {
 				return SolveResult{Rounds: rounds}, err
@@ -780,8 +845,11 @@ func (s *Solver) Solve(onEvent func(level, message string)) (SolveResult, error)
 		}
 		emit("info", msg)
 
-		res, err := s.applyAndSubmit(picked)
+		res, err := s.applyAndSubmit(ctx, gen, picked)
 		if err != nil {
+			if cancelled(err) {
+				return SolveResult{Cancelled: true, Rounds: rounds}, nil
+			}
 			return SolveResult{Rounds: rounds}, err
 		}
 		selected := res["selected"]

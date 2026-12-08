@@ -12,7 +12,6 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browser/debugcli"
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
-	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
 	"github.com/genguzzz/oci-signup-helper/internal/engine"
 	"github.com/genguzzz/oci-signup-helper/internal/proxypool"
@@ -105,6 +104,8 @@ func newBrowserManager(cfg *config.Config, st *store.Store, eng *engine.Engine) 
 	o.DataDir = cfg.DataDir
 	o.ScreenshotsDir = filepath.Join(cfg.DataDir, "screenshots")
 	o.OnState = eng.OnBrowserState
+	// Debug action lines go to the live view (SSE) only, never through the persisting listener.
+	o.OnLiveState = func(st browserapi.State) { eng.Bus.Publish("browser", browserapi.StateMap(st)) }
 	o.Bridge = bridge
 	o.Solver = solver
 	if mailLocator != nil {
@@ -114,11 +115,6 @@ func newBrowserManager(cfg *config.Config, st *store.Store, eng *engine.Engine) 
 		o.DisplayPool = browser.NewXDisplayPool(cfg.RuntimeDir, "", "")
 	}
 	o.Launcher = &browser.PlaywrightLauncher{DriverDir: browser.ResolveDriverDir(cfg.DataDir)}
-	o.CountryDefaults = func(country string) (string, string) {
-		d := catalog.CountryDefaults(country)
-		return d["locale"], d["timezone"]
-	}
-	o.RegionSearchQuery = catalog.RegionSearchQuery
 	o.ProbeExitIP = proxypool.ProbeProxy
 	return browser.NewManager(o), nil
 }

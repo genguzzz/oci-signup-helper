@@ -96,6 +96,10 @@ var (
 // captchaSolverLock serializes concurrent sessions' access to the shared captcha bridge.
 var captchaSolverLock = make(chan struct{}, 1)
 
+// solverCancelWait bounds how long a stopping session waits for its cancelled solver to return
+// before it releases captchaSolverLock.
+const solverCancelWait = 10 * time.Second
+
 // Exit-IP probe cache shared by sessions (keyed by proxy URL).
 var (
 	proxyTZMu      sync.Mutex
@@ -346,6 +350,10 @@ type SessionConfig struct {
 	// ProbeExitIP looks up the exit IP through proxyURL ("" = direct); returns
 	// proxy_pool.probe_proxy's dict (keys ok, timezone, ...).
 	ProbeExitIP func(proxyURL string, timeoutSeconds int) map[string]any
+
+	// OnLiveState receives snapshots for the live view only (debug action lines): the listener
+	// must publish them without persisting. Nil = debug lines ride on the next OnState.
+	OnLiveState browserapi.StateListener
 }
 
 // DefaultSessionConfig returns the Python FormSession defaults.
@@ -377,6 +385,7 @@ type Session struct {
 	screenshotPath string
 	onEvent        func(level, message string)
 	onState        browserapi.StateListener
+	onLiveState    browserapi.StateListener
 	bridge         CaptchaBridge
 	solver         CaptchaSolver
 	mail           browserapi.MailLocator
@@ -449,6 +458,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 		screenshotPath:    c.ScreenshotPath,
 		onEvent:           c.OnEvent,
 		onState:           c.OnState,
+		onLiveState:       c.OnLiveState,
 		bridge:            c.Bridge,
 		solver:            c.Solver,
 		mail:              c.Mail,
@@ -513,10 +523,8 @@ func NewSession(c SessionConfig) (*Session, error) {
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
 	// Verbose per-action log (every scroll / click / type) to the process log (console), always on;
 	// filter at the log platform if needed.
+	// Debug lines reach the panel's live view but never trigger a state save on their own.
 	s.human.Debug = func(m string) { s.emit("debug", "act "+m) }
-	if c.Headless {
-		s.human.ViewportWidth, s.human.ViewportHeight = 1280, 900 // the emulated headless viewport
-	}
 	return s, nil
 }
 
@@ -592,13 +600,13 @@ func (s *Session) Active() bool { return inList(s.Status(), ActiveStatuses) }
 // IsAlive reports that the session goroutine is running.
 func (s *Session) IsAlive() bool {
 	s.threadMu.Lock()
-	started := s.started
+	started, done := s.started, s.done // Start replaces done under threadMu
 	s.threadMu.Unlock()
 	if !started {
 		return false
 	}
 	select {
-	case <-s.done:
+	case <-done:
 		return false
 	default:
 		return true
@@ -629,6 +637,15 @@ func (s *Session) getDisplay() Display {
 	s.pageMu.Lock()
 	defer s.pageMu.Unlock()
 	return s.displayHandle
+}
+
+// displayName is the X display the browser uses: the pool display when one is held, else the
+// configured shared display. s.display itself is never written after NewSession.
+func (s *Session) displayName() string {
+	if d := s.getDisplay(); d != nil {
+		return d.Name()
+	}
+	return s.display
 }
 
 func (s *Session) setDisplay(d Display) {
@@ -724,7 +741,27 @@ func (s *Session) emitFull(level, message string, stage *string, shotID string) 
 			s.onEvent(lvl, message)
 		}()
 	}
+	if lvl == "debug" {
+		// Per-action debug lines are frequent: publish them to the live view only. A full state
+		// notification persists the task (encrypted save), which is far too costly per click.
+		s.notifyLive()
+		return
+	}
 	s.notifyState()
+}
+
+// notifyLive pushes a snapshot to the live-only listener (no persistence).
+func (s *Session) notifyLive() {
+	if s.onLiveState == nil {
+		return
+	}
+	snap := s.Snapshot()
+	defer func() {
+		if r := recover(); r != nil {
+			browserLog.Debug("on_live_state callback failed", "err", r)
+		}
+	}()
+	s.onLiveState(snap)
 }
 
 // set applies fn to the state under the lock (Python _set(**kw)).
@@ -1196,6 +1233,14 @@ func (s *Session) takeScreenshotOnThread() []byte {
 	return data
 }
 
+// writeFileMkdir writes data to path, creating its directory first.
+func writeFileMkdir(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
 // captureMilestone captures a numbered milestone PNG and records its metadata (nil on failure).
 func (s *Session) captureMilestone(label, caption, stage string) map[string]any {
 	p := s.getPage()
@@ -1224,18 +1269,12 @@ func (s *Session) captureMilestone(label, caption, stage string) map[string]any 
 	takenAt := utcISO()
 	if s.screenshotsDir != "" {
 		runDir := filepath.Join(s.screenshotsDir, s.TaskID, s.RunID)
-		if err := os.MkdirAll(runDir, 0o755); err == nil {
-			err = os.WriteFile(filepath.Join(runDir, filename), data, 0o644)
-		}
-		if err != nil {
+		if err := writeFileMkdir(filepath.Join(runDir, filename), data); err != nil {
 			browserLog.Warn(fmt.Sprintf("Failed writing milestone screenshot %s: %v", filename, err))
 		}
 	}
 	if s.screenshotPath != "" {
-		if err := os.MkdirAll(filepath.Dir(s.screenshotPath), 0o755); err == nil {
-			err = os.WriteFile(s.screenshotPath, data, 0o644)
-		}
-		if err != nil {
+		if err := writeFileMkdir(s.screenshotPath, data); err != nil {
 			browserLog.Warn(fmt.Sprintf("Failed writing latest screenshot %s: %v", s.screenshotPath, err))
 		}
 	}
@@ -1456,7 +1495,6 @@ func typedValueMatches(loc dom.Locator, value string) bool {
 
 var forIDRE = regexp.MustCompile(`^[A-Za-z0-9_:.-]+$`)
 
-// labelCheckbox returns the checkbox a label wraps or points at via for=, or nil.
 // clickCheckboxLikeAPerson clicks the checkbox square when it is visible, otherwise the label
 // text to the left of the label's first link, and never a link: agreement labels embed links to
 // the terms, and a click on one opens the document in a new tab. Returns what it clicked
@@ -1503,6 +1541,7 @@ func (s *Session) clickCheckboxLikeAPerson(target dom.Target, labelLoc, box dom.
 	return "label"
 }
 
+// labelCheckbox returns the checkbox a label wraps or points at via for=, or nil.
 func labelCheckbox(target dom.Target, labelLoc dom.Locator) dom.Locator {
 	inner := labelLoc.Locator("input[type='checkbox']")
 	if n, err := inner.Count(); err == nil && n > 0 {

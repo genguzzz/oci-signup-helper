@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/config"
 )
 
 const (
@@ -107,23 +107,6 @@ func anyStr(v any) string {
 		return strconv.Itoa(t)
 	}
 	return fmt.Sprint(v)
-}
-
-// validateHTTPURL mirrors config._validate_http_url.
-func validateHTTPURL(raw, name string) (string, error) {
-	if raw == "" {
-		return "", nil
-	}
-	for _, ch := range raw {
-		if ch <= 0x20 || ch == 0x7F {
-			return "", fmt.Errorf("%s must not contain whitespace or control characters", name)
-		}
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return "", fmt.Errorf("%s must be a valid http or https URL", name)
-	}
-	return strings.TrimRight(raw, "/"), nil
 }
 
 // Settings are the effective solver settings: environment defaults overlaid with panel values.
@@ -281,7 +264,7 @@ func (s *Settings) validated(data, base map[string]any) (map[string]any, error) 
 		nw["provider"] = p
 	}
 	if v, ok := data["api_base"]; ok {
-		u, err := validateHTTPURL(strings.TrimSpace(anyStr(v)), "API base URL")
+		u, err := config.ValidateHTTPURL(strings.TrimSpace(anyStr(v)), "API base URL")
 		if err != nil {
 			return nil, sErr("%s", err.Error())
 		}
