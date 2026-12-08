@@ -52,9 +52,6 @@ func IsLocalOrPrivateHost(hostname string) bool { return config.IsLocalOrPrivate
 
 var sharedV4 = netip.MustParsePrefix("100.64.0.0/10")
 
-// PyIsPrivate mirrors Python ipaddress is_private (pyurl.IsPrivate).
-func PyIsPrivate(ip netip.Addr) bool { return pyurl.IsPrivate(ip) }
-
 // PyIsGlobal mirrors Python ipaddress is_global.
 func PyIsGlobal(ip netip.Addr) bool {
 	if ip.Is4() && sharedV4.Contains(ip) {

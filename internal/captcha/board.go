@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"image"
+	"image/draw"
 	"image/png"
 	"math"
 	"math/rand/v2"
@@ -55,17 +56,6 @@ type Challenge struct {
 	Attempt    int
 	Grid       string
 	BlankTiles int
-}
-
-// ToDict mirrors Challenge.to_dict().
-func (c Challenge) ToDict() map[string]any {
-	return map[string]any{
-		"prompt":        c.Prompt,
-		"tile_count":    len(c.Tiles),
-		"example_count": len(c.Examples),
-		"attempt":       c.Attempt,
-		"grid":          c.Grid,
-	}
 }
 
 // IsFrameAttached reports whether frame exists and has not been detached.
@@ -371,11 +361,7 @@ func cropPNG(img image.Image, loc dom.Locator) []byte {
 	}
 	rect := image.Rect(left, top, right, bottom).Add(b.Min)
 	dst := image.NewRGBA(image.Rect(0, 0, right-left, bottom-top))
-	for y := 0; y < dst.Bounds().Dy(); y++ {
-		for x := 0; x < dst.Bounds().Dx(); x++ {
-			dst.Set(x, y, img.At(rect.Min.X+x, rect.Min.Y+y))
-		}
-	}
+	draw.Draw(dst, dst.Bounds(), img, rect.Min, draw.Src)
 	var out bytes.Buffer
 	if err := png.Encode(&out, dst); err != nil {
 		return nil
@@ -588,22 +574,6 @@ func toSet(xs []int) map[int]bool {
 		m[x] = true
 	}
 	return m
-}
-
-// ClearSelection deselects every selected tile.
-func ClearSelection(frame dom.Frame) {
-	if !IsFrameAttached(frame) {
-		return
-	}
-	sel := TileSelector(frame, 3*time.Second)
-	page, h := humanForFrame(frame)
-	for _, idx := range humanTileOrder(toSet(SelectedTiles(frame))) {
-		if err := h.ClickLocator(page, frame.Locator(sel).Nth(idx-1), human.ClickOpts{Timeout: 4000}); err != nil {
-			solverLog.Debug("clearing tile failed", "tile", idx, "err", err)
-			continue
-		}
-		h.Pause(180, 420)
-	}
 }
 
 // SelectTiles selects exactly indices (1-based, reading order). Idempotent.
