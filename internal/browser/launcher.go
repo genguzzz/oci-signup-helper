@@ -27,6 +27,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/mxschmitt/playwright-go"
 
@@ -148,8 +149,23 @@ func overlayDriverDir(dir, want string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(abs + "\x00" + want))
 	root := filepath.Join(os.TempDir(), "selfhost-pw-driver-"+hex.EncodeToString(sum[:8]))
-	if err := os.MkdirAll(filepath.Join(root, "package"), 0o700); err != nil {
-		return "", err
+	// The name is predictable and /tmp is shared: refuse a directory someone else planted (it
+	// would let them swap the cli.js this process runs).
+	for _, d := range []string{root, filepath.Join(root, "package")} {
+		if err := os.Mkdir(d, 0o700); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		st, err := os.Lstat(d)
+		if err != nil {
+			return "", err
+		}
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if !st.IsDir() || !ok || int(sys.Uid) != os.Getuid() {
+			return "", fmt.Errorf("driver overlay dir %s is not a directory owned by this user", d)
+		}
+		if err := os.Chmod(d, 0o700); err != nil {
+			return "", err
+		}
 	}
 	nodeLink := filepath.Join(root, "node")
 	_ = os.Remove(nodeLink)
