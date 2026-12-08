@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
@@ -23,7 +23,7 @@ func hasCtlOrSpace(s string, space bool) bool {
 		if ch < 0x20 || ch == 0x7F {
 			return true
 		}
-		if space && (unicode.IsSpace(ch) || isPySpace(ch)) {
+		if space && (jsonval.IsSpace(ch)) {
 			return true
 		}
 	}
@@ -89,10 +89,10 @@ func (q *request) proxyNovnc(path, query string) {
 		target = cleanTarget + "?" + query
 	}
 
-	upgrade := strings.ToLower(pyStrip(q.header("Upgrade")))
+	upgrade := strings.ToLower(jsonval.Strip(q.header("Upgrade")))
 	connTokens := map[string]bool{}
 	for _, t := range strings.Split(q.header("Connection"), ",") {
-		connTokens[strings.ToLower(pyStrip(t))] = true
+		connTokens[strings.ToLower(jsonval.Strip(t))] = true
 	}
 	if upgrade == "websocket" {
 		if cleanTarget != "/websockify" || !connTokens["upgrade"] {
@@ -165,7 +165,7 @@ func fetchNovnc(host string, port int, target string) (int, string, []byte, erro
 // session's unix socket.
 func (q *request) serveSessionNovnc(path string) {
 	ws := sessionWSRE.FindStringSubmatch(path)
-	if strings.ToLower(pyStrip(q.header("Upgrade"))) == "websocket" {
+	if strings.ToLower(jsonval.Strip(q.header("Upgrade"))) == "websocket" {
 		if ws == nil {
 			q.sendErrorJSON(400, "invalid WebSocket upgrade target")
 			return
@@ -223,7 +223,7 @@ func (q *request) serveSessionNovnc(path string) {
 	etag := `"` + strconv.FormatInt(st.ModTime().UnixNano(), 16) + "-" + strconv.FormatInt(st.Size(), 16) + `"`
 	// A compressing reverse proxy weakens the tag (W/"..."), so compare weakly (RFC 9110 13.1.2).
 	for _, t := range strings.Split(q.header("If-None-Match"), ",") {
-		t = strings.TrimPrefix(pyStrip(t), "W/")
+		t = strings.TrimPrefix(jsonval.Strip(t), "W/")
 		if t == etag || t == "*" {
 			q.securityHeaders(true)
 			h := q.w.Header()
@@ -269,14 +269,14 @@ func (q *request) serveSessionNovnc(path string) {
 // bridgeSessionVNC is _bridge_session_vnc.
 func (q *request) bridgeSessionVNC(taskID string) {
 	q.closeConn = true
-	wsKey := pyStrip(q.header("Sec-WebSocket-Key"))
+	wsKey := jsonval.Strip(q.header("Sec-WebSocket-Key"))
 	var offered []string
 	for _, p := range strings.Split(q.header("Sec-WebSocket-Protocol"), ",") {
-		if p = pyStrip(p); p != "" {
+		if p = jsonval.Strip(p); p != "" {
 			offered = append(offered, p)
 		}
 	}
-	if !wsKeyRE.MatchString(wsKey) || pyStrip(q.header("Sec-WebSocket-Version")) != "13" {
+	if !wsKeyRE.MatchString(wsKey) || jsonval.Strip(q.header("Sec-WebSocket-Version")) != "13" {
 		q.sendErrorJSON(400, "invalid WebSocket upgrade headers")
 		return
 	}
@@ -342,9 +342,9 @@ func shortID(id string) string {
 // websockify.
 func (q *request) tunnelWebsocket(host string, port int, target string) {
 	q.closeConn = true
-	wsKey := pyStrip(q.header("Sec-WebSocket-Key"))
-	wsVer := pyStrip(q.header("Sec-WebSocket-Version"))
-	proto := pyStrip(q.header("Sec-WebSocket-Protocol"))
+	wsKey := jsonval.Strip(q.header("Sec-WebSocket-Key"))
+	wsVer := jsonval.Strip(q.header("Sec-WebSocket-Version"))
+	proto := jsonval.Strip(q.header("Sec-WebSocket-Protocol"))
 	if !wsKeyRE.MatchString(wsKey) || wsVer != "13" || (proto != "" && !wsProtoRE.MatchString(proto)) ||
 		hasCtlOrSpace(target, true) {
 		q.sendErrorJSON(400, "invalid WebSocket upgrade headers")

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 // SSEKeepalive is the idle interval after which the stream sends ": ping".
@@ -22,7 +24,7 @@ func (q *request) handleLogin() error {
 	if err != nil {
 		return err
 	}
-	candidate := strOr(body, "password", "")
+	candidate := jsonval.StringOr(body["password"], "")
 	if !hmac.Equal([]byte(candidate), []byte(q.s.Cfg.AdminPassword)) {
 		q.s.Limiter.RecordFailure(ip)
 		q.sendErrorJSON(401, "invalid password")
@@ -105,7 +107,7 @@ func (q *request) handleSSE() {
 			if !ok {
 				return
 			}
-			data, err := pyJSON(ev.Payload)
+			data, err := encodeJSON(ev.Payload)
 			if err != nil {
 				Logger.Printf("sse: cannot encode %q event: %v", ev.Name, err)
 				return

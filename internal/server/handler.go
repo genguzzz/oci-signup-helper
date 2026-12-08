@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
@@ -47,7 +48,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		q.doDELETE()
 	default:
-		q.sendPythonError(501, fmt.Sprintf("Unsupported method (%s)", pyRepr(r.Method)), "Server does not support this operation")
+		q.sendPythonError(501, fmt.Sprintf("Unsupported method (%s)", r.Method), "Server does not support this operation")
 	}
 }
 
@@ -63,8 +64,6 @@ func sanitizeLogPath(p string) string {
 		return r
 	}, p)
 }
-
-func pyRepr(s string) string { return "'" + strings.ReplaceAll(s, "'", "\\'") + "'" }
 
 // sendPythonError is BaseHTTPRequestHandler.send_error (HTML body, Connection: close).
 func (q *request) sendPythonError(code int, message, explain string) {
@@ -115,8 +114,8 @@ func isLoopbackPeer(ip string) bool { return ip == "127.0.0.1" || ip == "::1" }
 func (q *request) clientIP() string {
 	peer := q.peerIP()
 	if isLoopbackPeer(peer) {
-		realIP := pyStrip(q.header("X-Real-IP"))
-		if realIP != "" && utf8.RuneCountInString(realIP) <= 64 && !strings.ContainsFunc(realIP, isPySpace) {
+		realIP := jsonval.Strip(q.header("X-Real-IP"))
+		if realIP != "" && utf8.RuneCountInString(realIP) <= 64 && !strings.ContainsFunc(realIP, jsonval.IsSpace) {
 			return realIP
 		}
 	}
@@ -147,12 +146,12 @@ func (q *request) requireDirectLoopbackDebug() bool {
 // checkSameOrigin is the defense-in-depth CSRF & CSWSH check on state-changing and
 // WebSocket requests.
 func (q *request) checkSameOrigin(requireOrigin bool) bool {
-	fetchSite := strings.ToLower(pyStrip(q.header("Sec-Fetch-Site")))
+	fetchSite := strings.ToLower(jsonval.Strip(q.header("Sec-Fetch-Site")))
 	if fetchSite != "" && fetchSite != "same-origin" && fetchSite != "none" {
 		q.sendErrorJSON(403, "cross-site request rejected")
 		return false
 	}
-	origin := pyStrip(q.header("Origin"))
+	origin := jsonval.Strip(q.header("Origin"))
 	if requireOrigin && origin == "" {
 		q.sendErrorJSON(403, "missing Origin header")
 		return false
@@ -163,8 +162,8 @@ func (q *request) checkSameOrigin(requireOrigin bool) bool {
 		oNetloc := strings.ToLower(o.Netloc)
 		type pair struct{ scheme, netloc string }
 		allowed := map[pair]bool{}
-		hostHdr := strings.ToLower(pyStrip(q.header("Host")))
-		reqScheme := strings.ToLower(pyStrip(q.header("X-Forwarded-Proto")))
+		hostHdr := strings.ToLower(jsonval.Strip(q.header("Host")))
+		reqScheme := strings.ToLower(jsonval.Strip(q.header("X-Forwarded-Proto")))
 		if reqScheme != "http" && reqScheme != "https" {
 			if !q.isDirectLoopback() && strings.HasPrefix(q.s.Cfg.PublicURL, "https://") {
 				reqScheme = "https"
@@ -226,10 +225,10 @@ func (q *request) sendBody(status int, ctype, cacheControl string, body []byte, 
 }
 
 func (q *request) sendJSON(status int, data any, extra ...[2]string) {
-	body, err := pyJSON(data)
+	body, err := encodeJSON(data)
 	if err != nil {
 		Logger.Printf("json encode failed for %s: %v", sanitizeLogPath(q.path), err)
-		body, _ = pyJSON(map[string]any{"error": "internal server error"})
+		body, _ = encodeJSON(map[string]any{"error": "internal server error"})
 		status = 500
 	}
 	q.sendBody(status, "application/json; charset=utf-8", "no-store", body, false, extra)
@@ -256,7 +255,7 @@ func (q *request) readJSON() (map[string]any, error) {
 	} else if q.r.ContentLength > 0 {
 		lengthRaw = strconv.FormatInt(q.r.ContentLength, 10)
 	}
-	length, err := strconv.Atoi(pyStrip(lengthRaw))
+	length, err := strconv.Atoi(jsonval.Strip(lengthRaw))
 	if err != nil {
 		return nil, validationError("invalid Content-Length")
 	}

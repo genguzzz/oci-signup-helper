@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/privacy"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 	"github.com/genguzzz/oci-signup-helper/internal/telegram"
@@ -98,11 +99,11 @@ func isAllEvent(v any) bool {
 
 // splitList is _split_list: comma/semicolon/whitespace separated http(s) URLs without trailing "/".
 func splitList(raw any) []string {
-	s := pyStr(or(raw, ""))
+	s := jsonval.StringOr(raw, "")
 	s = strings.NewReplacer(",", "\n", ";", "\n").Replace(s)
 	out := []string{}
-	for _, item := range strings.FieldsFunc(s, pyIsSpace) {
-		item = strings.TrimRight(strings.TrimFunc(item, pyIsSpace), "/")
+	for _, item := range strings.FieldsFunc(s, jsonval.IsSpace) {
+		item = strings.TrimRight(jsonval.Strip(item), "/")
 		if strings.HasPrefix(item, "https://") || strings.HasPrefix(item, "http://") {
 			out = append(out, item)
 		}
@@ -221,7 +222,7 @@ func marshalNoEscape(v any) ([]byte, error) {
 
 // SendTelegram is send_telegram.
 func SendTelegram(cfg map[string]any, msg Message) error {
-	token := pyStr(or(cfg["bot_token"], ""))
+	token := jsonval.StringOr(cfg["bot_token"], "")
 	text := msg.Title
 	if msg.Body != "" {
 		text += "\n" + msg.Body
@@ -229,13 +230,13 @@ func SendTelegram(cfg map[string]any, msg Message) error {
 	if msg.URL != "" {
 		text += "\n" + msg.URL
 	}
-	payload := map[string]any{"chat_id": cfg["chat_id"], "text": runePrefix(text, 4000), "disable_web_page_preview": true}
-	status, raw, err := PostJSON(fmt.Sprintf("%s/bot%s/sendMessage", TelegramAPI, token), payload, pyStr(or(cfg["proxy_url"], "")), SendTimeout)
+	payload := map[string]any{"chat_id": cfg["chat_id"], "text": jsonval.TruncRunes(text, 4000), "disable_web_page_preview": true}
+	status, raw, err := PostJSON(fmt.Sprintf("%s/bot%s/sendMessage", TelegramAPI, token), payload, jsonval.StringOr(cfg["proxy_url"], ""), SendTimeout)
 	if err != nil {
 		return errors.New(privacy.RedactText(fmt.Sprintf("telegram: %s", err), token))
 	}
 	if status != 200 {
-		return errors.New(privacy.RedactText(fmt.Sprintf("telegram: HTTP %d %s", status, runePrefix(raw, 160)), token))
+		return errors.New(privacy.RedactText(fmt.Sprintf("telegram: HTTP %d %s", status, jsonval.TruncRunes(raw, 160)), token))
 	}
 	return nil
 }
@@ -257,11 +258,11 @@ func SendBark(cfg map[string]any, msg Message) error {
 	payload := map[string]any{
 		"title": msg.Title,
 		"body":  body,
-		"group": or(cfg["group"], "表单助手"),
+		"group": jsonval.Or(cfg["group"], "表单助手"),
 		"level": level,
 	}
 	for _, key := range []string{"sound", "icon"} {
-		if truthy(cfg[key]) {
+		if jsonval.Bool(cfg[key]) {
 			payload[key] = cfg[key]
 		}
 	}
@@ -270,10 +271,10 @@ func SendBark(cfg map[string]any, msg Message) error {
 	}
 	var failures []string
 	for _, target := range targets {
-		status, raw, err := PostJSON(target, payload, pyStr(or(cfg["proxy_url"], "")), SendTimeout)
+		status, raw, err := PostJSON(target, payload, jsonval.StringOr(cfg["proxy_url"], ""), SendTimeout)
 		if err == nil {
 			var code any
-			if strings.HasPrefix(strings.TrimFunc(raw, pyIsSpace), "{") {
+			if strings.HasPrefix(jsonval.Strip(raw), "{") {
 				var decoded any
 				if jerr := json.Unmarshal([]byte(raw), &decoded); jerr != nil {
 					// TODO(port): json.JSONDecodeError text differs from Go's decoder message.
@@ -293,7 +294,7 @@ func SendBark(cfg map[string]any, msg Message) error {
 				continue
 			}
 		}
-		failures = append(failures, fmt.Sprintf("%s %s", maskBark(target), runePrefix(privacy.RedactText(err.Error(), target), 120)))
+		failures = append(failures, fmt.Sprintf("%s %s", maskBark(target), jsonval.TruncRunes(privacy.RedactText(err.Error(), target), 120)))
 	}
 	if len(failures) > 0 {
 		return errors.New("bark: " + strings.Join(failures, "; "))
@@ -359,7 +360,7 @@ func NewNotifyHub(st Store, allowNonLocal bool, publicURL string) (*NotifyHub, e
 			h.settings["events"] = filtered
 		}
 		if v, has := m["include_detail"]; has {
-			h.settings["include_detail"] = truthy(v)
+			h.settings["include_detail"] = jsonval.Bool(v)
 		}
 	}
 	return h, nil
@@ -372,13 +373,13 @@ func (h *NotifyHub) channel(name string) map[string]any { return h.settings[name
 func (h *NotifyHub) ready(channel string) bool {
 	cfg := h.channel(channel)
 	if channel == "telegram" {
-		return truthy(cfg["bot_token"]) && truthy(cfg["chat_id"])
+		return jsonval.Bool(cfg["bot_token"]) && jsonval.Bool(cfg["chat_id"])
 	}
 	return len(splitList(cfg["device_urls"])) > 0
 }
 
 func (h *NotifyHub) channelState(channel string) string {
-	if !truthy(h.channel(channel)["enabled"]) {
+	if !jsonval.Bool(h.channel(channel)["enabled"]) {
 		return "disabled"
 	}
 	if h.ready(channel) {
@@ -429,20 +430,20 @@ func (h *NotifyHub) PublicSettings() map[string]any {
 	}
 	return map[string]any{
 		"telegram": map[string]any{
-			"enabled":    truthy(tg["enabled"]),
-			"chat_id":    get(tg, "chat_id", ""),
-			"proxy_url":  get(tg, "proxy_url", ""),
-			"has_token":  truthy(tg["bot_token"]),
-			"token_hint": maskToken(pyStr(or(tg["bot_token"], ""))),
+			"enabled":    jsonval.Bool(tg["enabled"]),
+			"chat_id":    jsonval.Get(tg, "chat_id", ""),
+			"proxy_url":  jsonval.Get(tg, "proxy_url", ""),
+			"has_token":  jsonval.Bool(tg["bot_token"]),
+			"token_hint": maskToken(jsonval.StringOr(tg["bot_token"], "")),
 			"state":      h.channelState("telegram"),
 			"last":       lastOrNil(h.last, "telegram"),
 		},
 		"bark": map[string]any{
-			"enabled":      truthy(bark["enabled"]),
-			"group":        get(bark, "group", ""),
-			"sound":        get(bark, "sound", ""),
-			"icon":         get(bark, "icon", ""),
-			"proxy_url":    get(bark, "proxy_url", ""),
+			"enabled":      jsonval.Bool(bark["enabled"]),
+			"group":        jsonval.Get(bark, "group", ""),
+			"sound":        jsonval.Get(bark, "sound", ""),
+			"icon":         jsonval.Get(bark, "icon", ""),
+			"proxy_url":    jsonval.Get(bark, "proxy_url", ""),
 			"device_count": len(devices),
 			"device_hints": hints,
 			"state":        h.channelState("bark"),
@@ -450,12 +451,12 @@ func (h *NotifyHub) PublicSettings() map[string]any {
 		},
 		"events":         eventsList(h.settings["events"]),
 		"all_events":     all,
-		"include_detail": truthy(h.settings["include_detail"]),
+		"include_detail": jsonval.Bool(h.settings["include_detail"]),
 	}
 }
 
 func (h *NotifyHub) proxy(raw any) (string, error) {
-	v, err := config.ValidateLoopbackProxyURL(pyStr(or(raw, "")), true, h.allowNonLocal)
+	v, err := config.ValidateLoopbackProxyURL(jsonval.StringOr(raw, ""), true, h.allowNonLocal)
 	if err != nil {
 		return "", &NotifyError{err.Error()}
 	}
@@ -497,23 +498,23 @@ func (h *NotifyHub) update(data map[string]any) error {
 	if tgIn, ok := data["telegram"].(map[string]any); ok {
 		tg := newSettings["telegram"].(map[string]any)
 		if v, has := tgIn["enabled"]; has {
-			tg["enabled"] = truthy(v)
+			tg["enabled"] = jsonval.Bool(v)
 		}
 		if _, has := tgIn["chat_id"]; has {
-			chat := strings.TrimFunc(pyStr(or(tgIn["chat_id"], "")), pyIsSpace)
+			chat := jsonval.Strip(jsonval.StringOr(tgIn["chat_id"], ""))
 			if chat != "" && !isNumericChat(chat) {
 				return &NotifyError{"Telegram chat ID must be numeric (groups start with -100)"}
 			}
 			tg["chat_id"] = chat
 		}
-		token := strings.TrimFunc(pyStr(or(tgIn["bot_token"], "")), pyIsSpace)
+		token := jsonval.Strip(jsonval.StringOr(tgIn["bot_token"], ""))
 		if token != "" {
-			if !strings.Contains(token, ":") || strings.IndexFunc(token, pyIsSpace) >= 0 || utf8.RuneCountInString(token) > 100 {
+			if !strings.Contains(token, ":") || strings.IndexFunc(token, jsonval.IsSpace) >= 0 || utf8.RuneCountInString(token) > 100 {
 				return &NotifyError{"Telegram bot token looks wrong (expected 123456:ABC...)"}
 			}
 			tg["bot_token"] = token
 		}
-		if truthy(tgIn["clear_token"]) {
+		if jsonval.Bool(tgIn["clear_token"]) {
 			tg["bot_token"] = ""
 		}
 		if _, has := tgIn["proxy_url"]; has {
@@ -527,9 +528,9 @@ func (h *NotifyHub) update(data map[string]any) error {
 	if barkIn, ok := data["bark"].(map[string]any); ok {
 		bark := newSettings["bark"].(map[string]any)
 		if v, has := barkIn["enabled"]; has {
-			bark["enabled"] = truthy(v)
+			bark["enabled"] = jsonval.Bool(v)
 		}
-		urlsRaw := strings.TrimFunc(pyStr(or(barkIn["device_urls"], "")), pyIsSpace)
+		urlsRaw := jsonval.Strip(jsonval.StringOr(barkIn["device_urls"], ""))
 		if urlsRaw != "" {
 			urls := splitList(urlsRaw)
 			if len(urls) == 0 {
@@ -537,7 +538,7 @@ func (h *NotifyHub) update(data map[string]any) error {
 			}
 			bark["device_urls"] = strings.Join(urls, "\n")
 		}
-		if truthy(barkIn["clear_devices"]) {
+		if jsonval.Bool(barkIn["clear_devices"]) {
 			bark["device_urls"] = ""
 		}
 		for _, kl := range []struct {
@@ -545,10 +546,10 @@ func (h *NotifyHub) update(data map[string]any) error {
 			limit int
 		}{{"group", 40}, {"sound", 40}, {"icon", 300}} {
 			if _, has := barkIn[kl.key]; has {
-				bark[kl.key] = runePrefix(strings.TrimFunc(pyStr(or(barkIn[kl.key], "")), pyIsSpace), kl.limit)
+				bark[kl.key] = jsonval.TruncRunes(jsonval.Strip(jsonval.StringOr(barkIn[kl.key], "")), kl.limit)
 			}
 		}
-		if truthy(bark["icon"]) && !strings.HasPrefix(pyStr(bark["icon"]), "https://") {
+		if jsonval.Bool(bark["icon"]) && !strings.HasPrefix(jsonval.String(bark["icon"]), "https://") {
 			return &NotifyError{"Bark icon must be an https:// URL"}
 		}
 		if _, has := barkIn["proxy_url"]; has {
@@ -572,7 +573,7 @@ func (h *NotifyHub) update(data map[string]any) error {
 		newSettings["events"] = filtered
 	}
 	if v, has := data["include_detail"]; has {
-		newSettings["include_detail"] = truthy(v)
+		newSettings["include_detail"] = jsonval.Bool(v)
 	}
 	h.settings = newSettings
 	return h.store.SaveNamed(StoreName, newSettings)
@@ -580,8 +581,8 @@ func (h *NotifyHub) update(data map[string]any) error {
 
 func (h *NotifyHub) secrets() []string {
 	var out []string
-	if tok := h.channel("telegram")["bot_token"]; truthy(tok) {
-		out = append(out, pyStr(tok))
+	if tok := h.channel("telegram")["bot_token"]; jsonval.Bool(tok) {
+		out = append(out, jsonval.String(tok))
 	}
 	for _, u := range splitList(h.channel("bark")["device_urls"]) {
 		if u != "" {
@@ -627,7 +628,7 @@ func (h *NotifyHub) sendNow(channel string, cfg map[string]any, msg Message) (er
 		h.mu.Unlock()
 		return ""
 	}
-	errText = runePrefix(privacy.RedactText(err.Error(), h.Secrets()...), 300)
+	errText = jsonval.TruncRunes(privacy.RedactText(err.Error(), h.Secrets()...), 300)
 	h.mu.Lock()
 	h.last[channel] = map[string]string{"ok": "", "event": msg.Event, "error": errText}
 	h.mu.Unlock()
@@ -637,7 +638,7 @@ func (h *NotifyHub) sendNow(channel string, cfg map[string]any, msg Message) (er
 
 func (h *NotifyHub) clean(msg Message) Message {
 	body := msg.Body
-	if v, has := h.settings["include_detail"]; has && !truthy(v) {
+	if v, has := h.settings["include_detail"]; has && !jsonval.Bool(v) {
 		body = ""
 	}
 	u := msg.URL
@@ -646,8 +647,8 @@ func (h *NotifyHub) clean(msg Message) Message {
 	}
 	return Message{
 		Event: msg.Event,
-		Title: runePrefix(privacy.RedactText(msg.Title), 200),
-		Body:  runePrefix(privacy.RedactText(body), 1500),
+		Title: jsonval.TruncRunes(privacy.RedactText(msg.Title), 200),
+		Body:  jsonval.TruncRunes(privacy.RedactText(body), 1500),
 		URL:   u,
 	}
 }
@@ -726,7 +727,7 @@ func TaskMessage(event, taskName, detail, stage string) Message {
 	if !ok {
 		name = event
 	}
-	title := strings.TrimFunc(fmt.Sprintf("%s %s · %s", EventEmoji[event], name, taskName), pyIsSpace)
+	title := jsonval.Strip(fmt.Sprintf("%s %s · %s", EventEmoji[event], name, taskName))
 	var lines []string
 	if stage != "" {
 		lines = append(lines, "阶段："+stage)

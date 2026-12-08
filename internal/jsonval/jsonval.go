@@ -196,3 +196,11 @@ func ParseISO(s string) (time.Time, bool) {
 	}
 	return time.Time{}, false
 }
+
+// Get returns m[key], or def when the key is absent.
+func Get(m map[string]any, key string, def any) any {
+	if v, ok := m[key]; ok {
+		return v
+	}
+	return def
+}

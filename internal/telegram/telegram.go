@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/privacy"
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
@@ -162,7 +163,7 @@ func NewTelegramClient(token, apiBase, proxyURL string) (*TelegramClient, error)
 	if apiBase == "" {
 		apiBase = "https://api.telegram.org"
 	}
-	c := &TelegramClient{Token: token, APIBase: strings.TrimRight(apiBase, "/"), ProxyURL: strings.TrimFunc(proxyURL, unicode.IsSpace)}
+	c := &TelegramClient{Token: token, APIBase: strings.TrimRight(apiBase, "/"), ProxyURL: jsonval.Strip(proxyURL)}
 	if _, _, _, _, err := AssertTelegramHostAllowed(c.APIBase); err != nil {
 		return nil, err
 	}
@@ -213,7 +214,7 @@ func (c *TelegramClient) Call(method string, payload map[string]any, timeout tim
 	}
 	raw := DecodeReplace(rawBytes)
 	if resp.StatusCode != 200 {
-		return nil, errors.New(privacy.RedactText(fmt.Sprintf("telegram HTTP %d: %s", resp.StatusCode, runePrefix(raw, 200)), c.Token))
+		return nil, errors.New(privacy.RedactText(fmt.Sprintf("telegram HTTP %d: %s", resp.StatusCode, jsonval.TruncRunes(raw, 200)), c.Token))
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
@@ -223,14 +224,14 @@ func (c *TelegramClient) Call(method string, payload map[string]any, timeout tim
 	}
 	data, ok := decoded.(map[string]any)
 	if !ok {
-		return nil, c.wrap(fmt.Errorf("'%s' object has no attribute 'get'", pyTypeName(decoded)))
+		return nil, c.wrap(errors.New("response is not a JSON object"))
 	}
-	if !truthy(data["ok"]) {
+	if !jsonval.Bool(data["ok"]) {
 		desc, has := data["description"]
 		if !has {
 			desc = "unknown"
 		}
-		return nil, errors.New(privacy.RedactText(fmt.Sprintf("telegram API error: %s", pyStr(desc)), c.Token))
+		return nil, errors.New(privacy.RedactText(fmt.Sprintf("telegram API error: %s", jsonval.String(desc)), c.Token))
 	}
 	return data, nil
 }
@@ -331,7 +332,7 @@ func NewTelegramBot(o TelegramBotOptions) *TelegramBot {
 	}
 	return &TelegramBot{
 		Client:        o.Client,
-		AllowedChatID: strings.TrimFunc(o.AllowedChatID, unicode.IsSpace),
+		AllowedChatID: jsonval.Strip(o.AllowedChatID),
 		PollSeconds:   poll,
 		onStatus:      o.OnStatus,
 		onResume:      o.OnResume,
@@ -363,7 +364,7 @@ func (b *TelegramBot) HandleUpdate(update map[string]any) (string, bool) {
 	chat, _ := msg["chat"].(map[string]any)
 	var chatID string
 	if v, has := chat["id"]; has {
-		chatID = strings.TrimFunc(pyStr(v), unicode.IsSpace)
+		chatID = jsonval.Strip(jsonval.String(v))
 	}
 	if chatID != b.AllowedChatID {
 		// Strict single-user isolation: ignore unauthorized chats completely.
@@ -469,9 +470,9 @@ func (b *TelegramBot) pollOnce() error {
 	for _, u := range updates {
 		upd, ok := u.(map[string]any)
 		if !ok {
-			return fmt.Errorf("'%s' object has no attribute 'get'", pyTypeName(u))
+			return errors.New("update is not a JSON object")
 		}
-		if uid, isInt := pyIntValue(upd["update_id"]); isInt && uid >= b.offset {
+		if uid, err := jsonval.Int(upd["update_id"]); err == nil && uid >= b.offset {
 			b.offset = uid + 1
 		}
 		if reply, ok := b.HandleUpdate(upd); ok && reply != "" {

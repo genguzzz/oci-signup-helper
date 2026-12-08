@@ -3,135 +3,21 @@ package server
 import (
 	"bytes"
 	"encoding/json"
-	"math"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
 )
 
-// pyJSON is json.dumps(v, ensure_ascii=False): default separators (", " and ": "), no HTML
-// escaping, U+2028/U+2029 left raw.
-// TODO(port): Go maps marshal with sorted keys; Python keeps dict insertion order.
-func pyJSON(v any) ([]byte, error) {
+// encodeJSON marshals v without HTML escaping (no trailing newline).
+func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
 		return nil, err
 	}
-	compact := bytes.TrimRight(buf.Bytes(), "\n")
-	out := make([]byte, 0, len(compact)+len(compact)/8)
-	inStr := false
-	for i := 0; i < len(compact); i++ {
-		c := compact[i]
-		if inStr {
-			if c == '\\' && i+1 < len(compact) {
-				if compact[i+1] == 'u' && i+5 < len(compact) {
-					hex := string(compact[i+2 : i+6])
-					if hex == "2028" || hex == "2029" {
-						r, _ := strconv.ParseUint(hex, 16, 32)
-						out = utf8.AppendRune(out, rune(r))
-						i += 5
-						continue
-					}
-				}
-				out = append(out, c, compact[i+1])
-				i++
-				continue
-			}
-			if c == '"' {
-				inStr = false
-			}
-			out = append(out, c)
-			continue
-		}
-		switch c {
-		case '"':
-			inStr = true
-			out = append(out, c)
-		case ',':
-			out = append(out, ',', ' ')
-		case ':':
-			out = append(out, ':', ' ')
-		default:
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
-// truthy is Python bool(v) for JSON-decoded values.
-func truthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case string:
-		return x != ""
-	case float64:
-		return x != 0
-	case int:
-		return x != 0
-	case json.Number:
-		f, err := x.Float64()
-		return err != nil || f != 0
-	case []any:
-		return len(x) > 0
-	case map[string]any:
-		return len(x) > 0
-	default:
-		return true
-	}
-}
-
-// pyStr is str(v) for JSON-decoded values (JSON integers were Python ints).
-func pyStr(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return "None"
-	case bool:
-		if x {
-			return "True"
-		}
-		return "False"
-	case string:
-		return x
-	case float64:
-		if x == math.Trunc(x) && math.Abs(x) < 1e16 {
-			return strconv.FormatInt(int64(x), 10)
-		}
-		return strconv.FormatFloat(x, 'g', -1, 64)
-	default:
-		b, _ := pyJSON(v)
-		// TODO(port): Python str() of a list/dict is its repr, not JSON.
-		return string(b)
-	}
-}
-
-// strOr is str(body.get(key) or "") (or the given default for falsy values).
-func strOr(body map[string]any, key, def string) string {
-	v := body[key]
-	if !truthy(v) {
-		return def
-	}
-	return pyStr(v)
-}
-
-// pyStrip is Python str.strip() (Unicode whitespace).
-func pyStrip(s string) string {
-	return strings.TrimFunc(s, isPySpace)
-}
-
-func isPySpace(r rune) bool {
-	switch r {
-	case ' ', '\t', '\n', '\v', '\f', '\r', 0x1c, 0x1d, 0x1e, 0x1f, 0x85, 0xa0, 0x1680,
-		0x2028, 0x2029, 0x202f, 0x205f, 0x3000:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 // pyUnquote is urllib.parse.unquote (UTF-8, errors="replace").

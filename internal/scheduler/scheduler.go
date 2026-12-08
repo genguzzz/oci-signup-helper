@@ -65,14 +65,6 @@ func prevRunAt(base map[string]any) any {
 	return nil
 }
 
-// get returns m[key], or def when the key is absent.
-func get(m map[string]any, key string, def any) any {
-	if v, ok := m[key]; ok {
-		return v
-	}
-	return def
-}
-
 func isDigits(s string) bool {
 	if s == "" {
 		return false
@@ -335,30 +327,30 @@ func NormalizeSchedule(raw any, existing map[string]any, now time.Time) (map[str
 		return nil, schedErr("schedule must be a JSON object")
 	}
 
-	mode := strings.ToLower(jsonval.Strip(jsonval.StringOr(get(in, "mode", base["mode"]), "manual")))
+	mode := strings.ToLower(jsonval.Strip(jsonval.StringOr(jsonval.Get(in, "mode", base["mode"]), "manual")))
 	if !ValidModes[mode] {
 		return nil, schedErr("invalid schedule mode: %s", mode)
 	}
 
-	enabled := jsonval.Bool(get(in, "enabled", base["enabled"]))
+	enabled := jsonval.Bool(jsonval.Get(in, "enabled", base["enabled"]))
 	if mode == "manual" {
 		enabled = false
 	}
 
 	var runAt any
-	if t, ok, err := parseISOValue(get(in, "run_at", base["run_at"])); err != nil {
+	if t, ok, err := parseISOValue(jsonval.Get(in, "run_at", base["run_at"])); err != nil {
 		return nil, err
 	} else if ok {
 		runAt = toISO(t)
 	}
 
-	intervalMinutes, err := fieldInt("interval_minutes", get(in, "interval_minutes", get(base, "interval_minutes", 60)), 60)
+	intervalMinutes, err := fieldInt("interval_minutes", jsonval.Get(in, "interval_minutes", jsonval.Get(base, "interval_minutes", 60)), 60)
 	if err != nil {
 		return nil, err
 	}
-	dailyTime := jsonval.Strip(jsonval.StringOr(get(in, "daily_time", get(base, "daily_time", "08:00")), "08:00"))
-	cron := jsonval.Strip(jsonval.StringOr(get(in, "cron", get(base, "cron", "")), ""))
-	maxRuns, err := fieldInt("max_runs", get(in, "max_runs", get(base, "max_runs", 0)), 0)
+	dailyTime := jsonval.Strip(jsonval.StringOr(jsonval.Get(in, "daily_time", jsonval.Get(base, "daily_time", "08:00")), "08:00"))
+	cron := jsonval.Strip(jsonval.StringOr(jsonval.Get(in, "cron", jsonval.Get(base, "cron", "")), ""))
+	maxRuns, err := fieldInt("max_runs", jsonval.Get(in, "max_runs", jsonval.Get(base, "max_runs", 0)), 0)
 	if err != nil {
 		return nil, err
 	}

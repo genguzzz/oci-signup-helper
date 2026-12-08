@@ -9,6 +9,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/engine"
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 	"github.com/genguzzz/oci-signup-helper/internal/version"
 )
 
@@ -453,7 +454,7 @@ func (q *request) apiPOST() error {
 		if err != nil {
 			return err
 		}
-		res, err := eng.CardsImportText(strOr(body, "text", ""))
+		res, err := eng.CardsImportText(jsonval.StringOr(body["text"], ""))
 		if err != nil {
 			return err
 		}
@@ -495,7 +496,7 @@ func (q *request) apiPOST() error {
 		if err != nil {
 			return err
 		}
-		res, err := eng.TestProxy(strOr(body, "url", ""))
+		res, err := eng.TestProxy(jsonval.StringOr(body["url"], ""))
 		if err != nil {
 			return err
 		}
@@ -544,7 +545,7 @@ func (q *request) apiPOST() error {
 		if err := q.hub(); err != nil {
 			return err
 		}
-		res, err := eng.NotifySendTest(strOr(body, "channel", ""))
+		res, err := eng.NotifySendTest(jsonval.StringOr(body["channel"], ""))
 		if err != nil {
 			return err
 		}
@@ -564,7 +565,7 @@ func (q *request) apiPOST() error {
 		if err != nil {
 			return err
 		}
-		tid := pyStrip(strOr(body, "task_id", ""))
+		tid := jsonval.Strip(jsonval.StringOr(body["task_id"], ""))
 		res, err := q.s.Browser.DebugAction(tid, body)
 		if err != nil {
 			// Python maps ValueError/RuntimeError/TimeoutError to ValidationError.
@@ -579,7 +580,7 @@ func (q *request) apiPOST() error {
 		if err != nil {
 			return err
 		}
-		snap, err := eng.FocusBrowserSession(pyStrip(strOr(body, "task_id", "")))
+		snap, err := eng.FocusBrowserSession(jsonval.Strip(jsonval.StringOr(body["task_id"], "")))
 		if err != nil {
 			return err
 		}
@@ -593,7 +594,7 @@ func (q *request) apiPOST() error {
 		if err != nil {
 			return err
 		}
-		taskID := pyStrip(strOr(body, "task_id", ""))
+		taskID := jsonval.Strip(jsonval.StringOr(body["task_id"], ""))
 		var snap browserapi.State
 		if taskID != "" {
 			if _, err := eng.StopTask(taskID); err != nil {
@@ -618,7 +619,7 @@ func (q *request) apiPOST() error {
 		if err != nil {
 			return err
 		}
-		snap, err := eng.PurgeAll(truthy(body["include_cards"]), truthy(body["include_resources"]))
+		snap, err := eng.PurgeAll(jsonval.Bool(body["include_cards"]), jsonval.Bool(body["include_resources"]))
 		if err != nil {
 			return err
 		}
@@ -647,13 +648,13 @@ func (q *request) taskAction(taskID, action string) (bool, error) {
 	eng := q.s.Engine
 	stageOf := func(body map[string]any) string {
 		v := body["stage"]
-		if !truthy(v) {
+		if !jsonval.Bool(v) {
 			v = body["stage_id"]
 		}
-		if !truthy(v) {
+		if !jsonval.Bool(v) {
 			return ""
 		}
-		return pyStrip(pyStr(v))
+		return jsonval.Strip(jsonval.String(v))
 	}
 	switch action {
 	case "start":
@@ -661,7 +662,7 @@ func (q *request) taskAction(taskID, action string) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		task, err := eng.StartTask(taskID, pyStrip(strOr(body, "start_stage", "")), "manual")
+		task, err := eng.StartTask(taskID, jsonval.Strip(jsonval.StringOr(body["start_stage"], "")), "manual")
 		return true, q.taskState(200, task, err)
 	case "stop":
 		task, err := eng.StopTask(taskID)
@@ -676,7 +677,7 @@ func (q *request) taskAction(taskID, action string) (bool, error) {
 		}
 		advance := false
 		if v, ok := body["advance"]; ok {
-			advance = truthy(v)
+			advance = jsonval.Bool(v)
 		}
 		task, err := eng.ResumeTask(taskID, advance)
 		return true, q.taskState(200, task, err)
@@ -699,8 +700,8 @@ func (q *request) taskAction(taskID, action string) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		label := pyStrip(strOr(body, "label", "manual"))
-		caption := pyStrip(strOr(body, "caption", "Manual snapshot"))
+		label := jsonval.Strip(jsonval.StringOr(body["label"], "manual"))
+		caption := jsonval.Strip(jsonval.StringOr(body["caption"], "Manual snapshot"))
 		shot, err := eng.CaptureTaskScreenshot(taskID, label, caption)
 		if err != nil {
 			return true, err
@@ -720,9 +721,9 @@ func (q *request) taskAction(taskID, action string) (bool, error) {
 		}
 		extract := true
 		if v, ok := body["extract_resources"]; ok {
-			extract = truthy(v)
+			extract = jsonval.Bool(v)
 		}
-		preset, err := eng.TaskToPreset(taskID, strOr(body, "name", ""), strOr(body, "description", ""), extract)
+		preset, err := eng.TaskToPreset(taskID, jsonval.StringOr(body["name"], ""), jsonval.StringOr(body["description"], ""), extract)
 		if err != nil {
 			return true, err
 		}
@@ -735,7 +736,7 @@ func (q *request) taskAction(taskID, action string) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		res, err := eng.OpenTaskLink(taskID, strOr(body, "url", ""))
+		res, err := eng.OpenTaskLink(taskID, jsonval.StringOr(body["url"], ""))
 		if err != nil {
 			return true, err
 		}
@@ -777,7 +778,7 @@ func (q *request) handlePoolPost(subPath string) error {
 		}
 		out := make([]string, 0, len(list))
 		for _, i := range list {
-			out = append(out, pyStr(i))
+			out = append(out, jsonval.String(i))
 		}
 		return out, true
 	}
@@ -801,7 +802,7 @@ func (q *request) handlePoolPost(subPath string) error {
 		}
 		return withPool(200, map[string]any{"result": res})
 	case join == "import" && len(parts) == 1:
-		res, err := eng.PoolImportText(strOr(body, "text", ""))
+		res, err := eng.PoolImportText(jsonval.StringOr(body["text"], ""))
 		if err != nil {
 			return err
 		}
@@ -819,7 +820,7 @@ func (q *request) handlePoolPost(subPath string) error {
 		return withPool(202, out)
 	case len(parts) == 2 && parts[0] == "nodes" && parts[1] == "delete":
 		var removed int
-		if truthy(body["failed"]) {
+		if jsonval.Bool(body["failed"]) {
 			removed, err = eng.PoolDeleteFailed()
 		} else {
 			ids, ok := strList(body["ids"])

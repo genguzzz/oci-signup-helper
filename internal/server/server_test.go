@@ -454,7 +454,7 @@ func TestAuthRequiredAndBasicRoutes(t *testing.T) {
 		t.Fatalf("post 404: %d", r.status)
 	}
 	// Unsupported method -> Python's 501 page.
-	if r := p.raw("PATCH", "/api/tasks", nil, nil); r.status != 501 || !strings.Contains(string(r.body), "Unsupported method ('PATCH')") {
+	if r := p.raw("PATCH", "/api/tasks", nil, nil); r.status != 501 || !strings.Contains(string(r.body), "Unsupported method (PATCH)") {
 		t.Fatalf("501: %d %s", r.status, r.body)
 	}
 }
@@ -476,8 +476,8 @@ func TestJSONResponseHeaders(t *testing.T) {
 			t.Fatalf("%s = %q, want %q", k, got, v)
 		}
 	}
-	if !bytes.Equal(r.body, []byte(`{"tasks": [{"method": "ListTasks"}]}`)) {
-		t.Fatalf("python-style json: %s", r.body)
+	if !bytes.Equal(r.body, []byte(`{"tasks":[{"method":"ListTasks"}]}`)) {
+		t.Fatalf("json: %s", r.body)
 	}
 }
 
@@ -596,7 +596,7 @@ func TestDisabledCollaborators(t *testing.T) {
 		}
 	}
 	r := p.authed("GET", "/api/browser", cookie, nil)
-	if string(r.body) != `{"browser": null, "sessions": []}` {
+	if string(r.body) != `{"browser":null,"sessions":[]}` {
 		t.Fatalf("browser disabled: %s", r.body)
 	}
 	if r := p.authed("GET", "/api/browser/screenshot", cookie, nil); r.status != 404 || r.json(t)["error"] != "browser not enabled" {
@@ -829,7 +829,7 @@ func TestSSEStream(t *testing.T) {
 		t.Fatalf("ping: %q", b)
 	}
 	p.eng.bus.Publish("state", M{"a": "é<"})
-	if b := readBlock(); b != "event: state\ndata: {\"a\": \"é<\"}\n" {
+	if b := readBlock(); b != "event: state\ndata: {\"a\":\"é<\"}\n" {
 		t.Fatalf("event: %q", b)
 	}
 	// close_streams ends the stream.
@@ -852,9 +852,9 @@ func TestSSEClientLimit(t *testing.T) {
 
 // ------------------------------------------------------------------ helpers
 
-func TestPyJSONAndHelpers(t *testing.T) {
-	b, _ := pyJSON(M{"a": []any{1, "x:y, z"}, "b": " <>&"})
-	if string(b) != "{\"a\": [1, \"x:y, z\"], \"b\": \" <>&\"}" {
+func TestEncodeJSONAndHelpers(t *testing.T) {
+	b, _ := encodeJSON(M{"a": []any{1, "x:y, z"}, "b": " <>&"})
+	if string(b) != "{\"a\":[1,\"x:y, z\"],\"b\":\"\\u2028<>&\"}" {
 		t.Fatalf("%s", b)
 	}
 	if p, q := requestPathQuery("/api/tasks/abc;x?y=1#f"); p != "/api/tasks/abc" || q != "y=1" {
@@ -868,8 +868,5 @@ func TestPyJSONAndHelpers(t *testing.T) {
 	}
 	if parseQSFirst("task_id=&task_id=a+b&x=1", "task_id") != "a b" {
 		t.Fatal("parse_qs")
-	}
-	if pyStr(2.0) != "2" || pyStr(true) != "True" || pyStr(1.5) != "1.5" {
-		t.Fatal("pyStr")
 	}
 }
