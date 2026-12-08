@@ -334,6 +334,26 @@ func NodeURL(node map[string]any) string {
 	return fmt.Sprintf("http://127.0.0.1:%d", nodePort(node))
 }
 
+// copyValue deep-copies maps and slices so a view handed out (and JSON-encoded outside p.mu)
+// never shares a map with the pool.
+func copyValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = copyValue(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = copyValue(e)
+		}
+		return out
+	}
+	return v
+}
+
 func (p *ProxyPool) nodeViewLocked(node map[string]any) map[string]any {
 	ob, _ := asMap(node["outbound"])
 	tlsOn := false
@@ -361,7 +381,7 @@ func (p *ProxyPool) nodeViewLocked(node map[string]any) map[string]any {
 		"enabled":     enabled(node),
 		"source_id":   getOr(node, "source_id", ""),
 		"source_name": sourceName,
-		"test":        node["test"],
+		"test":        copyValue(node["test"]),
 		"created_at":  getOr(node, "created_at", ""),
 	}
 }
@@ -387,8 +407,8 @@ func (p *ProxyPool) subViewLocked(sub map[string]any) map[string]any {
 		"node_count":        count,
 		"updated_at":        getOr(sub, "updated_at", ""),
 		"last_error":        getOr(sub, "last_error", ""),
-		"last_result":       sub["last_result"],
-		"userinfo":          userinfo,
+		"last_result":       copyValue(sub["last_result"]),
+		"userinfo":          copyValue(userinfo),
 		"created_at":        getOr(sub, "created_at", ""),
 	}
 }
@@ -921,7 +941,7 @@ func (p *ProxyPool) RefreshSubscription(sid string) (map[string]any, error) {
 	if s, ok := p.subs.get(sid); ok {
 		s["last_error"] = ""
 		s["updated_at"] = nowISO()
-		s["last_result"] = result // same map: apply_error below shows up in memory, as in Python
+		s["last_result"] = copyValue(result)
 		info := map[string]any{}
 		for k, v := range ParseUserinfoHeader(headers["subscription-userinfo"]) {
 			info[k] = v
@@ -934,8 +954,13 @@ func (p *ProxyPool) RefreshSubscription(sid string) (map[string]any, error) {
 		return nil, serr
 	}
 	applyErr := p.commit()
-	p.mu.Lock()
 	result["apply_error"] = applyErr
+	// The stored last_result gains apply_error in memory only (as in Python, where the saved
+	// copy predates the apply). Store a fresh map: views may be encoding the previous one.
+	p.mu.Lock()
+	if s, ok := p.subs.get(sid); ok {
+		s["last_result"] = copyValue(result)
+	}
 	p.mu.Unlock()
 	return result, nil
 }
