@@ -451,7 +451,6 @@ func (s *Session) drive() {
 		must(err)
 		disp = d
 		s.setDisplay(d)
-		s.display = d.Name()
 		s.set(func(st *browserState) { st.display = d.Name() })
 	}
 	defer func() {
@@ -601,7 +600,7 @@ func (s *Session) driveBrowser() {
 	if proxyShown == "" {
 		proxyShown = "direct"
 	}
-	dispShown := s.display
+	dispShown := s.displayName()
 	if dispShown == "" {
 		dispShown = "headless"
 	}
@@ -658,8 +657,8 @@ func (s *Session) driveBrowser() {
 		opts.ProxyServer = s.ProxyURL
 	}
 	env := environMap()
-	if s.display != "" && !s.headless {
-		env["DISPLAY"] = s.display
+	if dn := s.displayName(); dn != "" && !s.headless {
+		env["DISPLAY"] = dn
 	}
 	opts.Env = env
 

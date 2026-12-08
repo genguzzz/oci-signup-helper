@@ -603,13 +603,13 @@ func (s *Session) Active() bool { return inList(s.Status(), ActiveStatuses) }
 // IsAlive reports that the session goroutine is running.
 func (s *Session) IsAlive() bool {
 	s.threadMu.Lock()
-	started := s.started
+	started, done := s.started, s.done // Start replaces done under threadMu
 	s.threadMu.Unlock()
 	if !started {
 		return false
 	}
 	select {
-	case <-s.done:
+	case <-done:
 		return false
 	default:
 		return true
@@ -640,6 +640,15 @@ func (s *Session) getDisplay() Display {
 	s.pageMu.Lock()
 	defer s.pageMu.Unlock()
 	return s.displayHandle
+}
+
+// displayName is the X display the browser uses: the pool display when one is held, else the
+// configured shared display. s.display itself is never written after NewSession.
+func (s *Session) displayName() string {
+	if d := s.getDisplay(); d != nil {
+		return d.Name()
+	}
+	return s.display
 }
 
 func (s *Session) setDisplay(d Display) {

@@ -396,7 +396,10 @@ func (p *XDisplayPool) Release(owner string, expected Display) bool {
 }
 
 func (p *XDisplayPool) teardown(d *VirtualDisplay) {
-	terminate(d.x11vnc)
+	d.mu.Lock() // EnsureVNC swaps x11vnc under d.mu
+	vnc := d.x11vnc
+	d.mu.Unlock()
+	terminate(vnc)
 	terminate(d.xvfb)
 	_ = os.Remove(d.Socket)
 	for _, leftover := range []string{fmt.Sprintf("%s/X%d", X11SocketDir, d.Number), fmt.Sprintf("%s/.X%d-lock", X11LockDir, d.Number)} {
