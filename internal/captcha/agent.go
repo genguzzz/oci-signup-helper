@@ -330,19 +330,46 @@ func (c *VisionClient) Model() string    { return c.ModelID }
 // Configured reports an endpoint, a key and a model.
 func (c *VisionClient) Configured() bool { return c.APIBase != "" && c.APIKey != "" && c.ModelID != "" }
 
-func (c *VisionClient) httpClient(target string, timeout time.Duration) *http.Client {
+// One transport per proxy setting ("" = direct), shared by every client, so connections are
+// pooled instead of a new transport (and its idle connections) leaking per request.
+var (
+	transportsMu sync.Mutex
+	transports   = map[string]*http.Transport{}
+)
+
+func transportFor(proxyURL string) (*http.Transport, error) {
+	transportsMu.Lock()
+	defer transportsMu.Unlock()
+	if tr, ok := transports[proxyURL]; ok {
+		return tr, nil
+	}
+	tr := &http.Transport{Proxy: nil, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 2}
+	if proxyURL != "" {
+		pu, err := url.Parse(proxyURL)
+		if err != nil || pu.Scheme == "" || pu.Host == "" {
+			return nil, vErr("invalid solver proxy URL") // never fall back to a direct connection
+		}
+		tr.Proxy = http.ProxyURL(pu)
+	}
+	transports[proxyURL] = tr
+	return tr, nil
+}
+
+func (c *VisionClient) httpClient(target string, timeout time.Duration) (*http.Client, error) {
 	host := ""
 	if u, err := url.Parse(target); err == nil {
 		host = strings.ToLower(u.Hostname())
 	}
-	tr := &http.Transport{Proxy: nil}
+	proxy := ""
 	// Never proxy local/container endpoints (e.g. a local API proxy on 127.0.0.1).
 	if c.ProxyURL != "" && !LocalHosts[host] && !IsLocalOrPrivateHost(host) {
-		if pu, err := url.Parse(c.ProxyURL); err == nil {
-			tr.Proxy = http.ProxyURL(pu)
-		}
+		proxy = c.ProxyURL
 	}
-	return &http.Client{Transport: tr, Timeout: timeout}
+	tr, err := transportFor(proxy)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Transport: tr, Timeout: timeout}, nil
 }
 
 func (c *VisionClient) headers(withContentType bool) http.Header {
@@ -360,9 +387,17 @@ func (c *VisionClient) headers(withContentType bool) http.Header {
 	return h
 }
 
-func readLimited(r io.Reader, n int64) []byte {
-	b, _ := io.ReadAll(io.LimitReader(r, n))
-	return b
+func readLimited(r io.Reader, n int64) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r, n))
+}
+
+// jsonError describes why s is not a single JSON value.
+func jsonError(s string) string {
+	var v any
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		return err.Error()
+	}
+	return "trailing data"
 }
 
 func urlReason(err error) string {
@@ -390,19 +425,27 @@ func (c *VisionClient) ListModels(timeout time.Duration) ([]string, error) {
 		return nil, vErr("model list failed: %v", err)
 	}
 	req.Header = c.headers(false)
-	resp, err := c.httpClient(u, timeout).Do(req)
+	hc, err := c.httpClient(u, timeout)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, vErr("model list unreachable: %s", urlReason(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		detail := string(readLimited(resp.Body, 300))
+		detail, _ := readLimited(resp.Body, 300)
 		return nil, vErr("model list HTTP %d: %s", resp.StatusCode, detail)
 	}
-	body := readLimited(resp.Body, 2*1024*1024)
-	payload, ok := loadJSON(string(bytes.ToValidUTF8(body, []byte("�"))))
+	body, err := readLimited(resp.Body, 2*1024*1024)
+	if err != nil {
+		return nil, vErr("model list failed: %v", err)
+	}
+	text := string(bytes.ToValidUTF8(body, []byte("�")))
+	payload, ok := loadJSON(text)
 	if !ok {
-		return nil, vErr("model list failed: invalid JSON")
+		return nil, vErr("model list failed: invalid JSON (%s)", jsonError(text))
 	}
 	m, _ := payload.(map[string]any)
 	items, ok := m["data"].([]any)
@@ -511,19 +554,27 @@ func (c *VisionClient) SelectTiles(ctx context.Context, ch Challenge) (TileDecis
 		return TileDecision{}, vErr("%s request failed: %v", c.provider, err)
 	}
 	req.Header = c.headers(true)
-	resp, err := c.httpClient(c.Endpoint, c.Timeout).Do(req)
+	hc, err := c.httpClient(c.Endpoint, c.Timeout)
+	if err != nil {
+		return TileDecision{}, err
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return TileDecision{}, vErr("%s unreachable: %s", c.provider, urlReason(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		detail := string(bytes.ToValidUTF8(readLimited(resp.Body, 1500), []byte("�")))
-		return TileDecision{}, vErr("%s HTTP %d: %s", c.provider, resp.StatusCode, detail)
+		detail, _ := readLimited(resp.Body, 1500)
+		return TileDecision{}, vErr("%s HTTP %d: %s", c.provider, resp.StatusCode, bytes.ToValidUTF8(detail, []byte("�")))
 	}
-	raw := string(bytes.ToValidUTF8(readLimited(resp.Body, 512*1024), []byte("�")))
+	respBody, err := readLimited(resp.Body, 512*1024)
+	if err != nil {
+		return TileDecision{}, vErr("%s request failed: %v", c.provider, err)
+	}
+	raw := string(bytes.ToValidUTF8(respBody, []byte("�")))
 	v, ok := loadJSON(raw)
 	if !ok {
-		return TileDecision{}, vErr("%s returned invalid JSON", c.provider)
+		return TileDecision{}, vErr("%s returned invalid JSON (%s)", c.provider, jsonError(raw))
 	}
 	payload, _ := v.(map[string]any)
 	text := extractResponseText(c.provider, payload)

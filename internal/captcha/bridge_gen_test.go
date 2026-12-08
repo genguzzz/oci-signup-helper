@@ -38,6 +38,18 @@ func TestStaleGenerationCommandsAreRejectedAfterRebind(t *testing.T) {
 	}
 }
 
+func TestUnparseableSolverProxyFailsInsteadOfGoingDirect(t *testing.T) {
+	c := NewVisionClient("https://api.example.com/v1", "k", "m", "openai", "::not a url")
+	if _, err := c.SelectTiles(context.Background(), Challenge{Prompt: "p"}); err == nil || err.Error() != "invalid solver proxy URL" {
+		t.Fatalf("want invalid proxy error, got %v", err)
+	}
+	a, _ := transportFor("")
+	b, _ := transportFor("")
+	if a != b {
+		t.Fatal("transport not shared")
+	}
+}
+
 func TestCancelAbortsTheInFlightVisionRequest(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
