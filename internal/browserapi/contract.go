@@ -51,7 +51,15 @@ type StartRequest struct {
 	// the manager's default proxy applies.
 	ProxyURL        string
 	UseDefaultProxy bool
+	// FingerprintSeed is the CloakBrowser --fingerprint seed (the device identity); 0 picks a new one.
+	FingerprintSeed int
 }
+
+// Fingerprint seeds for the CloakBrowser kernel (--fingerprint=<seed>).
+const (
+	FingerprintSeedMin = 10000
+	FingerprintSeedMax = 99999
+)
 
 // State is BrowserState.to_dict(): the session snapshot the panel and the run records use.
 // Nested objects stay generic maps so their keys match the Python dicts exactly.

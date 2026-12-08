@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/captcha"
 )
 
@@ -38,8 +39,8 @@ var DefaultCloakTags = map[string]string{
 var IgnoreDefaultArgs = []string{"--enable-automation", "--enable-unsafe-swiftshader"}
 
 const (
-	SeedMin = 10000
-	SeedMax = 99999
+	SeedMin = browserapi.FingerprintSeedMin
+	SeedMax = browserapi.FingerprintSeedMax
 )
 
 var (

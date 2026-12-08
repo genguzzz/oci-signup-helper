@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"regexp"
 	"sort"
 	"strings"
@@ -597,6 +598,13 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 	task["runs"] = runs
 	task["last_run_id"] = runID
 	task["status"] = "starting"
+	// One signup attempt is one device: a run that resumes part-way keeps the task's fingerprint
+	// seed; a run from the first stage is a new attempt and gets a new one.
+	seed, _ := jsonval.Int(task["fingerprint_seed"])
+	if stageClean == "" || stageClean == FirstStage || seed < browserapi.FingerprintSeedMin || seed > browserapi.FingerprintSeedMax {
+		seed = browserapi.FingerprintSeedMin + rand.IntN(browserapi.FingerprintSeedMax-browserapi.FingerprintSeedMin+1)
+	}
+	task["fingerprint_seed"] = seed
 	task["detail"] = "Starting browser session..."
 	task["current_stage"] = effective
 	task["completed_stages"] = []any{}
@@ -632,7 +640,7 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 	}
 	_, err := e.browser.Start(browserapi.StartRequest{
 		TaskID: taskID, RunID: runID, StartStage: stageClean, Profile: profile, Card: card,
-		Options: opts, ProxyURL: proxyURL,
+		Options: opts, ProxyURL: proxyURL, FingerprintSeed: seed,
 	})
 	e.mu.Lock()
 	delete(e.starting, taskID)

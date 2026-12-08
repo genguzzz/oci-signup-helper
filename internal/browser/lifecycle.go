@@ -633,7 +633,7 @@ func (s *Session) driveBrowser() {
 	usedCloak := false
 	if s.browserKernel == "cloakbrowser" && s.isRealLauncher() {
 		if bin := EnsureCloakBrowserBinary(s.dataDir, CloakOptions{}); bin != "" {
-			stealth, ignore, seed := CloakBrowserLaunchOptions(0)
+			stealth, ignore, seed := CloakBrowserLaunchOptions(s.fingerprintSeed)
 			stealth = append(stealth, fp.kernelArgs()...)
 			opts.ExecutablePath = bin
 			for _, a := range stealth {

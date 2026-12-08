@@ -14,6 +14,7 @@ type fakeBrowser struct {
 	onState  browserapi.StateListener
 	max      int
 	calls    []string
+	seeds    []int // FingerprintSeed of each Start
 	sessions map[string]*browserapi.State
 	order    []string
 	focused  string
@@ -80,6 +81,7 @@ func (f *fakeBrowser) Start(req browserapi.StartRequest) (browserapi.State, erro
 		return browserapi.State{}, browserapi.NewSlotError(fmt.Sprintf("maximum concurrent browser sessions (%d) reached", f.max))
 	}
 	f.calls = append(f.calls, "start:"+req.TaskID+":"+req.StartStage)
+	f.seeds = append(f.seeds, req.FingerprintSeed)
 	stage := req.StartStage
 	if stage == "" {
 		stage = "stage1_basic"

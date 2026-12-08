@@ -333,12 +333,14 @@ type SessionConfig struct {
 	ScreenshotPath string
 	ScreenshotsDir string
 	StartStage     string
-	RunID          string
-	OnEvent        func(level, message string)
-	OnState        browserapi.StateListener
-	Bridge         CaptchaBridge
-	Solver         CaptchaSolver
-	Mail           browserapi.MailLocator
+	// FingerprintSeed is the CloakBrowser device seed; 0 picks a new one.
+	FingerprintSeed int
+	RunID           string
+	OnEvent         func(level, message string)
+	OnState         browserapi.StateListener
+	Bridge          CaptchaBridge
+	Solver          CaptchaSolver
+	Mail            browserapi.MailLocator
 	// KeepAliveSeconds is how long the browser stays open after the last stage (Python 900).
 	KeepAliveSeconds int
 	Launcher         Launcher // nil = PlaywrightLauncher
@@ -371,31 +373,32 @@ type pendingAction struct {
 
 // Session is FormSession.
 type Session struct {
-	TaskID         string
-	RunID          string
-	StartStage     string
-	profile        map[string]string
-	card           map[string]any
-	options        map[string]any
-	ProxyURL       string
-	novncURL       string
-	display        string
-	headless       bool
-	browserKernel  string
-	dataDir        string
-	screenshotsDir string
-	screenshotPath string
-	onEvent        func(level, message string)
-	onState        browserapi.StateListener
-	onLiveState    browserapi.StateListener
-	bridge         CaptchaBridge
-	solver         CaptchaSolver
-	mail           browserapi.MailLocator
-	keepAlive      time.Duration
-	launcher       Launcher
-	waitScale      float64
-	displayPool    DisplayPool
-	operatorIdle   time.Duration
+	TaskID          string
+	RunID           string
+	StartStage      string
+	fingerprintSeed int
+	profile         map[string]string
+	card            map[string]any
+	options         map[string]any
+	ProxyURL        string
+	novncURL        string
+	display         string
+	headless        bool
+	browserKernel   string
+	dataDir         string
+	screenshotsDir  string
+	screenshotPath  string
+	onEvent         func(level, message string)
+	onState         browserapi.StateListener
+	onLiveState     browserapi.StateListener
+	bridge          CaptchaBridge
+	solver          CaptchaSolver
+	mail            browserapi.MailLocator
+	keepAlive       time.Duration
+	launcher        Launcher
+	waitScale       float64
+	displayPool     DisplayPool
+	operatorIdle    time.Duration
 
 	countryDefaults   func(string) (string, string)
 	regionSearchQuery func(string) string
@@ -456,6 +459,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 		headless:          c.Headless,
 		browserKernel:     strings.ToLower(strings.TrimSpace(c.BrowserKernel)),
 		dataDir:           c.DataDir,
+		fingerprintSeed:   c.FingerprintSeed,
 		screenshotsDir:    c.ScreenshotsDir,
 		screenshotPath:    c.ScreenshotPath,
 		onEvent:           c.OnEvent,
