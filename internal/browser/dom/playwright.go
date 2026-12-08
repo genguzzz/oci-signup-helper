@@ -128,6 +128,35 @@ func (p *PWPage) OnRequestFinished(fn func(resourceType string, resp Response)) 
 	})
 }
 
+// OnNetEntry implements NetLogSource (finished and failed requests, all frames).
+func (p *PWPage) OnNetEntry(fn func(NetEntry)) {
+	entry := func(req playwright.Request) (e NetEntry) {
+		e = NetEntry{Method: req.Method(), URL: req.URL(), ResourceType: req.ResourceType()}
+		if body, err := req.PostData(); err == nil {
+			e.PostData = body
+		}
+		func() {
+			defer func() { _ = recover() }() // service-worker requests have no frame
+			if f := req.Frame(); f != nil {
+				e.FrameURL = f.URL()
+			}
+		}()
+		return e
+	}
+	p.P.OnRequestFinished(func(req playwright.Request) {
+		e := entry(req)
+		if resp, err := req.Response(); err == nil && resp != nil {
+			e.Status = resp.Status()
+		}
+		fn(e)
+	})
+	p.P.OnRequestFailed(func(req playwright.Request) {
+		e := entry(req)
+		e.Failure = req.Failure().Error()
+		fn(e)
+	})
+}
+
 // PWFrame wraps a playwright.Frame.
 type PWFrame struct {
 	F    playwright.Frame
@@ -301,6 +330,7 @@ var (
 	_ Page                  = (*PWPage)(nil)
 	_ Frame                 = (*PWFrame)(nil)
 	_ RequestFinishedSource = (*PWPage)(nil)
+	_ NetLogSource          = (*PWPage)(nil)
 	_ MouseMover            = pwMouse{}
 	_ MouseButtons          = pwMouse{}
 	_ MouseClicker          = pwMouse{}

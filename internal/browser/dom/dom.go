@@ -174,6 +174,17 @@ type RequestFinishedSource interface {
 	OnRequestFinished(fn func(resourceType string, resp Response))
 }
 
+// NetEntry is one finished or failed request, for the opt-in debug network log.
+type NetEntry struct {
+	Method, URL, ResourceType, PostData, FrameURL, Failure string
+	Status                                                 int
+}
+
+// NetLogSource is implemented by pages that can report every request (debug network log).
+type NetLogSource interface {
+	OnNetEntry(fn func(NetEntry))
+}
+
 // Count returns loc.Count(), treating errors as zero matches.
 func Count(loc Locator) int {
 	n, err := loc.Count()

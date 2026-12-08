@@ -695,6 +695,7 @@ func (s *Session) driveBrowser() {
 	page, err := ctx.NewPage()
 	must(err)
 	s.setPage(page)
+	defer s.startNetLog(page)()
 	if src, ok := page.(dom.RequestFinishedSource); ok {
 		// Page events arrive on the Playwright dispatcher goroutine; reading bodies and saving
 		// state there would stall every other page event. One worker keeps them in order.
