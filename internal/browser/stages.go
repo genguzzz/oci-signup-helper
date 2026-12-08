@@ -1486,6 +1486,18 @@ func (s *Session) stage3Payment(page dom.Page) {
 	}
 
 	card := s.card
+	// An empty value would type nothing, pass the typed-value check and submit an empty form
+	// (Python raised KeyError here). Stop before touching the payment dialog.
+	var missing []string
+	for _, k := range []string{"number", "cvv", "exp_month", "exp_year"} {
+		if strings.TrimSpace(cardStr(card, k)) == "" {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) > 0 {
+		panic(blocked("Assigned card is missing required fields: "+strings.Join(missing, ", "),
+			"Edit the card in the vault (number, security code and expiry are required), then retry stage3_payment."))
+	}
 	brandKey := strings.ToLower(cardStr(card, "brand"))
 	if brandKey == "" {
 		brandKey = "visa"
