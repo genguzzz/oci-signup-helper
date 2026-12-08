@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -443,5 +444,54 @@ func TestMaskURL(t *testing.T) {
 	m := MaskURL("https://sub.example.com/api/v1/client/subscribe?token=SECRET")
 	if !strings.Contains(m, "sub.example.com") || strings.Contains(m, "SECRET") {
 		t.Fatal(m)
+	}
+}
+
+// blockingRunner blocks its first Apply until release is closed.
+type blockingRunner struct {
+	fakeRunner
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r *blockingRunner) Apply(cfg map[string]any) string {
+	r.mu.Lock()
+	first := len(r.applied) == 0
+	r.applied = append(r.applied, cfg)
+	r.mu.Unlock()
+	if first {
+		close(r.entered)
+		<-r.release
+	}
+	return ""
+}
+
+// Concurrent Applies never land an outdated config last: one built before a newer one is
+// skipped once the newer exists.
+func TestConcurrentApplySkipsStaleConfig(t *testing.T) {
+	r := &blockingRunner{entered: make(chan struct{}), release: make(chan struct{})}
+	p := newPool(t, makeStore(t), r, Options{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); p.Apply() }()
+	<-r.entered
+	for range 2 {
+		wg.Add(1)
+		go func() { defer wg.Done(); p.Apply() }()
+	}
+	for {
+		p.mu.Lock()
+		gen := p.configGen
+		p.mu.Unlock()
+		if gen == 3 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(r.release)
+	wg.Wait()
+	if len(r.applied) != 2 {
+		t.Fatalf("applied %d configs, want 2 (the stale one skipped)", len(r.applied))
 	}
 }

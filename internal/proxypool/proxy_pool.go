@@ -203,8 +203,11 @@ type ProxyPool struct {
 	nodes      *ordered
 	testing    bool
 	applyError string
+	configGen  uint64 // bumped each time Apply builds a config (under mu)
 
-	autoMu   sync.Mutex
+	applyMu sync.Mutex // serializes runner.Apply so a stale config never lands last
+
+	autoMu  sync.Mutex
 	autoStop chan struct{}
 }
 
@@ -640,7 +643,19 @@ func (p *ProxyPool) Apply() string {
 	if len(nodes) > 0 {
 		config = BuildSingboxConfig(nodes, p.runner.LogPath())
 	}
+	p.configGen++
+	gen := p.configGen
 	p.mu.Unlock()
+
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
+	p.mu.Lock()
+	stale, current := gen != p.configGen, p.applyError
+	p.mu.Unlock()
+	if stale {
+		// A concurrent Apply built a newer config and will apply it; this one is outdated.
+		return current
+	}
 	err := p.runner.Apply(config)
 	p.mu.Lock()
 	p.applyError = err
