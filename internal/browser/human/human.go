@@ -1,8 +1,8 @@
-// Package human ports backend/human_input.py: human-like mouse, keyboard and timing helpers
-// built only on native mouse, keyboard and locator calls (zero JavaScript evaluation).
+// Package human provides human-like mouse, keyboard and timing helpers built only on native mouse,
+// keyboard and locator calls (zero JavaScript evaluation).
 //
 // Every helper degrades gracefully against test doubles that do not implement bounding boxes or
-// low-level mouse moves, as the Python helpers do.
+// low-level mouse moves.
 package human
 
 import (
@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -198,11 +197,6 @@ func SupportsMouseMove(page dom.Page) bool {
 	return ok
 }
 
-func supportsMouseButtons(page dom.Page) bool {
-	_, ok := mouseOf(page).(dom.MouseButtons)
-	return ok
-}
-
 // KeystrokeDelaysMs computes realistic per-character inter-keystroke delays (keystroke_delays_ms).
 // mode is "text", "card", "phone" or "complex".
 func KeystrokeDelaysMs(value string, baseDelayMs int, mode string) []int {
@@ -216,7 +210,7 @@ func KeystrokeDelaysMs(value string, baseDelayMs int, mode string) []int {
 		factor := math.Exp(gauss(0.0, 0.28))
 		factor = math.Max(0.55, math.Min(2.1, factor))
 		ms := base * factor
-		if isPyUpper(ch) || strings.ContainsRune(shiftChars, ch) {
+		if unicode.IsUpper(ch) || strings.ContainsRune(shiftChars, ch) {
 			ms += uniform(18.0, 68.0)
 		} else if strings.ContainsRune(" @.-_", ch) {
 			ms += uniform(28.0, 95.0)
@@ -240,8 +234,6 @@ func KeystrokeDelaysMs(value string, baseDelayMs int, mode string) []int {
 	}
 	return delays
 }
-
-func isPyUpper(ch rune) bool { return unicode.IsUpper(ch) }
 
 // Input is the HumanInput driver: native human-like mouse, keyboard and pause helpers.
 type Input struct {
@@ -313,7 +305,7 @@ func (h *Input) MoveTo(page dom.Page, tx, ty float64) {
 		setCursor(page, p)
 		if n > 1 && i < n-1 {
 			edge := 1.0 + 0.6*math.Abs(float64(i)/float64(n-1)-0.5)
-			h.sleepMs(uniform(6.0, 16.0) * edge)
+			h.sleepMs(uniform(10.0, 22.0) * edge) // ~0.3-0.7 s per move, slower at both ends
 		}
 	}
 }
@@ -348,7 +340,6 @@ func (h *Input) ClickPoint(page dom.Page, x, y, jitterPx float64) error {
 		if err := buttons.Up(); err != nil {
 			return err
 		}
-		setCursor(page, Point{tx, ty})
 	} else if clicker, ok := m.(dom.MouseClicker); ok {
 		return clicker.Click(tx, ty)
 	}
@@ -392,8 +383,12 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 		return loc.Click(dom.ClickOptions{Timeout: timeout, NoWaitAfter: o.NoWaitAfter})
 	}
 	// Force skips Playwright's enabled wait too; keep that wait (Continue buttons enable late).
-	if err := waitEnabled(loc, timeout); err != nil {
+	if waited, err := h.waitEnabled(loc, timeout); err != nil {
 		return err
+	} else if waited {
+		if nb, err := loc.BoundingBox(1500); err == nil && nb != nil && nb.Width >= 4 && nb.Height >= 4 {
+			box = nb // the layout may have changed while it was disabled
+		}
 	}
 	ax, ay, rx, ry := PickBoxPoint(*box)
 	h.MoveTo(page, ax, ay)
@@ -411,21 +406,30 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 	})
 }
 
-// waitEnabled polls until loc is enabled (labels, links and spans always are).
-func waitEnabled(loc dom.Locator, timeoutMs float64) error {
+// waitEnabled polls until loc is enabled (labels, links and spans always are); waited reports
+// whether it had to wait. It sleeps through h.Sleep so session control signals still apply.
+func (h *Input) waitEnabled(loc dom.Locator, timeoutMs float64) (waited bool, err error) {
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
 	for {
 		ok, err := loc.IsEnabled(1000)
 		if err == nil && ok {
-			return nil
+			return waited, nil
 		}
 		if time.Now().After(deadline) {
 			if err != nil {
-				return err
+				return waited, err
 			}
-			return fmt.Errorf("element is not enabled after %.0fms", timeoutMs)
+			return waited, fmt.Errorf("element is not enabled after %.0fms", timeoutMs)
 		}
-		time.Sleep(150 * time.Millisecond)
+		waited = true
+		if h.CheckControl != nil {
+			h.CheckControl()
+		}
+		if h.Sleep != nil {
+			h.Sleep(150 * time.Millisecond)
+		} else {
+			time.Sleep(150 * time.Millisecond)
+		}
 	}
 }
 
@@ -514,8 +518,13 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	if h.Debug != nil {
 		h.Debug(fmt.Sprintf("scroll: y=%.0f band=[%.0f,%.0f] delta=%.0f", box.Y, top, bottom, delta))
 	}
-	const notchesPerBurst, maxBursts = 2, 16
+	// A burst is one flick of the finger (notches close together); between bursts the person
+	// looks where things are, which is where the element is re-measured.
+	const notchesPerBurst, maxBursts = 3, 12
 	for burst := 0; burst < maxBursts && math.Abs(delta) > 4; burst++ {
+		if burst > 0 {
+			h.Pause(110, 260)
+		}
 		remaining := delta
 		for n := 0; n < notchesPerBurst && math.Abs(remaining) > 4; n++ {
 			step := math.Min(uniform(95, 115), math.Abs(remaining))
@@ -526,7 +535,7 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 				return
 			}
 			remaining -= step
-			h.Pause(70, 190)
+			h.Pause(25, 70)
 		}
 		nb, err := loc.BoundingBox(1500)
 		if err != nil || nb == nil || nb.Height <= 0 {
@@ -591,10 +600,10 @@ func (h *Input) PressKey(page dom.Page, key string) error {
 }
 
 // wheelNotch scrolls dy as one wheel notch the way the browser animates it with smooth
-// scrolling: a short ease-out sequence of small deltas (~120-180 ms) instead of a single jump.
+// scrolling: a short ease-out sequence of small deltas (~70-110 ms) instead of a single jump.
 // CDP wheel events are not animated, so one big delta makes the page leap.
 func (h *Input) wheelNotch(wheel dom.MouseWheeler, dy float64) error {
-	n := 6 + rand.IntN(4)
+	n := 5 + rand.IntN(3)
 	done := 0.0
 	for i := 1; i <= n; i++ {
 		t := float64(i) / float64(n)
@@ -604,7 +613,7 @@ func (h *Input) wheelNotch(wheel dom.MouseWheeler, dy float64) error {
 		}
 		done = target
 		if i < n {
-			h.sleepMs(uniform(14, 22))
+			h.sleepMs(uniform(13, 19))
 		}
 	}
 	return nil
@@ -615,11 +624,8 @@ func (h *Input) clearIfNonEmpty(page dom.Page, loc dom.Locator) error {
 	if err != nil || existing == "" {
 		return nil
 	}
-	combo := "Control+a"
-	if runtime.GOOS == "darwin" {
-		combo = "Meta+a"
-	}
-	if h.PressKey(page, combo) == nil && h.PressKey(page, "Backspace") == nil {
+	// The browser runs on Linux, where select-all is Control+A whatever the emulated platform.
+	if h.PressKey(page, "Control+a") == nil && h.PressKey(page, "Backspace") == nil {
 		if v, err := loc.InputValue(1000); err == nil && v == "" {
 			return nil
 		}
@@ -669,24 +675,17 @@ func (h *Input) TypeText(page dom.Page, loc dom.Locator, value string, o TypeOpt
 		h.Debug(fmt.Sprintf("type: %d chars mode=%s field=%t", len([]rune(value)), mode, loc != nil))
 	}
 	delays := KeystrokeDelaysMs(value, base, mode)
-	kb := keyboardOf(page)
-	typer, hasType := kb.(dom.KeyTyper)
-	_, hasUpDown := kb.(dom.KeyUpDowner)
-	native := hasType && hasUpDown
+	typer, hasType := keyboardOf(page).(dom.KeyTyper)
 	for idx, ch := range []rune(value) {
 		if idx > 0 {
 			h.sleepMs(float64(delays[idx]))
 		}
-		s := string(ch)
 		var err error
 		switch {
-		case native:
-			hold := float64(int(math.RoundToEven(uniform(22.0, 62.0) * math.Min(1.0, h.WaitScale))))
-			err = typer.Type(s, hold)
+		case hasType: // keyboard.type with a delay holds each key down for that long
+			err = typer.Type(string(ch), math.RoundToEven(uniform(22.0, 62.0)*math.Min(1.0, h.WaitScale)))
 		case loc != nil:
-			err = loc.Type(s, 0)
-		case hasType:
-			err = typer.Type(s, 0)
+			err = loc.Type(string(ch), 0)
 		default:
 			err = ErrNoTyping
 		}

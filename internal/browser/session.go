@@ -1416,7 +1416,7 @@ type typOpts struct {
 func (s *Session) typ(target dom.Target, selector, value, label string, o typOpts) bool {
 	s.checkControl()
 	if o.delay == 0 {
-		o.delay = 65
+		o.delay = 80
 	}
 	if o.mode == "" {
 		o.mode = "text"

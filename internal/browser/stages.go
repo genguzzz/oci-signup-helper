@@ -317,11 +317,13 @@ func (s *Session) selectCountry(page dom.Page, country string, attempts int) boo
 			must(s.human.ClickLocator(page, ctrl, clickOpts(10_000)))
 			options := page.Locator(SelReactSelectOption)
 			must(options.First().WaitForVisible(8_000))
+			// Type to filter the ~250 entries, as a person would, instead of wheeling through them.
+			must(s.human.TypeText(page, nil, country, human.TypeOpts{BaseDelayMs: 80}))
+			s.wait(700)
 			opt := options.FilterExactText(country).First()
 			if dom.Count(opt) == 0 {
 				panic(fmt.Errorf("no option named '%s' among %d options", country, dom.Count(options)))
 			}
-			// Wheel through the open menu to the option, as a person would.
 			s.human.ScrollIntoViewWithin(page, opt, page.Locator(selCountryMenu).First())
 			must(s.human.ClickLocator(page, opt, human.ClickOpts{Timeout: 8_000, NoScroll: true}))
 			s.wait(600)
