@@ -327,12 +327,15 @@ func TestMultiSessionConcurrentProxiesFocusAndCapacity(t *testing.T) {
 	if err != nil || focused.TaskID != "taskA" || m.ActiveTaskID() != "taskA" || m.Snapshot("").TaskID != "taskA" {
 		t.Fatal("focus failed")
 	}
-	sawFront := false
-	for _, a := range pages["socks5://127.0.0.1:10808"].ActionsOf() {
-		if a.Kind == "bring_to_front" {
-			sawFront = true
+	// Focus raises the window asynchronously.
+	sawFront := waitFor(t, 5*time.Second, func() bool {
+		for _, a := range pages["socks5://127.0.0.1:10808"].ActionsOf() {
+			if a.Kind == "bring_to_front" {
+				return true
+			}
 		}
-	}
+		return false
+	})
 	if !sawFront {
 		t.Fatal("bring_to_front not called")
 	}

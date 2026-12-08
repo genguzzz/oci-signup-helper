@@ -184,6 +184,31 @@ function isTaskActive(task: TaskItem): boolean {
   return isActiveSessionStatus(effectiveStatus(task))
 }
 
+// Start request in flight (before the server answers).
+const startRequestId = ref('')
+// Runs still "starting" after LAUNCH_SLOW_MS: stop the spinner and let the live view open anyway.
+// Keyed by run id, so a later start of the same task gets its spinner again.
+const LAUNCH_SLOW_MS = 45_000
+const slowRunIds = ref(new Set<string>())
+
+function currentRunId(task: TaskItem): string {
+  return getSessionForTask(task.id)?.run_id || task.last_run_id || ''
+}
+
+/**
+ * The live view is usable once the session leaves "starting": it acquires the display, launches
+ * the browser and opens the page, then the first stage switches it to "running". Until then the
+ * row shows a spinner instead of the view button.
+ */
+function isLaunching(task: TaskItem): boolean {
+  if (startRequestId.value === task.id) return true
+  return effectiveStatus(task) === 'starting' && !slowRunIds.value.has(currentRunId(task))
+}
+
+function launchTooltip(task: TaskItem): string {
+  return getSessionForTask(task.id)?.detail || '启动中…'
+}
+
 const counts = computed(() => {
   const all = dimFilteredTasks.value
   return {
@@ -310,22 +335,30 @@ function openHistory(task: TaskItem) {
   historyOpen.value = true
 }
 
-async function openLive(task: TaskItem) {
-  selectedTaskId.value = task.id
-  await focusBrowserSession(task.id)
+function openLive(task: TaskItem) {
+  // Navigate right away; focusing (raising the window) happens in the background.
+  void focusBrowserSession(task.id)
   router.push('/live')
 }
 
 async function handleStart(task: TaskItem) {
+  startRequestId.value = task.id
   try {
     const res = await tasksApi.start(task.id)
     if (res.state) applyStatePatch(res.state)
     selectedTaskId.value = task.id
-    await focusBrowserSession(task.id)
-    message.success(`已启动：${task.name}`)
-    router.push('/live')
+    message.success(`已启动：${task.name}，浏览器就绪后可查看`)
+    const runId = currentRunId(task)
+    setTimeout(() => {
+      const t = state.tasks.find((x) => x.id === task.id)
+      if (!t || effectiveStatus(t) !== 'starting' || currentRunId(t) !== runId) return
+      slowRunIds.value.add(runId)
+      message.warning(`${task.name} 浏览器启动较慢，可先打开实时画面查看`)
+    }, LAUNCH_SLOW_MS)
   } catch (err) {
     message.error(err instanceof Error ? err.message : '启动失败')
+  } finally {
+    startRequestId.value = ''
   }
 }
 
@@ -632,8 +665,18 @@ function handleRowMenu(key: string, task: TaskItem) {
 
         <!-- Right side: ONLY 2 visible buttons + overflow -->
         <div class="task-actions">
+          <NTooltip v-if="isLaunching(task)" trigger="hover">
+            <template #trigger>
+              <!-- span keeps the tooltip working on a disabled button -->
+              <span>
+                <NButton size="small" type="info" secondary loading disabled>启动中</NButton>
+              </span>
+            </template>
+            {{ launchTooltip(task) }}
+          </NTooltip>
+
           <NButton
-            v-if="isTaskActive(task)"
+            v-else-if="isTaskActive(task)"
             size="small"
             type="info"
             secondary
