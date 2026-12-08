@@ -1196,7 +1196,29 @@ func yamlSafeLoad(text string) (any, error) {
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
 		return nil, err
 	}
-	return yamlValue(&doc, 0)
+	d := &yamlDecoder{memo: map[*yaml.Node]yamlMemo{}}
+	v, _, err := d.value(&doc, 0)
+	return v, err
+}
+
+// maxYAMLWeight caps the decoded document's size counted as if every alias were expanded (one
+// unit per node). yaml.v3's alias-ratio guard does not apply when decoding into yaml.Node, so
+// without this cap a "billion laughs" document would be expanded (or, with sharing, walked by
+// later stages) exponentially.
+const maxYAMLWeight = 4_000_000
+
+var errYAMLTooLarge = errors.New("YAML document too large after alias expansion")
+
+type yamlMemo struct {
+	v      any
+	weight int
+}
+
+// yamlDecoder builds each anchored node once and shares the value between its aliases, as
+// PyYAML does. weight counts nodes as if aliases were expanded.
+type yamlDecoder struct {
+	memo   map[*yaml.Node]yamlMemo
+	weight int
 }
 
 var yaml11Bools = map[string]bool{
@@ -1204,48 +1226,89 @@ var yaml11Bools = map[string]bool{
 	"no": false, "No": false, "NO": false, "off": false, "Off": false, "OFF": false,
 }
 
-func yamlValue(n *yaml.Node, depth int) (any, error) {
+// value decodes n and returns its value and expanded weight.
+func (d *yamlDecoder) value(n *yaml.Node, depth int) (any, int, error) {
 	if depth > 200 {
-		return nil, errors.New("YAML nesting too deep")
+		return nil, 0, errors.New("YAML nesting too deep")
+	}
+	if n.Kind == yaml.AliasNode {
+		m, ok := d.memo[n.Alias]
+		if !ok {
+			v, w, err := d.value(n.Alias, depth+1)
+			if err != nil {
+				return nil, 0, err
+			}
+			m = yamlMemo{v, w}
+		}
+		d.weight += m.weight
+		if d.weight > maxYAMLWeight {
+			return nil, 0, errYAMLTooLarge
+		}
+		return m.v, m.weight, nil
+	}
+	if m, ok := d.memo[n]; ok {
+		return m.v, m.weight, nil
+	}
+	d.weight++
+	if d.weight > maxYAMLWeight {
+		return nil, 0, errYAMLTooLarge
+	}
+	v, w, err := d.build(n, depth)
+	if err != nil {
+		return nil, 0, err
+	}
+	w++
+	if n.Anchor != "" {
+		d.memo[n] = yamlMemo{v, w}
+	}
+	return v, w, nil
+}
+
+// build decodes a non-alias node; the returned weight is that of its children.
+func (d *yamlDecoder) build(n *yaml.Node, depth int) (any, int, error) {
+	weight := 0
+	child := func(c *yaml.Node) (any, error) {
+		v, w, err := d.value(c, depth+1)
+		weight += w
+		return v, err
 	}
 	switch n.Kind {
 	case yaml.DocumentNode:
 		if len(n.Content) == 0 {
-			return nil, nil
+			return nil, 0, nil
 		}
-		return yamlValue(n.Content[0], depth+1)
-	case yaml.AliasNode:
-		return yamlValue(n.Alias, depth+1)
+		v, err := child(n.Content[0])
+		return v, weight, err
 	case yaml.ScalarNode:
 		if n.Style == 0 && n.ShortTag() == "!!str" {
 			if b, ok := yaml11Bools[n.Value]; ok {
-				return b, nil
+				return b, 0, nil
 			}
 		}
 		var v any
 		if err := n.Decode(&v); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		return v, nil
+		return v, 0, nil
 	case yaml.SequenceNode:
 		out := make([]any, 0, len(n.Content))
 		for _, c := range n.Content {
-			v, err := yamlValue(c, depth+1)
+			v, err := child(c)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			out = append(out, v)
 		}
-		return out, nil
+		return out, weight, nil
 	case yaml.MappingNode:
 		out := map[string]any{}
 		merged := map[string]any{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, vn := n.Content[i], n.Content[i+1]
 			if k.Kind == yaml.ScalarNode && k.ShortTag() == "!!merge" {
-				v, err := yamlValue(vn, depth+1)
+				v, err := child(vn)
 				if err != nil {
-					return nil, err
+					return nil, 0, err
 				}
 				var srcs []any
 				if list, ok := v.([]any); ok {
@@ -1263,13 +1326,13 @@ func yamlValue(n *yaml.Node, depth int) (any, error) {
 				}
 				continue
 			}
-			kv, err := yamlValue(k, depth+1)
+			kv, err := child(k)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
-			v, err := yamlValue(vn, depth+1)
+			v, err := child(vn)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			out[pyStr(kv)] = v
 		}
@@ -1278,9 +1341,9 @@ func yamlValue(n *yaml.Node, depth int) (any, error) {
 				out[mk] = mv
 			}
 		}
-		return out, nil
+		return out, weight, nil
 	}
-	return nil, nil
+	return nil, 0, nil
 }
 
 // sortedSet is sorted(set(items)).

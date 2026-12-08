@@ -10,17 +10,13 @@
 // after the subscription is refreshed. Nodes are de-duplicated by NodeKey across all sources: a
 // server imported twice is kept once.
 //
-// Node credentials live in the encrypted store; the generated sing-box config is written mode
-// 0600 under the runtime directory and removed on shutdown.
+// Node credentials live in the encrypted store; sing-box is embedded and its config is built in
+// memory only (see SingBoxRunner).
 //
 // Construction (Python: ProxyPool(store, runner, port_base=..., fetcher=..., prober=...,
 // on_change=..., on_alert=...)):
 //
-//	var runner proxypool.Runner // nil when no sing-box binary was found
-//	if bin := proxypool.ResolveSingboxBinary(cfg.SingboxBin, cfg.DataDir); bin != "" {
-//		runner = proxypool.NewSingBoxRunner() // embedded sing-box
-//	}
-//	pool, err := proxypool.NewProxyPool(st, runner, proxypool.Options{
+//	pool, err := proxypool.NewProxyPool(st, proxypool.NewSingBoxRunner(), proxypool.Options{
 //		PortBase: cfg.SingboxPortBase,
 //		OnChange: func() { ... },
 //		OnAlert:  func(title, body string) { ... },
@@ -203,17 +199,16 @@ type ProxyPool struct {
 	nodes      *ordered
 	testing    bool
 	applyError string
+	configGen  uint64 // bumped each time Apply builds a config (under mu)
+
+	applyMu sync.Mutex // serializes runner.Apply so a stale config never lands last
 
 	autoMu   sync.Mutex
 	autoStop chan struct{}
 }
 
-// NewProxyPool loads the pool from the store. runner may be nil (no sing-box binary); a typed
-// nil *SingBoxRunner is treated as nil too.
+// NewProxyPool loads the pool from the store. runner may be nil (tests without sing-box).
 func NewProxyPool(st *store.Store, runner Runner, opts Options) (*ProxyPool, error) {
-	if r, ok := runner.(*SingBoxRunner); ok && r == nil {
-		runner = nil
-	}
 	p := &ProxyPool{
 		store:    st,
 		runner:   runner,
@@ -334,6 +329,26 @@ func NodeURL(node map[string]any) string {
 	return fmt.Sprintf("http://127.0.0.1:%d", nodePort(node))
 }
 
+// copyValue deep-copies maps and slices so a view handed out (and JSON-encoded outside p.mu)
+// never shares a map with the pool.
+func copyValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = copyValue(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = copyValue(e)
+		}
+		return out
+	}
+	return v
+}
+
 func (p *ProxyPool) nodeViewLocked(node map[string]any) map[string]any {
 	ob, _ := asMap(node["outbound"])
 	tlsOn := false
@@ -361,7 +376,7 @@ func (p *ProxyPool) nodeViewLocked(node map[string]any) map[string]any {
 		"enabled":     enabled(node),
 		"source_id":   getOr(node, "source_id", ""),
 		"source_name": sourceName,
-		"test":        node["test"],
+		"test":        copyValue(node["test"]),
 		"created_at":  getOr(node, "created_at", ""),
 	}
 }
@@ -387,8 +402,8 @@ func (p *ProxyPool) subViewLocked(sub map[string]any) map[string]any {
 		"node_count":        count,
 		"updated_at":        getOr(sub, "updated_at", ""),
 		"last_error":        getOr(sub, "last_error", ""),
-		"last_result":       sub["last_result"],
-		"userinfo":          userinfo,
+		"last_result":       copyValue(sub["last_result"]),
+		"userinfo":          copyValue(userinfo),
 		"created_at":        getOr(sub, "created_at", ""),
 	}
 }
@@ -618,9 +633,21 @@ func (p *ProxyPool) Apply() string {
 	}
 	var config map[string]any
 	if len(nodes) > 0 {
-		config = BuildSingboxConfig(nodes, p.runner.LogPath())
+		config = BuildSingboxConfig(nodes)
 	}
+	p.configGen++
+	gen := p.configGen
 	p.mu.Unlock()
+
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
+	p.mu.Lock()
+	stale, current := gen != p.configGen, p.applyError
+	p.mu.Unlock()
+	if stale {
+		// A concurrent Apply built a newer config and will apply it; this one is outdated.
+		return current
+	}
 	err := p.runner.Apply(config)
 	p.mu.Lock()
 	p.applyError = err
@@ -646,6 +673,17 @@ func (ir *idleReader) Read(b []byte) (int, error) {
 	ir.timer.Reset(SubFetchTimeout * time.Second)
 	return n, err
 }
+
+// subClient is shared by every subscription fetch: a transport per call would leave its idle
+// keep-alive connections (and their goroutines) behind. The proxy comes from the environment,
+// which is fixed for the process.
+var subClient = &http.Client{Transport: &http.Transport{
+	Proxy:               http.ProxyFromEnvironment,
+	DisableCompression:  true,
+	ForceAttemptHTTP2:   true,
+	MaxIdleConnsPerHost: 2,
+	IdleConnTimeout:     90 * time.Second,
+}}
 
 // HTTPFetch is the default Fetcher (urllib with a 25 s socket timeout, 5 MB cap).
 func HTTPFetch(rawURL string) (string, map[string]string, error) {
@@ -676,12 +714,7 @@ func HTTPFetch(rawURL string) (string, map[string]string, error) {
 	}
 	req.Header.Set("User-Agent", SubUserAgent)
 	req.Header.Set("Accept", "*/*")
-	client := &http.Client{Transport: &http.Transport{
-		Proxy:              http.ProxyFromEnvironment,
-		DisableCompression: true,
-		ForceAttemptHTTP2:  true,
-	}}
-	resp, err := client.Do(req)
+	resp, err := subClient.Do(req)
 	if err != nil {
 		return "", nil, fail(err)
 	}
@@ -921,7 +954,7 @@ func (p *ProxyPool) RefreshSubscription(sid string) (map[string]any, error) {
 	if s, ok := p.subs.get(sid); ok {
 		s["last_error"] = ""
 		s["updated_at"] = nowISO()
-		s["last_result"] = result // same map: apply_error below shows up in memory, as in Python
+		s["last_result"] = copyValue(result)
 		info := map[string]any{}
 		for k, v := range ParseUserinfoHeader(headers["subscription-userinfo"]) {
 			info[k] = v
@@ -934,8 +967,13 @@ func (p *ProxyPool) RefreshSubscription(sid string) (map[string]any, error) {
 		return nil, serr
 	}
 	applyErr := p.commit()
-	p.mu.Lock()
 	result["apply_error"] = applyErr
+	// The stored last_result gains apply_error in memory only (as in Python, where the saved
+	// copy predates the apply). Store a fresh map: views may be encoding the previous one.
+	p.mu.Lock()
+	if s, ok := p.subs.get(sid); ok {
+		s["last_result"] = copyValue(result)
+	}
 	p.mu.Unlock()
 	return result, nil
 }

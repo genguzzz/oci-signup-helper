@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -35,17 +33,8 @@ var ProbeEndpoints = []probeEndpoint{
 		{"country", "country_code"}, {"org", "organization"}, {"timezone", "timezone"}}},
 }
 
-// pyCmdRepr is str(list_of_args) as Python prints a command in TimeoutExpired.
-func pyCmdRepr(args []string) string {
-	parts := make([]string, len(args))
-	for i, a := range args {
-		parts[i] = pyQuoteRepr(a)
-	}
-	return "[" + strings.Join(parts, ", ") + "]"
-}
-
-// runCapture is subprocess.run(cmd, capture_output=True, text=True, timeout=...). err is set
-// only when Python would raise (start failure or timeout); a non-zero exit is reported in code.
+// runCapture runs args with a timeout and captures its output. err is set when the command
+// cannot start or times out; a non-zero exit is reported in code.
 func runCapture(args []string, timeout time.Duration) (stdout, stderr string, code int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -55,35 +44,16 @@ func runCapture(args []string, timeout time.Duration) (stdout, stderr string, co
 	runErr := cmd.Run()
 	stdout, stderr = decodeUTF8Replace(so.Bytes()), decodeUTF8Replace(se.Bytes())
 	if ctx.Err() == context.DeadlineExceeded {
-		return stdout, stderr, -1, fmt.Errorf("Command '%s' timed out after %s seconds", pyCmdRepr(args), pyFloatOrInt(timeout))
+		return stdout, stderr, -1, fmt.Errorf("%s timed out after %s", args[0], timeout)
 	}
 	if runErr != nil {
 		var ee *exec.ExitError
 		if errors.As(runErr, &ee) {
-			return stdout, stderr, exitCode(ee.ProcessState), nil
+			return stdout, stderr, ee.ExitCode(), nil
 		}
-		// TODO(port): Python prints "[Errno 2] No such file or directory: '<cmd>'" here.
 		return stdout, stderr, -1, runErr
 	}
 	return stdout, stderr, 0, nil
-}
-
-func pyFloatOrInt(d time.Duration) string {
-	if d%time.Second == 0 {
-		return fmt.Sprint(int(d / time.Second))
-	}
-	return pyFloatRepr(d.Seconds())
-}
-
-// exitCode is Popen.returncode: negative signal number when killed by a signal.
-func exitCode(ps *os.ProcessState) int {
-	if ps == nil {
-		return -1
-	}
-	if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return -int(ws.Signal())
-	}
-	return ps.ExitCode()
 }
 
 func probeOnce(url, endpoint string, timeout int) (map[string]any, int, string) {
@@ -150,11 +120,11 @@ func ProbeProxy(url string, timeout int) map[string]any {
 	return map[string]any{"ok": false, "url": url, "latency_ms": latencyMS, "error": errText}
 }
 
-// ---------------------------------------------------------------------------- sing-box process
+// ---------------------------------------------------------------------------- sing-box config
 
 // BuildSingboxConfig generates the sing-box config: one loopback "mixed" inbound per node, routed
 // to that node's outbound. Each node needs "id", "local_port" and "outbound".
-func BuildSingboxConfig(nodes []map[string]any, logPath string) map[string]any {
+func BuildSingboxConfig(nodes []map[string]any) map[string]any {
 	inbounds := []any{}
 	outbounds := []any{}
 	rules := []any{}
@@ -178,12 +148,8 @@ func BuildSingboxConfig(nodes []map[string]any, logPath string) map[string]any {
 		rules = append(rules, map[string]any{"inbound": []any{"in-" + nid}, "action": "route", "outbound": "out-" + nid})
 	}
 	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
-	logCfg := map[string]any{"level": "warn", "timestamp": true}
-	if logPath != "" {
-		logCfg["output"] = logPath
-	}
 	return map[string]any{
-		"log": logCfg,
+		"log": map[string]any{"level": "warn", "timestamp": true},
 		"dns": map[string]any{
 			"servers": []any{map[string]any{"type": "local", "tag": "local"}},
 			"final":   "local",
@@ -197,7 +163,6 @@ func BuildSingboxConfig(nodes []map[string]any, logPath string) map[string]any {
 // Runner is what ProxyPool needs from a sing-box runner (the embedded SingBoxRunner, or a fake in tests).
 type Runner interface {
 	Available() bool
-	LogPath() string
 	Status() map[string]any
 	// Apply starts, restarts or stops sing-box for config (nil = no nodes); returns an error text or "".
 	Apply(config map[string]any) string

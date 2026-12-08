@@ -93,7 +93,6 @@ type Config struct {
 	RuntimeDir            string
 	OperatorIdleMinutes   int
 	ProxyPresetsRaw       string
-	SingboxBin            string
 	SingboxPortBase       int
 }
 
@@ -560,7 +559,6 @@ func Load(env Env) (*Config, error) {
 		CaptchaModel: model, CaptchaAPIProxy: captchaProxy, CaptchaMaxRounds: rounds,
 		CaptchaSolveEnabled: solve, AllowNonLocal: allowNonLocal,
 		ProxyPresetsRaw: strings.TrimSpace(env.get("SELFHOST_PROXY_PRESETS")),
-		SingboxBin:      strings.TrimSpace(env.get("SELFHOST_SINGBOX_BIN")),
 		SingboxPortBase: sbBase,
 	}, nil
 }

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,11 +71,9 @@ func (f *fakeFetcher) fetch(url string) (string, map[string]string, error) {
 type fakeRunner struct {
 	applied []map[string]any
 	running bool
-	log     string
 }
 
 func (r *fakeRunner) Available() bool { return true }
-func (r *fakeRunner) LogPath() string { return r.log }
 func (r *fakeRunner) Status() map[string]any {
 	return map[string]any{"available": true, "running": r.running, "version": "1.14.8", "error": ""}
 }
@@ -82,7 +81,7 @@ func (r *fakeRunner) Apply(cfg map[string]any) string { r.applied = append(r.app
 func (r *fakeRunner) Shutdown()                       {}
 
 func newRunner(t *testing.T) *fakeRunner {
-	return &fakeRunner{running: true, log: filepath.Join(t.TempDir(), "sing-box.log")}
+	return &fakeRunner{running: true}
 }
 
 func newPool(t *testing.T, st *store.Store, runner Runner, opts Options) *ProxyPool {
@@ -403,7 +402,7 @@ func TestBuildSingboxConfigForTwoNodes(t *testing.T) {
 		{"id": "n1", "local_port": 27001, "outbound": map[string]any{"type": "socks", "server": "1.1.1.1", "server_port": 1080}},
 		{"id": "n2", "local_port": 27002, "outbound": map[string]any{"type": "http", "server": "2.2.2.2", "server_port": 8080}},
 	}
-	raw, _ := json.Marshal(BuildSingboxConfig(nodes, ""))
+	raw, _ := json.Marshal(BuildSingboxConfig(nodes))
 	var cfg map[string]any
 	_ = json.Unmarshal(raw, &cfg)
 	inbounds := cfg["inbounds"].([]any)
@@ -443,5 +442,54 @@ func TestMaskURL(t *testing.T) {
 	m := MaskURL("https://sub.example.com/api/v1/client/subscribe?token=SECRET")
 	if !strings.Contains(m, "sub.example.com") || strings.Contains(m, "SECRET") {
 		t.Fatal(m)
+	}
+}
+
+// blockingRunner blocks its first Apply until release is closed.
+type blockingRunner struct {
+	fakeRunner
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r *blockingRunner) Apply(cfg map[string]any) string {
+	r.mu.Lock()
+	first := len(r.applied) == 0
+	r.applied = append(r.applied, cfg)
+	r.mu.Unlock()
+	if first {
+		close(r.entered)
+		<-r.release
+	}
+	return ""
+}
+
+// Concurrent Applies never land an outdated config last: one built before a newer one is
+// skipped once the newer exists.
+func TestConcurrentApplySkipsStaleConfig(t *testing.T) {
+	r := &blockingRunner{entered: make(chan struct{}), release: make(chan struct{})}
+	p := newPool(t, makeStore(t), r, Options{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); p.Apply() }()
+	<-r.entered
+	for range 2 {
+		wg.Add(1)
+		go func() { defer wg.Done(); p.Apply() }()
+	}
+	for {
+		p.mu.Lock()
+		gen := p.configGen
+		p.mu.Unlock()
+		if gen == 3 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(r.release)
+	wg.Wait()
+	if len(r.applied) != 2 {
+		t.Fatalf("applied %d configs, want 2 (the stale one skipped)", len(r.applied))
 	}
 }
