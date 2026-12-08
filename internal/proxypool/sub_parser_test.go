@@ -4,9 +4,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testUUID = "11111111-1111-4111-8111-111111111111"
@@ -306,6 +308,40 @@ proxies:
 	}
 	if result.Nodes[0].Outbound["tls"].(map[string]any)["insecure"] != true {
 		t.Fatalf("tls = %#v", result.Nodes[0].Outbound["tls"])
+	}
+}
+
+func TestClashYAMLBillionLaughs(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("a0: &a0 [lol, lol, lol, lol, lol, lol, lol, lol, lol, lol]\n")
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [", i, i)
+		for j := 0; j < 10; j++ {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "*a%d", i-1)
+		}
+		b.WriteString("]\n")
+	}
+	b.WriteString("proxies:\n  - {name: x, type: trojan, server: x.example.com, port: 443, password: *a12}\n")
+	done := make(chan error, 1)
+	go func() {
+		_, err := ParseSubscription(b.String())
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var pe *ParseError
+		if !errors.As(err, &pe) {
+			t.Fatalf("err = %v, want a parse error", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("billion-laughs YAML was not rejected in time")
+	}
+	// Shared anchors are built once and stay within the budget.
+	if _, err := yamlSafeLoad("a: &a [1, 2]\nb: [*a, *a, *a]\n"); err != nil {
+		t.Fatal(err)
 	}
 }
 
