@@ -12,12 +12,12 @@
 
 ## Verification Checklist
 
-- [ ] Python compile, lint & tests pass (`python3 -m compileall -q backend tools tests scripts && ruff check && python3 -m pytest -v`)
+- [ ] Go vet & tests pass with the release build tags (`make vet test`)
 - [ ] Security invariants gate passes (`python3 scripts/security_gate.py`)
 - [ ] Frontend compiles & passes tests (`cd web && npm run build && npm test`)
-- [ ] Added or updated unit / security regression tests for changed behavior
+- [ ] Added or updated Go (`*_test.go`) / Vitest tests for changed behavior
 - [ ] No secrets, private domains, internal IPs, or personal data included in code, logs, or screenshots
-- [ ] Zero `.evaluate()` / JS injection introduced in `browser_engine.py` or `captcha_solver.py`
+- [ ] No `Evaluate` / `AddInitScript` / `ExposeFunction` (page JS) introduced in `internal/browser` or `internal/captcha`
 
 ## Security Impact
 

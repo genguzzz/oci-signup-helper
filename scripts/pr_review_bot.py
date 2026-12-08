@@ -22,34 +22,37 @@ CONVENTIONAL_TITLE_RE = re.compile(
 )
 
 SECURITY_CRITICAL_PATHS = (
-    "backend/server.py",
-    "backend/store.py",
-    "backend/cards.py",
-    "backend/resources.py",
-    "backend/live_debugger.py",
-    "backend/config.py",
-    "backend/privacy.py",
+    "internal/server/",
+    "internal/store/",
+    "internal/cards/",
+    "internal/resources/",
+    "internal/config/",
+    "internal/privacy/",
+    "internal/browser/debug",
+    "internal/browser/dom/debugeval/",
+    "internal/browser/ssrf.go",
     "Dockerfile",
     "deploy/docker-entrypoint.sh",
     ".github/workflows/",
 )
 
 BLOCKING_ADDED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("Arbitrary Python execution (`exec`/`eval`)", re.compile(r"\b(?:exec|eval)\s*\(")),
-    ("Shell command injection risk (`shell=True`)", re.compile(r"\bshell\s*=\s*True\b")),
-    ("Unsafe deserialization (`pickle.load/loads`)", re.compile(r"\bpickle\.loads?\s*\(")),
-    ("TLS verification bypass (`verify=False`)", re.compile(r"\bverify\s*=\s*False\b")),
+    ("Shell command injection risk (`sh -c`)", re.compile(r"exec\.Command(?:Context)?\([^)]*\"(?:/bin/)?(?:ba)?sh\"\s*,\s*\"-c\"")),
+    ("TLS verification bypass (`InsecureSkipVerify: true`)", re.compile(r"InsecureSkipVerify\s*:\s*true")),
     ("Vue raw HTML injection (`v-html`)", re.compile(r"\bv-html\b")),
     ("Private key material in diff", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
     ("Potential API/PAT token in diff", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16})\b")),
 ]
 
 BLOCKING_SCAN_IGNORE = {
-    "tests/test_security.py",
     "scripts/security_gate.py",
     "scripts/pr_review_bot.py",
-    "backend/privacy.py",
 }
+
+# Browser automation packages that must not run page JavaScript (mirrors security_gate.py).
+ZERO_EVAL_PREFIXES = ("internal/browser/", "internal/captcha/")
+ZERO_EVAL_ALLOWLIST = ("internal/browser/dom/debugeval/",)
+BANNED_AUTOMATION_CALLS = re.compile(r"\b(Evaluate|EvaluateHandle|AddInitScript|ExposeFunction|AddScriptTag|EvalOnSelector(?:All)?)\(")
 
 
 def _git(*args: str) -> str:
@@ -59,14 +62,16 @@ def _git(*args: str) -> str:
 def _classify(files: list[str]) -> list[str]:
     areas: list[str] = []
     checks = [
-        ("Auth / HTTP / Proxy", lambda f: f in ("backend/server.py", "backend/config.py")),
-        ("Vault / Crypto / Privacy", lambda f: f in ("backend/store.py", "backend/cards.py", "backend/resources.py", "backend/privacy.py")),
-        ("Browser Automation / Captcha", lambda f: f in ("backend/browser_engine.py", "backend/browser_manager.py", "backend/captcha_solver.py", "backend/captcha_agent.py", "backend/live_debugger.py")),
-        ("Engine / Scheduler / Mail", lambda f: f in ("backend/engine.py", "backend/scheduler.py", "backend/mail_locator.py")),
+        ("Auth / HTTP / Config", lambda f: f.startswith(("internal/server/", "internal/config/", "internal/webui/", "cmd/"))),
+        ("Vault / Crypto / Privacy", lambda f: f.startswith(("internal/store/", "internal/cards/", "internal/resources/", "internal/privacy/"))),
+        ("Browser Automation / Captcha", lambda f: f.startswith(("internal/browser/", "internal/captcha/"))),
+        ("Engine / Scheduler / Notify", lambda f: f.startswith(("internal/engine/", "internal/scheduler/", "internal/notify/", "internal/telegram/"))),
+        ("Proxy Pool / sing-box", lambda f: f.startswith("internal/proxypool/")),
+        ("Go Modules", lambda f: f in ("go.mod", "go.sum")),
         ("Frontend SPA (Vue/TS)", lambda f: f.startswith("web/")),
         ("Docker / Deploy", lambda f: f == "Dockerfile" or f.startswith("deploy/") or f.startswith("docker-compose")),
         ("CI / Security Gates", lambda f: f.startswith(".github/") or f.startswith(".githooks/") or f.startswith("scripts/")),
-        ("Tests", lambda f: f.startswith("tests/") or f.endswith(".test.ts")),
+        ("Tests", lambda f: f.endswith(("_test.go", ".test.ts")) or "/testdata/" in f),
         ("Docs / Governance", lambda f: f.endswith(".md") or f == "LICENSE"),
     ]
     for label, pred in checks:
@@ -103,15 +108,17 @@ def _scan_added_lines(base: str, head: str) -> list[str]:
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
-        if cur_file in BLOCKING_SCAN_IGNORE or cur_file.startswith("tests/"):
+        if cur_file in BLOCKING_SCAN_IGNORE or cur_file.endswith("_test.go"):
             continue
         added_text = line[1:]
-        if cur_file in ("backend/browser_engine.py", "backend/captcha_solver.py"):
-            for banned in (".evaluate(", ".evaluate_handle(", ".add_init_script(", ".add_script_tag("):
-                if banned in added_text and not added_text.strip().startswith("#"):
-                    findings.append(f"`{cur_file}` introduces prohibited automation JS call `{banned}`")
+        if added_text.strip().startswith(("//", "#")):
+            continue
+        if cur_file.endswith(".go") and cur_file.startswith(ZERO_EVAL_PREFIXES) and not cur_file.startswith(ZERO_EVAL_ALLOWLIST):
+            m = BANNED_AUTOMATION_CALLS.search(added_text)
+            if m:
+                findings.append(f"`{cur_file}` introduces prohibited automation JS call `{m.group(1)}(`")
         for label, pat in BLOCKING_ADDED_PATTERNS:
-            if pat.search(added_text) and not added_text.strip().startswith("#"):
+            if pat.search(added_text):
                 findings.append(f"`{cur_file}`: {label}")
     # Deduplicate preserving order
     return list(dict.fromkeys(findings))
@@ -142,10 +149,13 @@ def main() -> int:
             + ", ".join(f"`{f}`" for f in touched_critical[:8])
         )
 
-    touched_src = [f for f in files if f.startswith("backend/") or f.startswith("web/src/")]
-    touched_tests = [f for f in files if f.startswith("tests/") or f.endswith(".test.ts")]
+    touched_src = [
+        f for f in files
+        if (f.endswith(".go") and not f.endswith("_test.go")) or (f.startswith("web/src/") and not f.endswith(".test.ts"))
+    ]
+    touched_tests = [f for f in files if f.endswith(("_test.go", ".test.ts"))]
     if touched_src and not touched_tests:
-        warnings.append("Source files changed without corresponding unit/security test updates (`tests/` or `*.test.ts`).")
+        warnings.append("Source files changed without corresponding test updates (`*_test.go` or `*.test.ts`).")
 
     if added + deleted > 800:
         warnings.append(f"Large diff (`+{added} / -{deleted}` lines across {len(files)} files). Consider splitting into smaller PRs.")
@@ -200,8 +210,8 @@ def main() -> int:
 
     md_lines.extend([
         "### 📋 Merge Gate Checklist",
-        "- [ ] **Compile & Test Gate** (`ci-gate`): Python `compileall` + `ruff` + `pytest`, Vue `vue-tsc` + `vite build` + `vitest`, Docker build",
-        "- [ ] **Security Gate** (`security-gate`): `bandit` SAST, `gitleaks`, `pip-audit`, `npm audit`, Trivy, `security_gate.py`",
+        "- [ ] **Compile & Test Gate** (`ci-gate`): `go vet` + `go test` (release build tags), Vue `vue-tsc` + `vite build` + `vitest`",
+        "- [ ] **Security Gate** (`security-gate`): `security_gate.py`, `gosec`, `govulncheck`, `gitleaks`, `npm audit`, Trivy",
         "- [ ] **CodeQL** (`codeql`): zero new security alerts",
     ])
 
