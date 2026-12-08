@@ -3,12 +3,14 @@ package proxypool
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"regexp"
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/include"
@@ -22,8 +24,10 @@ import (
 // SingBoxRunner runs sing-box embedded as a library (Python's SingBoxRunner owned a child
 // process). The config is built and decoded in memory with sing-box's context-aware option
 // decoding; nothing is written to disk, so node credentials never touch the disk. Config
-// changes are validated by constructing a new instance first (what `sing-box check` does),
-// then the old instance is closed and the new one started on the same loopback ports.
+// changes are validated by constructing the new instance first (what `sing-box check` does),
+// then the old instance is closed and the new one started on the same loopback ports. When the
+// start fails (a port is still busy, say) the runner retries with backoff, at most
+// MaxRestartsInWindow times per RestartWindowSeconds, like Python's watchdog.
 //
 // Build with the tags in BuildTags (see GO_PORT.md) so Hysteria2/TUIC (with_quic) and
 // REALITY/uTLS fingerprints (with_utls) are available.
@@ -31,9 +35,12 @@ type SingBoxRunner struct {
 	mu        sync.Mutex
 	instance  *box.Box
 	cancel    context.CancelFunc
-	config    map[string]any // last applied config (memory only), for Restart
+	config    map[string]any // last applied config (memory only), for start retries
 	lastError string
 	startedAt string
+	gen       uint64      // bumped by Apply/Shutdown; a pending retry of an older gen is dropped
+	restarts  []time.Time // start retries within RestartWindowSeconds
+	retry     *time.Timer
 
 	logMu    sync.Mutex
 	logLines []string
@@ -116,7 +123,20 @@ func (r *SingBoxRunner) WriteMessage(level sblog.Level, message string) {
 }
 
 // build decodes config and constructs (but does not start) a sing-box instance.
-func (r *SingBoxRunner) build(config map[string]any) (*box.Box, context.CancelFunc, sblog.Level, error) {
+func (r *SingBoxRunner) build(config map[string]any) (instance *box.Box, cancel context.CancelFunc, level sblog.Level, err error) {
+	defer func() {
+		// A panic inside sing-box must not take the panel down.
+		if p := recover(); p != nil {
+			if cancel != nil {
+				cancel()
+			}
+			instance, cancel, err = nil, nil, fmt.Errorf("sing-box panicked: %v", p)
+		}
+	}()
+	return r.buildUnsafe(config)
+}
+
+func (r *SingBoxRunner) buildUnsafe(config map[string]any) (*box.Box, context.CancelFunc, sblog.Level, error) {
 	level := sblog.LevelWarn
 	cfg := make(map[string]any, len(config))
 	for k, v := range config {
@@ -169,60 +189,130 @@ func (r *SingBoxRunner) Check(config map[string]any) string {
 	if err != nil {
 		return clip600(privacy.RedactText(err.Error()))
 	}
-	_ = instance.Close()
+	closeBox(instance)
 	cancel()
 	return ""
 }
 
 // Apply starts, restarts or stops sing-box for config (nil = no nodes). Returns an error or "".
+// A config sing-box rejects keeps the running instance.
 func (r *SingBoxRunner) Apply(config map[string]any) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.gen++
+	r.stopRetryLocked()
+	r.restarts = nil
 	if config == nil {
 		r.config = nil
 		r.terminateLocked()
 		r.lastError = ""
 		return ""
 	}
-	if err := r.Check(config); err != "" {
-		r.lastError = err
-		lines := strings.Split(err, "\n")
+	instance, cancel, level, err := r.build(config)
+	if err != nil {
+		r.lastError = clip600(privacy.RedactText(err.Error()))
+		lines := strings.Split(r.lastError, "\n")
 		logWarning("sing-box rejected the generated config: %s", lines[len(lines)-1])
-		return err
+		return r.lastError
 	}
 	r.config = config
 	r.terminateLocked()
-	r.startLocked()
+	if !r.startLocked(instance, cancel, level) {
+		r.scheduleRetryLocked()
+	}
 	return r.lastError
 }
 
-func (r *SingBoxRunner) startLocked() {
-	instance, cancel, level, err := r.build(r.config)
-	if err != nil {
-		r.lastError = "cannot start sing-box: " + clip600(privacy.RedactText(err.Error()))
-		return
-	}
+// startLocked starts a built instance and makes it current; false when it failed to start.
+func (r *SingBoxRunner) startLocked(instance *box.Box, cancel context.CancelFunc, level sblog.Level) bool {
 	r.logMu.Lock()
 	r.logLevel = level
 	r.logMu.Unlock()
-	if err := instance.Start(); err != nil {
-		_ = instance.Close()
+	if err := startBox(instance); err != nil {
+		closeBox(instance)
 		cancel()
 		r.lastError = "sing-box failed to start: " + clip600(privacy.RedactText(err.Error()))
-		return
+		return false
 	}
 	r.instance, r.cancel = instance, cancel
 	r.startedAt = nowISO()
 	r.lastError = ""
+	return true
+}
+
+// startBox is instance.Start with a panic turned into an error.
+func startBox(instance *box.Box) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	return instance.Start()
+}
+
+func closeBox(instance *box.Box) {
+	defer func() {
+		if p := recover(); p != nil {
+			logWarning("sing-box close panicked: %v", p)
+		}
+	}()
+	if err := instance.Close(); err != nil {
+		logWarning("sing-box close: %s", privacy.RedactText(err.Error()))
+	}
+}
+
+// restartBackoff is the delay before the first start retry; it doubles per retry.
+var restartBackoff = 2 * time.Second
+
+// scheduleRetryLocked retries the start of r.config after a backoff, unless the retry budget of
+// the window is spent.
+func (r *SingBoxRunner) scheduleRetryLocked() {
+	now := time.Now()
+	kept := r.restarts[:0]
+	for _, t := range r.restarts {
+		if now.Sub(t) < RestartWindowSeconds*time.Second {
+			kept = append(kept, t)
+		}
+	}
+	r.restarts = kept
+	if len(r.restarts) >= MaxRestartsInWindow {
+		r.lastError = "sing-box keeps failing to start; automatic restart paused. " + r.lastError
+		logWarning("%s", r.lastError)
+		return
+	}
+	delay := min(restartBackoff<<len(r.restarts), time.Minute)
+	r.restarts = append(r.restarts, now)
+	logWarning("%s; retrying in %s", r.lastError, delay)
+	gen := r.gen
+	r.retry = time.AfterFunc(delay, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.gen != gen || r.config == nil || r.instance != nil {
+			return
+		}
+		r.retry = nil
+		instance, cancel, level, err := r.build(r.config)
+		if err != nil {
+			r.lastError = "cannot start sing-box: " + clip600(privacy.RedactText(err.Error()))
+		} else if r.startLocked(instance, cancel, level) {
+			return
+		}
+		r.scheduleRetryLocked()
+	})
+}
+
+func (r *SingBoxRunner) stopRetryLocked() {
+	if r.retry != nil {
+		r.retry.Stop()
+		r.retry = nil
+	}
 }
 
 func (r *SingBoxRunner) terminateLocked() {
 	if r.instance == nil {
 		return
 	}
-	if err := r.instance.Close(); err != nil {
-		logWarning("sing-box close: %s", privacy.RedactText(err.Error()))
-	}
+	closeBox(r.instance)
 	r.cancel()
 	r.instance, r.cancel = nil, nil
 }
@@ -238,22 +328,12 @@ func (r *SingBoxRunner) TailLog(lines int) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-// Restart rebuilds the instance from the last applied config.
-func (r *SingBoxRunner) Restart() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.config == nil {
-		return "no sing-box config yet"
-	}
-	r.terminateLocked()
-	r.startLocked()
-	return r.lastError
-}
-
 // Shutdown stops sing-box.
 func (r *SingBoxRunner) Shutdown() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.gen++
+	r.stopRetryLocked()
 	r.config = nil
 	r.terminateLocked()
 }
