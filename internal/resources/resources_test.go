@@ -3,10 +3,10 @@ package resources
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -225,8 +225,15 @@ func python(t *testing.T) (string, string) {
 	if exec.Command(py, "-c", "import cryptography").Run() != nil {
 		t.Skip("python cryptography not available")
 	}
-	_, file, _, _ := runtime.Caller(0)
-	return py, filepath.Join(filepath.Dir(file), "..", "..")
+	// The Python implementation was removed from this tree; OCI_PY_REPO names a checkout of it.
+	repo := os.Getenv("OCI_PY_REPO")
+	if repo == "" {
+		t.Skip("OCI_PY_REPO not set (checkout of the former Python implementation)")
+	}
+	if _, err := os.Stat(filepath.Join(repo, "backend", "resources.py")); err != nil {
+		t.Skipf("OCI_PY_REPO has no backend/resources.py: %v", err)
+	}
+	return py, repo
 }
 
 const pyPrelude = `
