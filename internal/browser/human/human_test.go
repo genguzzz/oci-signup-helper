@@ -103,6 +103,7 @@ func (boxedLoc) BoundingBox(float64) (*dom.Box, error) {
 	return &dom.Box{X: 300, Y: 400, Width: 160, Height: 40}, nil
 }
 func (l boxedLoc) Click(o dom.ClickOptions) error { *l.clicks = append(*l.clicks, o); return nil }
+func (boxedLoc) IsEnabled(float64) (bool, error)  { return true, nil }
 
 func TestHumanClickLocatorMovesMouseAlongPathAndClicksOffset(t *testing.T) {
 	var moves []Point
@@ -111,7 +112,8 @@ func TestHumanClickLocatorMovesMouseAlongPathAndClicksOffset(t *testing.T) {
 	if err := New(0).ClickLocator(page, boxedLoc{clicks: &clicks}, ClickOpts{Timeout: 5000}); err != nil {
 		t.Fatal(err)
 	}
-	if len(moves) < 5 || len(clicks) != 1 || clicks[0].Position == nil || !clicks[0].HasDelay {
+	// One press at the chosen point, without Playwright's hit-target retries (they re-scroll).
+	if len(moves) < 5 || len(clicks) != 1 || clicks[0].Position == nil || !clicks[0].HasDelay || !clicks[0].Force {
 		t.Fatal(len(moves), clicks)
 	}
 	pos := clicks[0].Position

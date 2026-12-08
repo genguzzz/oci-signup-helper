@@ -1,7 +1,6 @@
 package human
 
 import (
-	"errors"
 	"math"
 	"testing"
 
@@ -82,49 +81,36 @@ func TestScrollUsesThePagesOwnViewport(t *testing.T) {
 	}
 }
 
-type failingClickLoc struct {
+type disabledLoc struct {
 	domtest.ErrLocator
-	err    error
 	clicks *[]dom.ClickOptions
 }
 
-func (failingClickLoc) ScrollIntoViewIfNeeded(float64) error { return nil }
-func (failingClickLoc) BoundingBox(float64) (*dom.Box, error) {
-	return &dom.Box{X: 300, Y: 400, Width: 160, Height: 40}, nil
+func (disabledLoc) BoundingBox(float64) (*dom.Box, error) {
+	return &dom.Box{X: 300, Y: 300, Width: 160, Height: 40}, nil
 }
-func (l failingClickLoc) Click(o dom.ClickOptions) error {
-	*l.clicks = append(*l.clicks, o)
-	if len(*l.clicks) == 1 {
-		return l.err
+func (disabledLoc) IsEnabled(float64) (bool, error)  { return false, nil }
+func (l disabledLoc) Click(o dom.ClickOptions) error { *l.clicks = append(*l.clicks, o); return nil }
+
+func TestClickWaitsForEnabledBeforeTheForcedPress(t *testing.T) {
+	var moves []Point
+	var clicks []dom.ClickOptions
+	page := &movePage{FakePage: domtest.NewFakePage(""), mouse: moveMouse{&moves}}
+	err := New(0).ClickLocator(page, disabledLoc{clicks: &clicks}, ClickOpts{Timeout: 300, NoScroll: true})
+	if err == nil || len(clicks) != 0 {
+		t.Fatalf("clicked a disabled element: err=%v clicks=%d", err, len(clicks))
 	}
-	return nil
 }
 
-func TestPlainClickFallbackOnlyAfterATimeoutAndNeverForNoWaitAfter(t *testing.T) {
-	var moves []Point
-	page := &movePage{FakePage: domtest.NewFakePage(""), mouse: moveMouse{&moves}}
-	cases := []struct {
-		name      string
-		err       error
-		noWait    bool
-		wantCalls int
-		wantErr   bool
-	}{
-		{"timeout falls back", dom.ErrTimeout, false, 2, false},
-		{"other error does not", errors.New("element detached"), false, 1, true},
-		{"submit never retried", dom.ErrTimeout, true, 1, true},
-	}
-	for _, c := range cases {
-		var clicks []dom.ClickOptions
-		var notes []string
-		h := New(0)
-		h.Debug = func(m string) { notes = append(notes, m) }
-		err := h.ClickLocator(page, failingClickLoc{err: c.err, clicks: &clicks}, ClickOpts{Timeout: 5000, NoWaitAfter: c.noWait})
-		if len(clicks) != c.wantCalls || (err != nil) != c.wantErr {
-			t.Fatalf("%s: clicks=%d err=%v", c.name, len(clicks), err)
-		}
-		if c.wantCalls == 2 && notes[len(notes)-1] != "click: offset click timed out, retrying a plain click" {
-			t.Fatalf("%s: no fallback debug line: %v", c.name, notes)
-		}
+func TestScrollLiftsTargetsOffTheBottomEdge(t *testing.T) {
+	// A field at y=760 of an 878px viewport is on screen but under the site's fixed chat
+	// launcher; it is wheeled up into the upper-middle band before the click.
+	sim := &listSim{y: 760, minY: -5000}
+	page := &wheelPage{FakePage: domtest.NewFakePage(""), sim: sim}
+	h := New(0)
+	h.ViewportWidth, h.ViewportHeight = 1440, 878
+	h.ScrollIntoView(page, simLoc{sim: sim})
+	if sim.y < 878*0.12 || sim.y+30 > 878*0.72 {
+		t.Fatalf("not lifted into the band: y=%.0f", sim.y)
 	}
 }

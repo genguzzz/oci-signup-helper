@@ -358,13 +358,20 @@ func (h *Input) ClickPoint(page dom.Page, x, y, jitterPx float64) error {
 // ClickOpts are the optional click_locator arguments.
 type ClickOpts struct {
 	Timeout     float64 // ms, default 10000
-	Force       bool
 	NoWaitAfter bool
 	// NoScroll skips the wheel scroll before the click (the caller already scrolled a container).
 	NoScroll bool
 }
 
-// ClickLocator clicks loc after moving along a curved path to a non-center interior point.
+// ClickLocator clicks loc like a person: wheel it into a comfortable part of the screen, move the
+// mouse along a curve to a non-center interior point, and press there.
+//
+// The press is dispatched at that point without Playwright's hit-target check (Force). That check
+// rejects points covered by the field's own floating label (Oracle wraps each input in
+// <label for=...><input><span class="inputName">), and on every retry Playwright re-scrolls the
+// element with a different alignment (end, center, start), which made the page jump up and down
+// until the click timed out. A real mouse press on the label focuses its input, so the check only
+// gets in the way; ScrollIntoView keeps targets clear of the fixed chat widget at the bottom.
 func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error {
 	if h.CheckControl != nil {
 		h.CheckControl()
@@ -376,50 +383,52 @@ func (h *Input) ClickLocator(page dom.Page, loc dom.Locator, o ClickOpts) error 
 	if !o.NoScroll {
 		h.ScrollIntoView(page, loc)
 	}
-
 	box, err := loc.BoundingBox(math.Min(timeout, 2500))
-	if err != nil {
-		box = nil
-	}
-	holdMs := int(math.RoundToEven(uniform(45.0, 125.0)))
-	var rel *dom.Box
-	if box != nil && box.Width >= 4.0 && box.Height >= 4.0 && SupportsMouseMove(page) {
-		ax, ay, rx, ry := PickBoxPoint(*box)
-		h.MoveTo(page, ax, ay)
-		h.Pause(35, 115)
-		rel = &dom.Box{X: rx, Y: ry}
-	}
-	opts := dom.ClickOptions{Timeout: timeout, Force: o.Force, NoWaitAfter: o.NoWaitAfter}
-	if rel != nil {
-		opts.Position = rel
-		opts.HasDelay = true
-		if h.WaitScale < 1.0 {
-			opts.Delay = float64(int(math.RoundToEven(float64(holdMs) * math.Min(1.0, h.WaitScale))))
-		} else {
-			opts.Delay = float64(holdMs)
+	if err != nil || box == nil || box.Width < 4 || box.Height < 4 || !SupportsMouseMove(page) {
+		// Not laid out yet (or no mouse): Playwright's own click waits for it.
+		if h.Debug != nil {
+			h.Debug("click: plain (no box)")
 		}
+		return loc.Click(dom.ClickOptions{Timeout: timeout, NoWaitAfter: o.NoWaitAfter})
+	}
+	// Force skips Playwright's enabled wait too; keep that wait (Continue buttons enable late).
+	if err := waitEnabled(loc, timeout); err != nil {
+		return err
+	}
+	ax, ay, rx, ry := PickBoxPoint(*box)
+	h.MoveTo(page, ax, ay)
+	h.Pause(35, 115)
+	hold := uniform(45.0, 125.0)
+	if h.WaitScale < 1.0 {
+		hold *= math.Max(0, h.WaitScale)
 	}
 	if h.Debug != nil {
-		h.Debug(fmt.Sprintf("click: force=%t pos=%t", o.Force, rel != nil))
+		h.Debug(fmt.Sprintf("click: at (%.0f,%.0f)", ax, ay))
 	}
-	err = loc.Click(opts)
-	if err != nil && rel != nil && !o.Force && !o.NoWaitAfter && dom.IsTimeout(err) {
-		// The offset click with a hold can wait out its timeout inside some iframes (seen on the
-		// CyberSource card-brand label) where a plain click goes through at once. The human
-		// touch is a nicety; do not fail the action over it. Only after a timeout, and never for
-		// NoWaitAfter clicks (submit buttons): the first click may already have gone through.
-		if h.Debug != nil {
-			h.Debug("click: offset click timed out, retrying a plain click")
-		}
-		plain := dom.ClickOptions{Timeout: math.Min(timeout, 5000)}
-		if err2 := loc.Click(plain); err2 == nil {
-			return nil
-		}
-	}
-	return err
+	return loc.Click(dom.ClickOptions{
+		Timeout: timeout, Force: true, NoWaitAfter: o.NoWaitAfter,
+		Position: &dom.Box{X: rx, Y: ry}, HasDelay: true, Delay: math.RoundToEven(hold),
+	})
 }
 
-// Hover wheels loc into view if needed and moves the cursor onto it along a curved path.
+// waitEnabled polls until loc is enabled (labels, links and spans always are).
+func waitEnabled(loc dom.Locator, timeoutMs float64) error {
+	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
+	for {
+		ok, err := loc.IsEnabled(1000)
+		if err == nil && ok {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("element is not enabled after %.0fms", timeoutMs)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 func (h *Input) Hover(page dom.Page, loc dom.Locator) {
 	h.ScrollIntoView(page, loc)
 	if !SupportsMouseMove(page) {
@@ -462,16 +471,33 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	if err != nil || box == nil || box.Height <= 0 {
 		return // not laid out; the click's own actionability handles it
 	}
-	// Visible band: the viewport with a margin, narrowed to the container (an open menu) if given.
-	top, bottom, left, right := 10.0, vh-10, 10.0, vw-10
+	// Target band. Inside a container (an open menu): the container. On the page: the upper-middle
+	// of the viewport, where a person reads and clicks — the bottom edge is where fixed widgets sit
+	// (the site's chat launcher covers the bottom-right corner), and a target there gets covered.
+	top, bottom, left, right := vh*0.12, vh*0.72, 10.0, vw-10
 	if container != nil {
+		top, bottom = 10.0, vh-10
 		if cb, err := container.BoundingBox(1500); err == nil && cb != nil && cb.Height > 0 {
 			top, bottom = math.Max(top, cb.Y+4), math.Min(bottom, cb.Y+cb.Height-4)
 			left, right = math.Max(left, cb.X+8), math.Min(right, cb.X+cb.Width-8)
 		}
+	} else if box.Height > bottom-top {
+		top, bottom = 10.0, vh-10 // a tall element: just keep it on screen
 	}
 	if bottom-top < 10 || (box.Y >= top && box.Y+box.Height <= bottom) {
-		return // already on screen; leave the page alone (page scroll closes open dropdowns)
+		return // already in place; leave the page alone (page scroll closes open dropdowns)
+	}
+	if container == nil {
+		// The wheel scrolls whatever is under the cursor; inside nested frames (the payment
+		// dialog) that can be a non-scrolling layer. Finish with one native scroll then.
+		defer func() {
+			if nb, err := loc.BoundingBox(1500); err == nil && nb != nil && (nb.Y < 0 || nb.Y+nb.Height > vh) {
+				if h.Debug != nil {
+					h.Debug(fmt.Sprintf("scroll: wheel left it off screen (y=%.0f); native scroll", nb.Y))
+				}
+				_ = loc.ScrollIntoViewIfNeeded(3000)
+			}
+		}()
 	}
 	// Wheel toward the target in short bursts, re-measuring the element after each burst. A list
 	// can end before the computed distance is covered (the country menu holds ~250 entries); further
