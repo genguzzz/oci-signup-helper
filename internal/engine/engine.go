@@ -598,7 +598,15 @@ func (e *Engine) RunSchedulerTick(now time.Time) []string {
 		}
 		marked, err := scheduler.MarkTriggered(sched, ref)
 		if err != nil {
-			log.Error(fmt.Sprintf("scheduler tick failed: %s", err))
+			// A schedule that cannot advance would fail again on every tick: disable it so
+			// the error is logged once instead of every few seconds forever.
+			log.Error(fmt.Sprintf("scheduler tick failed for task %s, schedule disabled: %s", tid, err))
+			disabled := CopyMap(sched)
+			disabled["enabled"] = false
+			disabled["next_run_at"] = nil
+			task["schedule"] = disabled
+			task["updated_at"] = UtcISO()
+			changed = true
 			continue
 		}
 		task["schedule"] = marked

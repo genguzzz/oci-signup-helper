@@ -72,6 +72,23 @@ func TestScheduledLaunchFailureIsNotRequeued(t *testing.T) {
 	}
 }
 
+func TestSchedulerDisablesScheduleThatCannotAdvance(t *testing.T) {
+	eng, b := newTestEngine(t)
+	tid := mkTask(t, eng, 1, "")
+	eng.mu.Lock()
+	eng.tasks[tid]["schedule"] = M{"enabled": true, "mode": "interval", "interval_minutes": 5.0,
+		"next_run_at": "2026-01-01T00:00:00Z", "run_count": "broken", "max_runs": 0.0}
+	eng.mu.Unlock()
+	if acted := eng.RunSchedulerTick(time.Now().UTC()); len(acted) != 0 {
+		t.Fatal(acted)
+	}
+	got, _ := eng.GetTask(tid)
+	sched := AsMap(got["schedule"])
+	if sched["enabled"] != false || sched["next_run_at"] != nil || len(b.calls) != 0 || inQueue(eng, tid) {
+		t.Fatal(sched, b.calls)
+	}
+}
+
 func TestStageControlsPropagateBrowserErrors(t *testing.T) {
 	eng, b := newTestEngine(t)
 	tid := mkTask(t, eng, 1, "")
