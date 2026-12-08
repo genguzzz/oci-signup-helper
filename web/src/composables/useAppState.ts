@@ -61,6 +61,8 @@ const state = reactive<{
   stages: [...DEFAULT_STAGES],
   catalog: {
     countries: [],
+    locales: [],
+    timezones: [],
     home_regions: [],
     us_states: [],
     card_brands: [],

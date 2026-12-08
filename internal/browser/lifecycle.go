@@ -524,6 +524,9 @@ func (s *Session) buildFingerprint(country, localeDefault, tzDefault string) ses
 	switch {
 	case func() bool { e := strings.TrimSpace(s.prof("timezone_id")); return e != "" && validTZRE.MatchString(e) }():
 		fp.Timezone = strings.TrimSpace(s.prof("timezone_id"))
+		if exitTZ != "" && exitTZ != fp.Timezone {
+			s.emit("warn", "Pinned browser timezone "+fp.Timezone+" differs from the proxy exit IP's "+exitTZ+"; clear the task timezone to follow the exit")
+		}
 	case exitTZ != "":
 		fp.Timezone = exitTZ
 		s.emit("info", "Aligned browser timezone to exit IP: "+exitTZ)

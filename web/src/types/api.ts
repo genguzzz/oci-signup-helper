@@ -116,8 +116,16 @@ export interface CardBrandInfo {
   code: string
 }
 
+export interface CatalogItem {
+  id: string
+  label: string
+  group?: string
+}
+
 export interface CatalogData {
   countries: CountryInfo[]
+  locales: CatalogItem[]
+  timezones: CatalogItem[]
   home_regions: HomeRegionInfo[]
   us_states: string[]
   card_brands: CardBrandInfo[]

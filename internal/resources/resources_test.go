@@ -235,4 +235,10 @@ func TestExplicitTimezoneIsKept(t *testing.T) {
 	if tz := preset["profile"].(map[string]any)["timezone_id"]; tz != "America/Chicago" {
 		t.Fatal(tz)
 	}
+	// Clearing it on the address and sending it empty on the preset clears it there too.
+	must(v.UpdateAddress(addr["id"].(string), map[string]any{"timezone_id": ""}))
+	preset = must(v.UpdatePreset(preset["id"].(string), map[string]any{"profile": map[string]any{"timezone_id": ""}}, nil, ""))
+	if tz := preset["profile"].(map[string]any)["timezone_id"]; tz != "" {
+		t.Fatal("explicit empty timezone_id should clear the preset value, got", tz)
+	}
 }

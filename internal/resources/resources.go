@@ -246,6 +246,9 @@ func (v *ResourceVault) normalizeAddress(data, existing map[string]any) (map[str
 	if postalCode == "" {
 		return nil, resErr("postal_code is required")
 	}
+	if err := catalog.CheckLocaleTimezone(locale, timezoneID); err != nil {
+		return nil, resErr("%s", err)
+	}
 
 	label := pick("label", "")
 	if label == "" {
@@ -725,6 +728,8 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 			val = jsonval.Strip(jsonval.StringOr(linkedPhone["number"], ""))
 		case len(linkedAddr) > 0 && jsonval.Bool(linkedAddr[key]):
 			val = jsonval.Strip(jsonval.String(linkedAddr[key]))
+		case inSrc:
+			// Sent empty: clear it. Only an omitted field keeps the previous value.
 		default:
 			val = jsonval.Strip(jsonval.StringOr(prevProfile[key], ""))
 		}
@@ -766,6 +771,9 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 	}
 	if n := pyval.Len(profile["password"]); n < 8 || n > 40 {
 		return nil, resErr("preset password must be 8-40 characters")
+	}
+	if err := catalog.CheckLocaleTimezone(profile["locale"], profile["timezone_id"]); err != nil {
+		return nil, resErr("preset %s", err)
 	}
 
 	cardID := jsonval.Strip(keyOrExisting(data, existing, "card_id"))

@@ -38,6 +38,78 @@ var Countries = []map[string]string{
 	{"name": "China", "label": "China (中国)", "locale": "en-US", "timezone": "Asia/Shanghai"},
 }
 
+// Locales are the browser languages a task may use. The automation clicks the signup page's
+// English labels, so only English variants are offered; a non-English browser language would
+// switch the page language. The value drives navigator.language, Intl and Accept-Language.
+var Locales = []map[string]string{
+	{"id": "en-US", "label": "English (United States)"},
+	{"id": "en-GB", "label": "English (United Kingdom)"},
+	{"id": "en-CA", "label": "English (Canada)"},
+	{"id": "en-AU", "label": "English (Australia)"},
+	{"id": "en-NZ", "label": "English (New Zealand)"},
+	{"id": "en-IE", "label": "English (Ireland)"},
+	{"id": "en-IN", "label": "English (India)"},
+	{"id": "en-SG", "label": "English (Singapore)"},
+	{"id": "en-ZA", "label": "English (South Africa)"},
+}
+
+// Timezones are the IANA zones a task may pin. Empty (the default) aligns the browser to the
+// proxy exit IP instead, which is what a real user's machine shows; pin only to override that.
+var Timezones = []map[string]string{
+	{"id": "America/New_York", "label": "New York (US Eastern)", "group": "Americas"},
+	{"id": "America/Chicago", "label": "Chicago (US Central)", "group": "Americas"},
+	{"id": "America/Denver", "label": "Denver (US Mountain)", "group": "Americas"},
+	{"id": "America/Phoenix", "label": "Phoenix (US Arizona)", "group": "Americas"},
+	{"id": "America/Los_Angeles", "label": "Los Angeles (US Pacific)", "group": "Americas"},
+	{"id": "America/Anchorage", "label": "Anchorage (US Alaska)", "group": "Americas"},
+	{"id": "Pacific/Honolulu", "label": "Honolulu (US Hawaii)", "group": "Americas"},
+	{"id": "America/Toronto", "label": "Toronto", "group": "Americas"},
+	{"id": "America/Vancouver", "label": "Vancouver", "group": "Americas"},
+	{"id": "America/Mexico_City", "label": "Mexico City", "group": "Americas"},
+	{"id": "America/Sao_Paulo", "label": "São Paulo", "group": "Americas"},
+	{"id": "Europe/London", "label": "London", "group": "Europe"},
+	{"id": "Europe/Dublin", "label": "Dublin", "group": "Europe"},
+	{"id": "Europe/Paris", "label": "Paris", "group": "Europe"},
+	{"id": "Europe/Berlin", "label": "Berlin", "group": "Europe"},
+	{"id": "Europe/Amsterdam", "label": "Amsterdam", "group": "Europe"},
+	{"id": "Europe/Zurich", "label": "Zurich", "group": "Europe"},
+	{"id": "Europe/Stockholm", "label": "Stockholm", "group": "Europe"},
+	{"id": "Europe/Madrid", "label": "Madrid", "group": "Europe"},
+	{"id": "Europe/Rome", "label": "Rome", "group": "Europe"},
+	{"id": "Asia/Shanghai", "label": "Shanghai / Beijing", "group": "Asia Pacific"},
+	{"id": "Asia/Hong_Kong", "label": "Hong Kong", "group": "Asia Pacific"},
+	{"id": "Asia/Taipei", "label": "Taipei", "group": "Asia Pacific"},
+	{"id": "Asia/Tokyo", "label": "Tokyo", "group": "Asia Pacific"},
+	{"id": "Asia/Seoul", "label": "Seoul", "group": "Asia Pacific"},
+	{"id": "Asia/Singapore", "label": "Singapore", "group": "Asia Pacific"},
+	{"id": "Asia/Kolkata", "label": "Kolkata (India)", "group": "Asia Pacific"},
+	{"id": "Asia/Dubai", "label": "Dubai", "group": "Asia Pacific"},
+	{"id": "Australia/Sydney", "label": "Sydney", "group": "Asia Pacific"},
+	{"id": "Australia/Perth", "label": "Perth", "group": "Asia Pacific"},
+	{"id": "Pacific/Auckland", "label": "Auckland", "group": "Asia Pacific"},
+}
+
+// CheckLocaleTimezone validates a task's or address's browser locale and pinned timezone against
+// Locales and Timezones; an empty timezone (follow the exit IP) is valid.
+func CheckLocaleTimezone(locale, timezone string) error {
+	if !hasID(Locales, locale) {
+		return fmt.Errorf("unsupported locale %q: use an English locale such as en-US", locale)
+	}
+	if timezone != "" && !hasID(Timezones, timezone) {
+		return fmt.Errorf("unsupported timezone %q: pick one from the list or leave it empty to follow the proxy exit IP", timezone)
+	}
+	return nil
+}
+
+func hasID(items []map[string]string, id string) bool {
+	for _, it := range items {
+		if it["id"] == id {
+			return true
+		}
+	}
+	return false
+}
+
 // HomeRegions is HOME_REGIONS.
 var HomeRegions = []map[string]string{
 	{"name": "US West (San Jose)", "query": "San Jose", "group": "North America"},
@@ -438,6 +510,8 @@ func CatalogPayload() map[string]any {
 	}
 	return map[string]any{
 		"countries":    Countries,
+		"locales":      Locales,
+		"timezones":    Timezones,
 		"home_regions": HomeRegions,
 		"us_states":    USStates,
 		"card_brands":  brands,

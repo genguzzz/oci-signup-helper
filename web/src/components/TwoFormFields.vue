@@ -193,7 +193,7 @@ function applyAddress(id: string | null) {
   props.profile.postal_code = addr.postal_code
   props.profile.county = addr.county || ''
   if (addr.locale) props.profile.locale = addr.locale
-  if (addr.timezone_id) props.profile.timezone_id = addr.timezone_id
+  props.profile.timezone_id = addr.timezone_id || ''
   message.success(`已填入地址：${addr.label}`)
 }
 

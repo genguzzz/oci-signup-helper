@@ -167,3 +167,17 @@ func TestGenerateAutoPassword(t *testing.T) {
 		}
 	}
 }
+
+func TestCountryDefaultsPassLocaleTimezoneCheck(t *testing.T) {
+	for _, c := range Countries {
+		if err := CheckLocaleTimezone(c["locale"], c["timezone"]); err != nil {
+			t.Errorf("%s: %v", c["name"], err)
+		}
+	}
+	if CheckLocaleTimezone("en-US", "") != nil {
+		t.Error("empty timezone must be valid")
+	}
+	if CheckLocaleTimezone("zh-CN", "") == nil || CheckLocaleTimezone("en-US", "Mars/Base") == nil {
+		t.Error("unsupported values must be rejected")
+	}
+}

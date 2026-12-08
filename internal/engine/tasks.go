@@ -109,6 +109,9 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	if n := utf8.RuneCountInString(profile["password"].(string)); n < 8 || n > 40 {
 		return nil, &ValidationError{"password must be 8-40 characters"}
 	}
+	if err := catalog.CheckLocaleTimezone(profile["locale"].(string), profile["timezone_id"].(string)); err != nil {
+		return nil, &ValidationError{err.Error()}
+	}
 
 	var cardID string
 	switch {

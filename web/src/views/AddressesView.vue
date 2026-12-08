@@ -51,6 +51,20 @@ const form = reactive({
   notes: '',
 })
 
+const localeOptions = computed<SelectOption[]>(() =>
+  state.catalog.locales.map((l) => ({ label: `${l.id} · ${l.label}`, value: l.id })),
+)
+
+const timezoneOptions = computed<SelectOption[]>(() => {
+  const groups = new Map<string, SelectOption[]>()
+  for (const tz of state.catalog.timezones) {
+    const g = tz.group || 'Other'
+    if (!groups.has(g)) groups.set(g, [])
+    groups.get(g)!.push({ label: `${tz.label} · ${tz.id}`, value: tz.id })
+  }
+  return [...groups].map(([g, children]) => ({ type: 'group', label: g, key: g, children }))
+})
+
 const countryOptions = computed<SelectOption[]>(() =>
   state.catalog.countries.map((c) => ({
     label: c.label ? `${c.label} (${c.name})` : c.name,
@@ -281,11 +295,18 @@ async function handleDelete(addr: AddressItem) {
           <NFormItem label="区/县">
             <NInput v-model:value="form.county" placeholder="可选" />
           </NFormItem>
-          <NFormItem label="Locale">
-            <NInput v-model:value="form.locale" class="mono" placeholder="en-US" />
+          <NFormItem label="浏览器语言">
+            <NSelect v-model:value="form.locale" :options="localeOptions" filterable />
           </NFormItem>
           <NFormItem label="时区">
-            <NInput v-model:value="form.timezone_id" class="mono" placeholder="留空 = 跟随代理出口 IP" />
+            <NSelect
+              :value="form.timezone_id || null"
+              :options="timezoneOptions"
+              filterable
+              clearable
+              placeholder="跟随代理出口 IP（推荐）"
+              @update:value="(v: string | null) => (form.timezone_id = v || '')"
+            />
           </NFormItem>
           <NFormItem label="备注" class="form-span-2">
             <NInput v-model:value="form.notes" placeholder="可选" />
