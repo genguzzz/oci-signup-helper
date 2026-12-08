@@ -41,7 +41,6 @@ type poolAdapter struct{ p *proxypool.ProxyPool }
 
 func (a poolAdapter) ProxyEntries() []map[string]any { return a.p.ProxyEntries() }
 func (a poolAdapter) Snapshot() map[string]any       { return a.p.Snapshot() }
-func (a poolAdapter) TimezoneForURL(u string) string { return a.p.TimezoneForURL(u) }
 func (a poolAdapter) SingBox() engine.SingBoxStatus {
 	if r := a.p.Runner(); r != nil {
 		return r

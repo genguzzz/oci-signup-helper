@@ -231,10 +231,9 @@ func (v *ResourceVault) normalizeAddress(data, existing map[string]any) (map[str
 	if locale == "" {
 		locale = cdef["locale"]
 	}
+	// An empty timezone_id stays empty: the browser then aligns the timezone to the proxy exit
+	// IP (see engine normalizeTask). Only an explicit value pins it.
 	timezoneID := pick("timezone_id", "")
-	if timezoneID == "" {
-		timezoneID = cdef["timezone"]
-	}
 	notes := pick("notes", "")
 
 	if addressLine1 == "" {
@@ -750,9 +749,7 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 	if profile["locale"] == "" {
 		profile["locale"] = cdef["locale"]
 	}
-	if profile["timezone_id"] == "" {
-		profile["timezone_id"] = cdef["timezone"]
-	}
+	// timezone_id is not defaulted from the country: empty means "align to the proxy exit IP".
 
 	var missing []string
 	for _, k := range PresetRequiredProfileFields {

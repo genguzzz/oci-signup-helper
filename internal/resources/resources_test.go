@@ -60,7 +60,7 @@ func TestAddressPhoneEmailCRUDAndPersistence(t *testing.T) {
 		"postal_code":    "59101",
 		"county":         "Yellowstone County",
 	}))
-	if !strings.HasPrefix(addr["id"].(string), "addr-") || addr["locale"] != "en-US" || addr["timezone_id"] != "America/Denver" {
+	if !strings.HasPrefix(addr["id"].(string), "addr-") || addr["locale"] != "en-US" || addr["timezone_id"] != "" {
 		t.Fatal(addr)
 	}
 	phone := must(v.AddPhone(map[string]any{"label": "US Primary", "number": "+1 (406) 208-0550"}))
@@ -141,6 +141,10 @@ func TestPresetHydratesFromResourcesAndValidatesCard(t *testing.T) {
 	prof := preset["profile"].(map[string]any)
 	if prof["address_line1"] != "100 Market St" || prof["email"] != "alice@example.com" || prof["phone"] != "14085550199" || preset["card_id"] != card["id"] {
 		t.Fatal(preset)
+	}
+	// No country-default timezone: empty means "align to the proxy exit IP".
+	if prof["timezone_id"] != "" || prof["locale"] != "en-US" {
+		t.Fatal(prof["timezone_id"], prof["locale"])
 	}
 
 	cloned := must(v.ClonePreset(preset["id"].(string)))
@@ -386,5 +390,26 @@ func TestPythonParityAndInterop(t *testing.T) {
 	got := runPy(t, `print(json.dumps(dump(), ensure_ascii=False))`, goDir)
 	if !reflect.DeepEqual(norm(t, got), norm(t, dump(gv))) {
 		t.Fatalf("python read of go vault\n py: %v\n go: %v", got, dump(gv))
+	}
+}
+
+func TestExplicitTimezoneIsKept(t *testing.T) {
+	must := mustT(t)
+	v := newVault(t, makeStore(t, filepath.Join(t.TempDir(), "vault")))
+	addr := must(v.AddAddress(map[string]any{"country": "United States", "address_line1": "1 Main St", "city": "Austin",
+		"postal_code": "73301", "timezone_id": "America/Chicago"}))
+	if addr["timezone_id"] != "America/Chicago" {
+		t.Fatal(addr)
+	}
+	preset := must(v.AddPreset(map[string]any{
+		"name":       "Explicit TZ",
+		"address_id": addr["id"],
+		"profile": map[string]any{
+			"first_name": "Alice", "last_name": "Walker", "email": "alice@example.com",
+			"account_name": "alice-tz-01", "phone": "14085550199", "password": "Str0ng!Password#2026",
+		},
+	}, nil, ""))
+	if tz := preset["profile"].(map[string]any)["timezone_id"]; tz != "America/Chicago" {
+		t.Fatal(tz)
 	}
 }

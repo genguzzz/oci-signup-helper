@@ -55,7 +55,6 @@ type SingBoxStatus interface {
 type ProxyPool interface {
 	ProxyEntries() []M
 	Snapshot() M
-	TimezoneForURL(url string) string
 	// SingBox returns the runner, or nil when sing-box is not installed (Python pool.runner is None).
 	SingBox() SingBoxStatus
 }
