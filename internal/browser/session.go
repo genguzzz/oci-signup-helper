@@ -1233,6 +1233,14 @@ func (s *Session) takeScreenshotOnThread() []byte {
 	return data
 }
 
+// writeFileMkdir writes data to path, creating its directory first.
+func writeFileMkdir(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
 // captureMilestone captures a numbered milestone PNG and records its metadata (nil on failure).
 func (s *Session) captureMilestone(label, caption, stage string) map[string]any {
 	p := s.getPage()
@@ -1261,18 +1269,12 @@ func (s *Session) captureMilestone(label, caption, stage string) map[string]any 
 	takenAt := utcISO()
 	if s.screenshotsDir != "" {
 		runDir := filepath.Join(s.screenshotsDir, s.TaskID, s.RunID)
-		if err := os.MkdirAll(runDir, 0o755); err == nil {
-			err = os.WriteFile(filepath.Join(runDir, filename), data, 0o644)
-		}
-		if err != nil {
+		if err := writeFileMkdir(filepath.Join(runDir, filename), data); err != nil {
 			browserLog.Warn(fmt.Sprintf("Failed writing milestone screenshot %s: %v", filename, err))
 		}
 	}
 	if s.screenshotPath != "" {
-		if err := os.MkdirAll(filepath.Dir(s.screenshotPath), 0o755); err == nil {
-			err = os.WriteFile(s.screenshotPath, data, 0o644)
-		}
-		if err != nil {
+		if err := writeFileMkdir(s.screenshotPath, data); err != nil {
 			browserLog.Warn(fmt.Sprintf("Failed writing latest screenshot %s: %v", s.screenshotPath, err))
 		}
 	}
