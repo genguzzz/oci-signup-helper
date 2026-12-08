@@ -279,9 +279,7 @@ func (s *Session) blurStage1Form(page dom.Page) {
 	if ok {
 		return
 	}
-	if kb, isKB := page.Keyboard().(dom.KeyPresser); isKB {
-		_ = kb.Press("Tab")
-	}
+	_ = s.human.PressKey(page, "Tab")
 }
 
 func (s *Session) countryValue(page dom.Page) string {
@@ -294,12 +292,6 @@ func (s *Session) countryValue(page dom.Page) string {
 		return ""
 	}
 	return strings.TrimSpace(t)
-}
-
-func pressKey(page dom.Page, key string) {
-	if kb, ok := page.Keyboard().(dom.KeyPresser); ok {
-		_ = kb.Press(key)
-	}
 }
 
 // selCountryMenu is the open country menu; its box is the visible part of the scrolling list.
@@ -351,7 +343,7 @@ func (s *Session) selectCountry(page dom.Page, country string, attempts int) boo
 			lastErr = errLine(err)
 		}
 		s.emit("warn", fmt.Sprintf("Country selection attempt %d/%d failed: %s", attempt, attempts, lastErr))
-		pressKey(page, "Escape")
+		_ = s.human.PressKey(page, "Escape")
 		s.wait(800 * attempt)
 	}
 	return false
@@ -807,7 +799,7 @@ func (s *Session) fillDepartmentName(page dom.Page) {
 	}
 	if filled {
 		// Blur the last field so the site re-validates and enables Continue.
-		pressKey(page, "Tab")
+		_ = s.human.PressKey(page, "Tab")
 	}
 }
 

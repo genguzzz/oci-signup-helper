@@ -163,8 +163,14 @@ func (k typingKeyboard) Press(key string) error {
 	}
 	return nil
 }
-func (k typingKeyboard) Down(string) error { return nil }
-func (k typingKeyboard) Up(string) error   { return nil }
+func (k typingKeyboard) Down(key string) error {
+	*k.events = append(*k.events, event{"press", key})
+	if key == "Backspace" {
+		*k.val = ""
+	}
+	return nil
+}
+func (k typingKeyboard) Up(string) error { return nil }
 func (k typingKeyboard) Type(ch string, _ float64) error {
 	*k.events = append(*k.events, event{"type", ch})
 	*k.val += ch

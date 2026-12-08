@@ -518,15 +518,15 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	for burst := 0; burst < maxBursts && math.Abs(delta) > 4; burst++ {
 		remaining := delta
 		for n := 0; n < notchesPerBurst && math.Abs(remaining) > 4; n++ {
-			step := math.Min(uniform(90, 160), math.Abs(remaining))
+			step := math.Min(uniform(95, 115), math.Abs(remaining))
 			if remaining < 0 {
 				step = -step
 			}
-			if wheel.Wheel(0, step) != nil {
+			if h.wheelNotch(wheel, step) != nil {
 				return
 			}
 			remaining -= step
-			h.Pause(18, 55)
+			h.Pause(70, 190)
 		}
 		nb, err := loc.BoundingBox(1500)
 		if err != nil || nb == nil || nb.Height <= 0 {
@@ -549,24 +549,79 @@ func (h *Input) ScrollIntoViewWithin(page dom.Page, loc, container dom.Locator) 
 	}
 }
 
+// PressKey presses key (or a combo such as "Control+a") like a person: a short, varying reaction
+// pause first, then key down, a held press, key up (modifiers released in reverse order).
+func (h *Input) PressKey(page dom.Page, key string) error {
+	if h.CheckControl != nil {
+		h.CheckControl()
+	}
+	h.Pause(180, 520)
+	kb := keyboardOf(page)
+	ud, ok := kb.(dom.KeyUpDowner)
+	if !ok {
+		p, ok := kb.(dom.KeyPresser)
+		if !ok {
+			return ErrNoTyping
+		}
+		return p.Press(key)
+	}
+	if h.Debug != nil {
+		h.Debug("key: " + key)
+	}
+	keys := strings.Split(key, "+")
+	for i, k := range keys {
+		if err := ud.Down(k); err != nil {
+			return err
+		}
+		if i < len(keys)-1 {
+			h.Pause(30, 80) // modifier first, then the key
+		}
+	}
+	h.Pause(45, 120)
+	for i := len(keys) - 1; i >= 0; i-- {
+		if err := ud.Up(keys[i]); err != nil {
+			return err
+		}
+		if i > 0 {
+			h.Pause(15, 45)
+		}
+	}
+	h.Pause(60, 160)
+	return nil
+}
+
+// wheelNotch scrolls dy as one wheel notch the way the browser animates it with smooth
+// scrolling: a short ease-out sequence of small deltas (~120-180 ms) instead of a single jump.
+// CDP wheel events are not animated, so one big delta makes the page leap.
+func (h *Input) wheelNotch(wheel dom.MouseWheeler, dy float64) error {
+	n := 6 + rand.IntN(4)
+	done := 0.0
+	for i := 1; i <= n; i++ {
+		t := float64(i) / float64(n)
+		target := dy * (1 - math.Pow(1-t, 3)) // ease-out cubic
+		if err := wheel.Wheel(0, target-done); err != nil {
+			return err
+		}
+		done = target
+		if i < n {
+			h.sleepMs(uniform(14, 22))
+		}
+	}
+	return nil
+}
+
 func (h *Input) clearIfNonEmpty(page dom.Page, loc dom.Locator) error {
 	existing, err := loc.InputValue(1500)
 	if err != nil || existing == "" {
 		return nil
 	}
-	if presser, ok := keyboardOf(page).(dom.KeyPresser); ok {
-		combo := "Control+a"
-		if runtime.GOOS == "darwin" {
-			combo = "Meta+a"
-		}
-		if presser.Press(combo) == nil {
-			h.Pause(35, 95)
-			if presser.Press("Backspace") == nil {
-				h.Pause(45, 120)
-				if v, err := loc.InputValue(1000); err == nil && v == "" {
-					return nil
-				}
-			}
+	combo := "Control+a"
+	if runtime.GOOS == "darwin" {
+		combo = "Meta+a"
+	}
+	if h.PressKey(page, combo) == nil && h.PressKey(page, "Backspace") == nil {
+		if v, err := loc.InputValue(1000); err == nil && v == "" {
+			return nil
 		}
 	}
 	if err := loc.Fill("", 0); err != nil {
