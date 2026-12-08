@@ -15,7 +15,9 @@ func (e *Engine) OpenTaskLink(taskID, url string) (M, error) {
 	cleaned := strings.TrimSpace(url)
 	bad := cleaned == ""
 	for _, ch := range cleaned {
-		if ch <= 0x20 || ch == 0x7f {
+		// A backslash is a path separator to Chromium but not to pyurl.Split, so
+		// "https://evil.example\@allowed/" would pass the host check yet open evil.example.
+		if ch <= 0x20 || ch == 0x7f || ch == '\\' {
 			bad = true
 		}
 	}

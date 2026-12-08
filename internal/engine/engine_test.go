@@ -343,12 +343,14 @@ func TestStageControlsAndLinks(t *testing.T) {
 		t.Fatal(err, meta)
 	}
 	for url, want := range map[string]string{
-		"http://signup.oraclecloud.com/x": "verification link must be a valid https URL without credentials",
-		"https://u:p@oraclecloud.com/x":   "verification link must be a valid https URL without credentials",
-		"https://127.0.0.1/x":             "verification link cannot target loopback hosts",
-		"https://10.0.0.1/x":              "verification link cannot target private or internal IPs",
-		"https://evil.example.com/x":      "verification link host must belong to oraclecloud.com",
-		"https://a b":                     "please provide a valid https verification link",
+		"http://signup.oraclecloud.com/x":                     "verification link must be a valid https URL without credentials",
+		"https://u:p@oraclecloud.com/x":                       "verification link must be a valid https URL without credentials",
+		"https://127.0.0.1/x":                                 "verification link cannot target loopback hosts",
+		"https://10.0.0.1/x":                                  "verification link cannot target private or internal IPs",
+		"https://evil.example.com/x":                          "verification link host must belong to oraclecloud.com",
+		"https://a b":                                         "please provide a valid https verification link",
+		"https://evil.example.com\\@signup.oraclecloud.com/x": "please provide a valid https verification link",
+		"https://evil.example.com\\.oraclecloud.com/x":        "please provide a valid https verification link",
 	} {
 		if _, err := eng.OpenTaskLink(tid, url); err == nil || err.Error() != want {
 			t.Errorf("%s: %v", url, err)
