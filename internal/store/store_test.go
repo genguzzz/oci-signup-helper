@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -90,20 +91,6 @@ print(json.dumps(s.load_named("presets"), ensure_ascii=False, sort_keys=True))
 print(s.open_sealed(b"aad2", Path(sys.argv[2], "gosealed.bin").read_bytes()).decode())
 `
 
-// pythonRepo returns a checkout of the former Python implementation (removed from this tree;
-// it is in the git history before the removal commit) named by OCI_PY_REPO, or skips the test.
-func pythonRepo(t *testing.T) string {
-	t.Helper()
-	repo := os.Getenv("OCI_PY_REPO")
-	if repo == "" {
-		t.Skip("OCI_PY_REPO not set (checkout of the former Python implementation)")
-	}
-	if _, err := os.Stat(filepath.Join(repo, "backend", "store.py")); err != nil {
-		t.Skipf("OCI_PY_REPO has no backend/store.py: %v", err)
-	}
-	return repo
-}
-
 // TestPythonCompatibility writes with the Python store and reads with Go, then the reverse.
 func TestPythonCompatibility(t *testing.T) {
 	py, err := exec.LookPath("python3")
@@ -113,7 +100,8 @@ func TestPythonCompatibility(t *testing.T) {
 	if exec.Command(py, "-c", "import cryptography").Run() != nil {
 		t.Skip("python cryptography not available")
 	}
-	repo := pythonRepo(t)
+	_, file, _, _ := runtime.Caller(0)
+	repo := filepath.Join(filepath.Dir(file), "..", "..")
 	dir := t.TempDir()
 	const pw = "throwaway-password"
 	if out, err := exec.Command(py, "-c", pyWriter, repo, dir, pw).CombinedOutput(); err != nil {
