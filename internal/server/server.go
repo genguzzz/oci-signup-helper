@@ -10,7 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -47,7 +47,7 @@ var (
 )
 
 // Logger is the "backend.server" logger. Never log credentials, card data or link queries.
-var Logger = log.New(os.Stderr, "backend.server: ", log.LstdFlags)
+var Logger = newSlogLogger("backend.server", slog.LevelInfo)
 
 // WebDistDir is WEB_DIST_DIR: SELFHOST_WEB_DIST, else web/dist next to the executable's bundle
 // root. Served from disk; when the directory is absent the SPA embedded in the binary
@@ -229,7 +229,9 @@ func NewServer(cfg *config.Config, eng Engine, sessionSecret []byte, browser bro
 	s.httpSrv = &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: 60 * time.Second,
-		ErrorLog:          log.New(os.Stderr, "backend.server http: ", log.LstdFlags),
+		// No WriteTimeout: SSE log streams and the noVNC WebSocket stay open indefinitely.
+		IdleTimeout: 120 * time.Second,
+		ErrorLog:    newSlogLogger("backend.server.http", slog.LevelWarn),
 	}
 	return s
 }
