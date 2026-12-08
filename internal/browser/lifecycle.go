@@ -548,13 +548,14 @@ func (s *Session) buildFingerprint(country, localeDefault, tzDefault string) ses
 	return fp
 }
 
-// countryISO2 maps the task country names in use to their ISO-3166 alpha-2 code, for the
-// exit-IP consistency check. Unknown countries are skipped (best-effort warning only).
+// countryISO2 maps the task country names (catalog.Countries; a test keeps them covered) to
+// their ISO-3166 alpha-2 code, for the exit-IP consistency check.
 var countryISO2 = map[string]string{
 	"united states": "US", "japan": "JP", "singapore": "SG", "china": "CN",
 	"united kingdom": "GB", "germany": "DE", "canada": "CA", "australia": "AU",
 	"france": "FR", "india": "IN", "brazil": "BR", "south korea": "KR",
 	"netherlands": "NL", "hong kong": "HK", "taiwan": "TW",
+	"switzerland": "CH", "sweden": "SE", "mexico": "MX",
 }
 
 // warnGeoInconsistency compares the proxy exit country to the task (billing) country and warns on

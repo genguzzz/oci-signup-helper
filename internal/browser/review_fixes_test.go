@@ -13,6 +13,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom/domtest"
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
+	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 )
 
 func TestDebugLinesGoToTheLiveViewWithoutAStateSave(t *testing.T) {
@@ -56,6 +57,14 @@ func TestSafeExtractRejectsWritesThroughArchiveSymlinks(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "..", "pwned")); statErr == nil {
 		t.Fatal("file written outside the destination")
+	}
+}
+
+func TestEveryCatalogCountryHasAnISOCodeForTheGeoCheck(t *testing.T) {
+	for _, c := range catalog.Countries {
+		if countryISO2[strings.ToLower(c["name"])] == "" {
+			t.Errorf("countryISO2 lacks %q", c["name"])
+		}
 	}
 }
 
