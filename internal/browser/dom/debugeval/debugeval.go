@@ -1,9 +1,9 @@
 // Package debugeval runs JavaScript in a live page for the operator's opt-in debugger only
 // (live debugger action eval_js, enabled with SELFHOST_DEBUG_EVAL=true, loopback-only route).
 //
-// It lives outside internal/browser and internal/browser/dom on purpose: automation code must
-// never evaluate JavaScript, and the static check in internal/browser/driver_test.go scans those
-// packages for it.
+// It is a separate package on purpose: automation code must never evaluate JavaScript, and the
+// static check in internal/browser/driver_test.go scans every package under internal/browser and
+// internal/captcha for it, excluding only this one.
 package debugeval
 
 import (

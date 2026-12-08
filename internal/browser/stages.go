@@ -75,17 +75,7 @@ func (s *Session) stage1Basic(page dom.Page) {
 		if load > 1 {
 			s.emit("warn", fmt.Sprintf("Stage 1 try %d failed (%s); reloading the signup page", load-1, lastError))
 		}
-		var r any
-		func() {
-			defer func() {
-				r = recover()
-				if r == nil {
-					return
-				}
-				if _, ok := r.(*stageBlocked); ok || isControl(r) {
-					panic(r)
-				}
-			}()
+		err := tryKeepBlocked(func() {
 			s.openSignupPage(page)
 			s.fillIdentity(page)
 			if s.passCaptchaHook != nil {
@@ -94,17 +84,17 @@ func (s *Session) stage1Basic(page dom.Page) {
 				s.passCaptcha(page)
 			}
 			s.submitVerifyEmail(page)
-		}()
-		if r == nil {
+		})
+		if err == nil {
 			return
 		}
-		if rt, ok := r.(*stage1Retry); ok {
+		if rt, ok := err.(*stage1Retry); ok {
 			lastError = rt.msg
 		} else {
 			// page load timeout, detached frame, ...: a reload fixes these
-			lastError = errLine(panicErr(r))
+			lastError = errLine(err)
 			if lastError == "" {
-				lastError = fmt.Sprintf("%T", r)
+				lastError = fmt.Sprintf("%T", err)
 			}
 		}
 	}

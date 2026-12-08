@@ -47,7 +47,7 @@ func blocked(reason, hint string) *stageBlocked { return &stageBlocked{reason: r
 // _StageInterrupted, _StageRedirect): raise` blocks.
 func isControl(v any) bool {
 	switch v.(type) {
-	case sessionStopped, *sessionStopped, *stageInterrupted, *stageRedirect:
+	case sessionStopped, *stageInterrupted, *stageRedirect: // sessionStopped is only raised by value
 		return true
 	}
 	return false
@@ -83,7 +83,7 @@ func try(fn func()) (err error) {
 	return nil
 }
 
-// tryStage1 is like try but also lets stage blocks through (the Stage 1 loop re-raises
+// tryKeepBlocked is like try but also lets stage blocks through (the Stage 1 loop re-raises
 // _StageBlocked).
 func tryKeepBlocked(fn func()) (err error) {
 	defer func() {

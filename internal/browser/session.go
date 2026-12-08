@@ -1495,7 +1495,6 @@ func typedValueMatches(loc dom.Locator, value string) bool {
 
 var forIDRE = regexp.MustCompile(`^[A-Za-z0-9_:.-]+$`)
 
-// labelCheckbox returns the checkbox a label wraps or points at via for=, or nil.
 // clickCheckboxLikeAPerson clicks the checkbox square when it is visible, otherwise the label
 // text to the left of the label's first link, and never a link: agreement labels embed links to
 // the terms, and a click on one opens the document in a new tab. Returns what it clicked
@@ -1542,6 +1541,7 @@ func (s *Session) clickCheckboxLikeAPerson(target dom.Target, labelLoc, box dom.
 	return "label"
 }
 
+// labelCheckbox returns the checkbox a label wraps or points at via for=, or nil.
 func labelCheckbox(target dom.Target, labelLoc dom.Locator) dom.Locator {
 	inner := labelLoc.Locator("input[type='checkbox']")
 	if n, err := inner.Count(); err == nil && n > 0 {
