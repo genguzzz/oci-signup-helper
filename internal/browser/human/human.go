@@ -290,22 +290,31 @@ func (h *Input) Pause(minMs, maxMs int) {
 }
 
 // MoveTo moves page.mouse along a curved human trajectory to (tx, ty).
+//
+// The move lasts a Fitts-like time (~0.3 s short hops, ~0.6 s across a form) and samples a point
+// every ~16 ms, like a 60 Hz pointer: hCaptcha's motion data showed one point per ~32 ms before
+// (each CDP move costs ~14 ms on top of the old sleep). Time spent in the move call is subtracted
+// from the interval. The min-jerk spacing of BezierPath's points makes the speed rise and fall.
 func (h *Input) MoveTo(page dom.Page, tx, ty float64) {
 	mover, ok := mouseOf(page).(dom.MouseMover)
 	if !ok {
 		return
 	}
 	start := getCursor(page)
-	pts := BezierPath(start, Point{tx, ty}, 0)
-	n := len(pts)
+	dist := math.Hypot(tx-start.X, ty-start.Y)
+	total := (180 + 110*math.Log2(1+dist/30)) * uniform(0.85, 1.15)
+	steps := int(math.Max(6, math.Min(60, total/16)))
+	pts := BezierPath(start, Point{tx, ty}, steps)
+	interval := total / float64(len(pts))
 	for i, p := range pts {
+		t0 := time.Now()
 		if err := mover.Move(p.X, p.Y); err != nil {
 			return
 		}
 		setCursor(page, p)
-		if n > 1 && i < n-1 {
-			edge := 1.0 + 0.6*math.Abs(float64(i)/float64(n-1)-0.5)
-			h.sleepMs(uniform(10.0, 22.0) * edge) // ~0.3-0.7 s per move, slower at both ends
+		if i < len(pts)-1 {
+			spent := float64(time.Since(t0).Microseconds()) / 1000
+			h.sleepMs(interval + uniform(-2, 2) - spent)
 		}
 	}
 }

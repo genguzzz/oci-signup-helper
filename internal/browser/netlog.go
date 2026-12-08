@@ -20,7 +20,7 @@ import (
 // password, card number, CVV and verification-link tokens are replaced before anything is
 // written, and any other card-like number (13-19 digits passing Luhn) is masked too.
 
-const netLogBodyLimit = 16 << 10
+const netLogBodyLimit = 64 << 10
 
 var longDigitsRE = regexp.MustCompile(`\d[\d -]{10,}\d`)
 
@@ -66,11 +66,11 @@ func maskNetLog(text string, secrets []string) string {
 	for _, v := range secrets {
 		text = strings.ReplaceAll(text, v, "[secret]")
 	}
-	// Backstop for card numbers in other formats: 13-19 digits that pass the Luhn check
-	// (timestamps and ids mostly do not, so request timing stays readable).
+	// Backstop for card numbers in other formats: 13-19 digits with a card-network first digit
+	// (2-6) that pass the Luhn check. Epoch-millisecond timestamps start with 1 and stay readable.
 	return longDigitsRE.ReplaceAllStringFunc(text, func(m string) string {
 		d := strings.NewReplacer(" ", "", "-", "").Replace(m)
-		if len(d) >= 13 && len(d) <= 19 && luhnValid(d) {
+		if len(d) >= 13 && len(d) <= 19 && d[0] >= '2' && d[0] <= '6' && luhnValid(d) {
 			return "[card]"
 		}
 		return m
