@@ -490,7 +490,11 @@ func (e *Engine) DeleteTask(taskID string) error {
 	e.queue = removeStr(e.queue, taskID)
 	e.mu.Unlock()
 	if e.hasBrowserSession(taskID) {
-		_, _ = e.browser.Stop(taskID)
+		// Like Python, keep the task when its browser could not be stopped: deleting it would
+		// orphan a running session that nothing references any more.
+		if _, err := e.browser.Stop(taskID); err != nil {
+			return err
+		}
 	}
 	e.mu.Lock()
 	if removed, ok := e.tasks[taskID]; ok {
@@ -697,7 +701,10 @@ func (e *Engine) StopTask(taskID string) (M, error) {
 	e.queue = removeStr(e.queue, taskID)
 	e.mu.Unlock()
 	if e.hasBrowserSession(taskID) {
-		_, _ = e.browser.Stop(taskID)
+		// Like Python, a failed stop aborts before the task is marked stopped.
+		if _, err := e.browser.Stop(taskID); err != nil {
+			return nil, err
+		}
 	}
 	stoppedName := ""
 	e.mu.Lock()
@@ -761,8 +768,8 @@ func (e *Engine) requireLiveSession(taskID string, allowTerminal bool) (M, error
 	return snap, nil
 }
 
-func (e *Engine) syncIfReturned(st browserapi.State, err error, taskID string) {
-	if err != nil || st.TaskID != taskID {
+func (e *Engine) syncIfReturned(st browserapi.State, taskID string) {
+	if st.TaskID != taskID {
 		return
 	}
 	e.mu.Lock()
@@ -779,7 +786,10 @@ func (e *Engine) PauseTask(taskID string) (M, error) {
 		return nil, err
 	}
 	st, err := e.browser.Pause(taskID)
-	e.syncIfReturned(st, err, taskID)
+	if err != nil {
+		return nil, err
+	}
+	e.syncIfReturned(st, taskID)
 	e.recordEvent("task_paused", "Paused task "+taskID, taskID, "info")
 	e.publishState()
 	return e.GetTask(taskID)
@@ -790,7 +800,10 @@ func (e *Engine) ResumeTask(taskID string, advance bool) (M, error) {
 		return nil, err
 	}
 	st, err := e.browser.Resume(taskID, advance)
-	e.syncIfReturned(st, err, taskID)
+	if err != nil {
+		return nil, err
+	}
+	e.syncIfReturned(st, taskID)
 	mode := ""
 	if advance {
 		mode = " (advance stage)"
@@ -818,7 +831,10 @@ func (e *Engine) RetryTaskStage(taskID, stageID string) (M, error) {
 	live := map[string]bool{"starting": true, "running": true, "paused": true, "awaiting_human": true, "completed": true, "failed": true, "error": true}
 	if S(snap["task_id"]) == taskID && live[S(snap["status"])] {
 		st, err := e.browser.RetryStage(taskID, stageClean)
-		e.syncIfReturned(st, err, taskID)
+		if err != nil {
+			return nil, err
+		}
+		e.syncIfReturned(st, taskID)
 		label := stageClean
 		if label == "" {
 			label = S(snap["current_stage"])
@@ -850,7 +866,10 @@ func (e *Engine) SkipTaskStage(taskID, stageID string) (M, error) {
 		return nil, err
 	}
 	st, serr := e.browser.SkipStage(taskID, stageClean)
-	e.syncIfReturned(st, serr, taskID)
+	if serr != nil {
+		return nil, serr
+	}
+	e.syncIfReturned(st, taskID)
 	label := stageClean
 	if label == "" {
 		label = S(snap["current_stage"])

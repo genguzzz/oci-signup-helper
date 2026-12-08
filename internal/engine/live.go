@@ -403,7 +403,9 @@ func (e *Engine) activeTaskID() string {
 func (e *Engine) TelegramResumeText() string {
 	if e.browser != nil && e.browser.ActiveCount() > 0 {
 		if tid := e.activeTaskID(); tid != "" {
-			_, _ = e.ResumeTask(tid, false)
+			if _, err := e.ResumeTask(tid, false); err != nil {
+				return fmt.Sprintf("Failed to resume task %s: %s", tid, err)
+			}
 			return fmt.Sprintf("Resumed active task %s.", tid)
 		}
 	}
@@ -413,7 +415,9 @@ func (e *Engine) TelegramResumeText() string {
 func (e *Engine) TelegramPauseText() string {
 	if e.browser != nil && e.browser.ActiveCount() > 0 {
 		if tid := e.activeTaskID(); tid != "" {
-			_, _ = e.PauseTask(tid)
+			if _, err := e.PauseTask(tid); err != nil {
+				return fmt.Sprintf("Failed to pause task %s: %s", tid, err)
+			}
 			return fmt.Sprintf("Paused active task %s.", tid)
 		}
 		e.stopAllSessions()

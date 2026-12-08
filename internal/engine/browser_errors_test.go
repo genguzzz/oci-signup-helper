@@ -9,6 +9,17 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 )
 
+func hasEvent(eng *Engine, evType, taskID string) bool {
+	eng.mu.Lock()
+	defer eng.mu.Unlock()
+	for _, ev := range eng.events {
+		if ev["type"] == evType && ev["task_id"] == taskID {
+			return true
+		}
+	}
+	return false
+}
+
 func inQueue(eng *Engine, taskID string) bool {
 	eng.mu.Lock()
 	defer eng.mu.Unlock()
@@ -58,5 +69,62 @@ func TestScheduledLaunchFailureIsNotRequeued(t *testing.T) {
 	eng.RunSchedulerTick(time.Now().UTC().Add(30 * time.Minute))
 	if !inQueue(eng, tid) {
 		t.Fatal("a slot conflict should stay queued")
+	}
+}
+
+func TestStageControlsPropagateBrowserErrors(t *testing.T) {
+	eng, b := newTestEngine(t)
+	tid := mkTask(t, eng, 1, "")
+	if _, err := eng.StartTask(tid, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	cases := []struct {
+		op, event string
+		call      func() error
+	}{
+		{"pause", "task_paused", func() error { _, err := eng.PauseTask(tid); return err }},
+		{"resume", "task_resumed", func() error { _, err := eng.ResumeTask(tid, false); return err }},
+		{"retry", "stage_retried", func() error { _, err := eng.RetryTaskStage(tid, ""); return err }},
+		{"skip", "stage_skipped", func() error { _, err := eng.SkipTaskStage(tid, ""); return err }},
+	}
+	for _, c := range cases {
+		b.errs[c.op] = boom
+		if err := c.call(); !errors.Is(err, boom) {
+			t.Errorf("%s: %v", c.op, err)
+		}
+		if hasEvent(eng, c.event, tid) {
+			t.Errorf("%s recorded %s despite the error", c.op, c.event)
+		}
+		delete(b.errs, c.op)
+	}
+
+	b.errs["pause"] = boom
+	if got := eng.TelegramPauseText(); !strings.HasPrefix(got, "Failed to pause task "+tid) {
+		t.Fatal(got)
+	}
+	delete(b.errs, "pause")
+	b.errs["resume"] = boom
+	if got := eng.TelegramResumeText(); !strings.HasPrefix(got, "Failed to resume task "+tid) {
+		t.Fatal(got)
+	}
+	delete(b.errs, "resume")
+
+	b.errs["stop"] = boom
+	if _, err := eng.StopTask(tid); !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	if got, _ := eng.GetTask(tid); got["status"] == "stopped" || hasEvent(eng, "task_stopped", tid) {
+		t.Fatal("a failed stop must not mark the task stopped")
+	}
+	if err := eng.DeleteTask(tid); !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	if _, err := eng.GetTask(tid); err != nil {
+		t.Fatal("the task must survive a failed browser stop:", err)
+	}
+	delete(b.errs, "stop")
+	if err := eng.DeleteTask(tid); err != nil {
+		t.Fatal(err)
 	}
 }
