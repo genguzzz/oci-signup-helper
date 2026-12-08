@@ -24,6 +24,17 @@ func (e *ScheduleError) Error() string { return e.Msg }
 
 func schedErr(format string, a ...any) error { return &ScheduleError{fmt.Sprintf(format, a...)} }
 
+// fieldInt is int(value) for schedule field name. Python let int()'s ValueError escape, which
+// the panel reported as HTTP 500; a non-integer field is a bad schedule, so it is a ScheduleError
+// (HTTP 400) carrying int()'s message.
+func fieldInt(name string, v any) (int, error) {
+	n, err := pyInt(v)
+	if err != nil {
+		return 0, schedErr("%s must be an integer: %s", name, err)
+	}
+	return n, nil
+}
+
 // UtcNow is utc_now().
 func UtcNow() time.Time { return time.Now().UTC() }
 
@@ -235,11 +246,11 @@ func ComputeNextRun(schedule map[string]any, now time.Time) (any, error) {
 	if mode == "manual" {
 		return nil, nil
 	}
-	maxRuns, err := pyInt(or(schedule["max_runs"], 0))
+	maxRuns, err := fieldInt("max_runs", or(schedule["max_runs"], 0))
 	if err != nil {
 		return nil, err
 	}
-	runCount, err := pyInt(or(schedule["run_count"], 0))
+	runCount, err := fieldInt("run_count", or(schedule["run_count"], 0))
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +272,7 @@ func ComputeNextRun(schedule map[string]any, now time.Time) (any, error) {
 		}
 		return ToUTCISO(target), nil
 	case "interval":
-		mins, err := pyInt(or(schedule["interval_minutes"], 0))
+		mins, err := fieldInt("interval_minutes", or(schedule["interval_minutes"], 0))
 		if err != nil {
 			return nil, err
 		}
@@ -336,13 +347,13 @@ func NormalizeSchedule(raw any, existing map[string]any, now time.Time) (map[str
 		runAt = isoOrNil(t, ok)
 	}
 
-	intervalMinutes, err := pyInt(or(get(in, "interval_minutes", get(base, "interval_minutes", 60)), 60))
+	intervalMinutes, err := fieldInt("interval_minutes", or(get(in, "interval_minutes", get(base, "interval_minutes", 60)), 60))
 	if err != nil {
 		return nil, err
 	}
 	dailyTime := strings.TrimFunc(pyStr(or(get(in, "daily_time", get(base, "daily_time", "08:00")), "08:00")), unicode.IsSpace)
 	cron := strings.TrimFunc(pyStr(or(get(in, "cron", get(base, "cron", "")), "")), unicode.IsSpace)
-	maxRuns, err := pyInt(or(get(in, "max_runs", get(base, "max_runs", 0)), 0))
+	maxRuns, err := fieldInt("max_runs", or(get(in, "max_runs", get(base, "max_runs", 0)), 0))
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +362,7 @@ func NormalizeSchedule(raw any, existing map[string]any, now time.Time) (map[str
 	}
 
 	// Reset run_count if schedule config changed or user explicitly re-enabled a once schedule
-	runCount, err := pyInt(or(base["run_count"], 0))
+	runCount, err := fieldInt("run_count", or(base["run_count"], 0))
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +427,7 @@ func MarkTriggered(schedule map[string]any, now time.Time) (map[string]any, erro
 	for k, v := range schedule {
 		updated[k] = v
 	}
-	runCount, err := pyInt(or(updated["run_count"], 0))
+	runCount, err := fieldInt("run_count", or(updated["run_count"], 0))
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +436,7 @@ func MarkTriggered(schedule map[string]any, now time.Time) (map[string]any, erro
 	updated["last_triggered_at"] = ToUTCISO(ref)
 
 	mode := strings.ToLower(pyStr(or(updated["mode"], "manual")))
-	maxRuns, err := pyInt(or(updated["max_runs"], 0))
+	maxRuns, err := fieldInt("max_runs", or(updated["max_runs"], 0))
 	if err != nil {
 		return nil, err
 	}

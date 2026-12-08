@@ -10,8 +10,8 @@ import (
 	"unicode"
 )
 
-// ValueError mirrors a plain Python ValueError/TypeError raised by int() on a bad schedule value
-// (it is NOT a ScheduleError, exactly as in Python).
+// ValueError mirrors a plain Python ValueError/TypeError raised by int() on a bad value. The
+// schedule functions wrap it in a ScheduleError (see fieldInt) so it maps to HTTP 400.
 type ValueError struct{ Msg string }
 
 func (e *ValueError) Error() string { return e.Msg }

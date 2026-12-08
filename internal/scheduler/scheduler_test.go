@@ -139,6 +139,8 @@ func TestScheduleErrors(t *testing.T) {
 		{map[string]any{"mode": "once", "enabled": true}, "run_at is required for one-time schedule"},
 		{map[string]any{"mode": "once", "run_at": "tomorrow"}, "invalid ISO datetime: 'tomorrow'"},
 		{map[string]any{"mode": "once", "max_runs": -1.0}, "max_runs cannot be negative"},
+		{map[string]any{"mode": "interval", "interval_minutes": "abc"}, "interval_minutes must be an integer: invalid literal for int() with base 10: 'abc'"},
+		{map[string]any{"mode": "interval", "max_runs": "1.5"}, "max_runs must be an integer: invalid literal for int() with base 10: '1.5'"},
 	}
 	for _, c := range cases {
 		_, err := NormalizeSchedule(c.raw, nil, now)
