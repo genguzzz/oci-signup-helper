@@ -408,3 +408,66 @@ func TestLegacyCardsEncMigration(t *testing.T) {
 		t.Fatal("cvv")
 	}
 }
+
+func TestLegacyMigrationIsAtomicAndFillsMissingColumns(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{"cards": []any{
+		// No brand, expiry or timestamps: migrated with load()'s defaults instead of NULL.
+		map[string]any{"id": "aaaaaa000001", "number": "4012888888881881", "cvv": "111"},
+		map[string]any{"id": "bbbbbb000002", "number": "5555555555554444", "cvv": "222", "brand": "mastercard",
+			"exp_month": "01", "exp_year": "2031", "created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-01T00:00:00Z"},
+	}}
+	if err := st.SaveNamed(StoreName, legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	// Make the second insert fail: nothing may be committed and cards.enc must survive.
+	db, err := sql.Open("sqlite", filepath.Join(dir, "cards.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE cards (id TEXT PRIMARY KEY, brand TEXT NOT NULL, last4 TEXT NOT NULL,
+			exp_month TEXT NOT NULL, exp_year TEXT NOT NULL, payload BLOB NOT NULL,
+			used_count INTEGER NOT NULL DEFAULT 0, last_used_at TEXT,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TRIGGER fail_second BEFORE INSERT ON cards WHEN NEW.id = 'bbbbbb000002'
+			BEGIN SELECT RAISE(ABORT, 'injected failure'); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := NewCardVault(st); err == nil {
+		t.Fatal("expected the injected failure")
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM cards").Scan(&n); err != nil || n != 0 {
+		t.Fatal("partial migration committed:", n, err)
+	}
+	if !st.HasNamed(StoreName) {
+		t.Fatal("cards.enc purged after a failed migration")
+	}
+
+	// Once the failure is gone the retry migrates everything and purges cards.enc.
+	if _, err := db.Exec("DROP TRIGGER fail_second"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	v, err := NewCardVault(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if st.HasNamed(StoreName) {
+		t.Fatal("cards.enc not purged")
+	}
+	a, b := v.GetPublic("aaaaaa000001"), v.GetPublic("bbbbbb000002")
+	if a == nil || b == nil || a["brand"] != "visa" || a["exp_month"] != "" || a["created_at"] == "" || b["last4"] != "4444" {
+		t.Fatal(a, b)
+	}
+}

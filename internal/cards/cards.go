@@ -204,12 +204,21 @@ func dbValue(x any) any {
 	}
 }
 
+// execer is the Exec method shared by *sql.DB and *sql.Tx.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
 func (v *CardVault) persistUnlocked(card map[string]any) error {
+	return v.persistWith(v.db, card)
+}
+
+func (v *CardVault) persistWith(ex execer, card map[string]any) error {
 	payload, err := v.sealPayload(card)
 	if err != nil {
 		return err
 	}
-	_, err = v.db.Exec(`
+	_, err = ex.Exec(`
             INSERT INTO cards (
                 id, brand, last4, exp_month, exp_year, payload,
                 used_count, last_used_at, created_at, updated_at
@@ -317,20 +326,47 @@ func (v *CardVault) migrateLegacy() error {
 	if !ok {
 		return nil
 	}
+	// One transaction for the whole import: a failure part-way leaves the database empty and
+	// cards.enc in place, so the next start retries instead of orphaning the remaining cards.
+	tx, err := v.db.Begin()
+	if err != nil {
+		return err
+	}
+	var migrated []map[string]any
+	now := pyval.UTCISO()
 	for _, it := range list {
 		item, ok := it.(map[string]any)
 		if !ok || !pyval.Truthy(item["id"]) || !pyval.Truthy(item["number"]) {
 			continue
 		}
-		// TODO(port): Python raises KeyError when brand/exp_month/exp_year/created_at/updated_at
-		// are missing from a legacy record; here they are written as NULL and the insert fails.
-		if err := v.persistUnlocked(item); err != nil {
+		// Python raised KeyError on a legacy record without these keys, and NULL would violate
+		// the NOT NULL columns; fill the same defaults load() uses when reading a row.
+		fillMissing(item, "brand", "visa")
+		fillMissing(item, "exp_month", "")
+		fillMissing(item, "exp_year", "")
+		fillMissing(item, "created_at", now)
+		fillMissing(item, "updated_at", pyval.OrStr(item["created_at"], now))
+		if err := v.persistWith(tx, item); err != nil {
+			_ = tx.Rollback()
 			return err
 		}
+		migrated = append(migrated, item)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, item := range migrated {
 		v.cards.Set(pyval.Str(item["id"]), v.indexEntry(item))
 	}
 	_, err = v.store.PurgeNamed(StoreName)
 	return err
+}
+
+// fillMissing sets m[k] to def when it is absent or None.
+func fillMissing(m map[string]any, k string, def any) {
+	if m[k] == nil {
+		m[k] = def
+	}
 }
 
 // fingerprint is the process-local keyed hash used only to detect duplicate imports.
