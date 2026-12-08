@@ -401,6 +401,11 @@ func (m *Manager) OwnsCurrentGoroutine() bool {
 }
 
 // Focus makes taskID the default session and brings its window to the front.
+//
+// Raising the window runs on the session goroutine, which only serves commands between
+// browser steps (not while it acquires the display or launches the browser), so it can
+// take seconds. It is fire-and-forget: the panel must not wait on it to open the live view.
+// Before the page exists there is no window to raise.
 func (m *Manager) Focus(taskID string) (browserapi.State, error) {
 	m.mu.Lock()
 	s, ok := m.byID[taskID]
@@ -410,8 +415,8 @@ func (m *Manager) Focus(taskID string) (browserapi.State, error) {
 	}
 	m.focused = taskID
 	m.mu.Unlock()
-	if sess, ok := s.(*Session); ok && sess.IsAlive() {
-		sess.BringToFront()
+	if sess, ok := s.(*Session); ok && sess.IsAlive() && sess.getPage() != nil {
+		go sess.BringToFront()
 	}
 	return s.snapshot(), nil
 }
