@@ -1093,7 +1093,7 @@ func safeMake[T any](make func(T) (Node, error), item T) (node Node, err error) 
 
 func parseLinks(text string) []string {
 	var out []string
-	for _, ln := range pySplitlines(text) {
+	for _, ln := range jsonval.SplitLines(text) {
 		if s := jsonval.Strip(ln); strings.Contains(s, "://") {
 			out = append(out, s)
 		}

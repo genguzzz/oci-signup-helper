@@ -278,7 +278,7 @@ func IterCardSources(text string) ([]CardSource, error) {
 	}
 	var out []CardSource
 	var pending []pend
-	for i, raw := range pyval.SplitLines(text) {
+	for i, raw := range jsonval.SplitLines(text) {
 		lineno := i + 1
 		line := strings.TrimLeft(jsonval.Strip(raw), "\ufeff")
 		if line == "" || strings.HasPrefix(line, "#") {

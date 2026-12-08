@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Bool reports whether v is set: nil, false, "", zero numbers and empty lists or maps are false.
@@ -163,6 +164,37 @@ func TruncRunes(s string, n int) string {
 		i++
 	}
 	return s
+}
+
+// SplitLines splits s at every Unicode line boundary (\n, \r\n, \r, \v, \f, \x1c-\x1e, NEL,
+// LS, PS), dropping the separators. Subscription node keys depend on this exact set.
+func SplitLines(s string) []string {
+	var out []string
+	start := 0
+	i := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch r {
+		case '\n', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
+			out = append(out, s[start:i])
+			i += size
+			start = i
+			continue
+		case '\r':
+			out = append(out, s[start:i])
+			i += size
+			if i < len(s) && s[i] == '\n' {
+				i++
+			}
+			start = i
+			continue
+		}
+		i += size
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
 }
 
 // isoLayout is the stored timestamp format: UTC with fixed microseconds, so stored values also

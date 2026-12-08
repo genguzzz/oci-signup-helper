@@ -940,7 +940,7 @@ func (e *Engine) autoSaveProfileResources(profile M) (emailID, phoneID, addressI
 	}
 	digits := cleanPhoneDigits(strings.TrimSpace(jsonval.String(profile["phone"])))
 	if n := len(digits); n >= 7 && n <= 16 {
-		holder := strings.TrimSpace(fmt.Sprintf("%s %s", strOr(profile, "first_name"), strOr(profile, "last_name")))
+		holder := strings.TrimSpace(fmt.Sprintf("%s %s", jsonval.String(profile["first_name"]), jsonval.String(profile["last_name"])))
 		if phn, err := e.Resources.FindOrCreatePhone(digits, holder); err == nil {
 			phoneID = jsonval.String(phn["id"])
 		}
@@ -968,15 +968,6 @@ func (e *Engine) autoSaveProfileResources(profile M) (emailID, phoneID, addressI
 		}
 	}
 	return
-}
-
-// strOr is profile.get(k, "") rendered with str().
-func strOr(m M, k string) string {
-	v, ok := m[k]
-	if !ok {
-		return ""
-	}
-	return jsonval.String(v)
 }
 
 func autoSave(payload M) bool {

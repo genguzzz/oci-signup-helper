@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
 )
 
 const testUUID = "11111111-1111-4111-8111-111111111111"
@@ -461,7 +463,7 @@ func TestPythonHelpers(t *testing.T) {
 	if got := pyUnquote("a%20b%E4%B8%AD%zz%E4"); got != "a b中%zz�" {
 		t.Errorf("pyUnquote = %q", got)
 	}
-	if got := pySplitlines("a\r\nb\rc\n\nd e\n"); !reflect.DeepEqual(got, []string{"a", "b", "c", "", "d", "e"}) {
+	if got := jsonval.SplitLines("a\r\nb\rc\n\nd e\n"); !reflect.DeepEqual(got, []string{"a", "b", "c", "", "d", "e"}) {
 		t.Errorf("pySplitlines = %#v", got)
 	}
 	if got := CleanName("  \x01名字\x7f ", "fb"); got != "名字" {

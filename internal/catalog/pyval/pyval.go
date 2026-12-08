@@ -1,5 +1,5 @@
 // Package pyval holds the text-class helpers (Unicode \d and \s classes, code-point length and
-// tail, splitlines) and the insertion-ordered record map used by catalog, cards and resources.
+// tail) and the insertion-ordered record map used by catalog, cards and resources.
 // Generic JSON value conversion lives in internal/jsonval.
 package pyval
 
@@ -87,36 +87,6 @@ func CopyMap(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
 		out[k] = v
-	}
-	return out
-}
-
-// SplitLines is Python str.splitlines() (no keepends).
-func SplitLines(s string) []string {
-	var out []string
-	start := 0
-	i := 0
-	for i < len(s) {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		switch r {
-		case '\n', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
-			out = append(out, s[start:i])
-			i += size
-			start = i
-			continue
-		case '\r':
-			out = append(out, s[start:i])
-			i += size
-			if i < len(s) && s[i] == '\n' {
-				i++
-			}
-			start = i
-			continue
-		}
-		i += size
-	}
-	if start < len(s) {
-		out = append(out, s[start:])
 	}
 	return out
 }

@@ -3,6 +3,7 @@ package jsonval
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -64,6 +65,12 @@ func TestStripAndTrunc(t *testing.T) {
 	}
 	if got := TruncRunes("ab", 5); got != "ab" {
 		t.Errorf("TruncRunes short = %q", got)
+	}
+}
+
+func TestSplitLines(t *testing.T) {
+	if got := SplitLines("a\r\nb\rc\n\nd\u2028e\x1cf\n"); !reflect.DeepEqual(got, []string{"a", "b", "c", "", "d", "e", "f"}) {
+		t.Fatal(got)
 	}
 }
 

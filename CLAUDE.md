@@ -21,6 +21,7 @@ internal/resources      encrypted addresses, phones, emails, multi-group presets
 internal/cards          encrypted card store (SQLite); the API returns brand and last four only
 internal/catalog        countries, home regions, states, card brands, proxy presets
 internal/store          AES-256-GCM encrypted task & vault state
+internal/jsonval        JSON value helpers: truthiness, text, int, strip, the stored ISO timestamp format
 internal/proxypool      subscriptions + nodes, embedded sing-box (one loopback inbound per node), probes; sub_parser
 internal/notify         panel Telegram / Bark notifications, per-event switches
 internal/telegram       Telegram bot API (create bots, send)

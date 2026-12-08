@@ -12,9 +12,6 @@ func TestStringHelpers(t *testing.T) {
 	if Tail("日本語", 2) != "本語" || Tail("ab", 4) != "ab" {
 		t.Fatal("tail")
 	}
-	if got := SplitLines("a\r\nb\rc\n\nd e\n"); !reflect.DeepEqual(got, []string{"a", "b", "c", "", "d", "e"}) {
-		t.Fatal(got)
-	}
 }
 
 func TestOrderedMapSort(t *testing.T) {
