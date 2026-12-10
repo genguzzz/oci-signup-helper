@@ -795,6 +795,17 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 		proxyURL = defaultProxy
 	}
 
+	var browserKernel string
+	if kv, ok := data["browser_kernel"]; ok {
+		k, err := catalog.NormalizeBrowserKernel(jsonval.StringOr(kv, ""), true)
+		if err != nil {
+			return nil, resErr("%s", err.Error())
+		}
+		browserKernel = k
+	} else if existing != nil {
+		browserKernel = jsonval.StringOr(existing["browser_kernel"], "")
+	}
+
 	var prevOpts map[string]any
 	if len(existing) > 0 {
 		prevOpts = pyval.AsMap(existing["options"])
@@ -841,10 +852,11 @@ func (v *ResourceVault) normalizePreset(data, existing map[string]any, cardExist
 		"profile":     profileAny,
 		"card_id":     cardID,
 		"address_id":  linked(addressID, linkedAddr),
-		"email_id":    linked(emailID, linkedEmail),
-		"phone_id":    linked(phoneID, linkedPhone),
-		"proxy_url":   proxyURL,
-		"options":     options,
+		"email_id":       linked(emailID, linkedEmail),
+		"phone_id":       linked(phoneID, linkedPhone),
+		"proxy_url":      proxyURL,
+		"browser_kernel": browserKernel,
+		"options":        options,
 	}, nil
 }
 
@@ -937,9 +949,10 @@ func (v *ResourceVault) ClonePreset(presetID string) (map[string]any, error) {
 		"card_id":     get("card_id"),
 		"address_id":  get("address_id"),
 		"email_id":    get("email_id"),
-		"phone_id":    get("phone_id"),
-		"proxy_url":   get("proxy_url"),
-		"options":     pyval.CopyMap(pyval.AsMap(src["options"])),
+		"phone_id":       get("phone_id"),
+		"proxy_url":      get("proxy_url"),
+		"browser_kernel": get("browser_kernel"),
+		"options":        pyval.CopyMap(pyval.AsMap(src["options"])),
 	}
 	v.mu.Unlock()
 	return v.AddPreset(payload, nil, "")

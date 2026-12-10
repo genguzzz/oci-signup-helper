@@ -49,6 +49,7 @@ const form = reactive<{
   description: string
   card_id: string
   proxy_url: string
+  browser_kernel: string
   address_id: string
   email_id: string
   phone_id: string
@@ -59,6 +60,7 @@ const form = reactive<{
   description: '',
   card_id: '',
   proxy_url: '',
+  browser_kernel: '',
   address_id: '',
   email_id: '',
   phone_id: '',
@@ -103,6 +105,7 @@ function openCreate() {
   form.description = ''
   form.card_id = state.cards[0]?.id || ''
   form.proxy_url = state.features.default_proxy || ''
+  form.browser_kernel = ''
   form.address_id = ''
   form.email_id = ''
   form.phone_id = ''
@@ -117,6 +120,7 @@ function openEdit(preset: PresetItem) {
   form.description = preset.description || ''
   form.card_id = preset.card_id || ''
   form.proxy_url = preset.proxy_url ?? ''
+  form.browser_kernel = preset.browser_kernel || ''
   form.address_id = preset.address_id || ''
   form.email_id = preset.email_id || ''
   form.phone_id = preset.phone_id || ''
@@ -137,6 +141,7 @@ async function handleSave() {
       email_id: form.email_id || undefined,
       phone_id: form.phone_id || undefined,
       proxy_url: form.proxy_url,
+      browser_kernel: form.browser_kernel,
       options: { ...form.options },
     }
     const res = editingPreset.value
@@ -273,6 +278,10 @@ function handleMenuAction(key: string, preset: PresetItem) {
             <span class="meta-k">代理</span>
             <span class="meta-v">{{ proxyDisplayName(preset.proxy_url) }}</span>
           </div>
+          <div v-if="preset.browser_kernel" class="meta-line">
+            <span class="meta-k">内核</span>
+            <span class="meta-v mono">{{ preset.browser_kernel }}</span>
+          </div>
         </div>
 
         <div class="preset-foot">
@@ -333,11 +342,13 @@ function handleMenuAction(key: string, preset: PresetItem) {
             :options="form.options"
             :card-id="form.card_id"
             :proxy-url="form.proxy_url"
+            :browser-kernel="form.browser_kernel"
             :address-id="form.address_id"
             :email-id="form.email_id"
             :phone-id="form.phone_id"
             @update:card-id="(v) => (form.card_id = v)"
             @update:proxy-url="(v) => (form.proxy_url = v)"
+            @update:browser-kernel="(v) => (form.browser_kernel = v)"
             @update:address-id="(v) => (form.address_id = v)"
             @update:email-id="(v) => (form.email_id = v)"
             @update:phone-id="(v) => (form.phone_id = v)"

@@ -153,7 +153,7 @@ chmod 0755 "$upload"
 got="$("$upload" --version 2>/dev/null || true)"
 [[ "$got" == "$version" ]] || { echo "uploaded binary reports '${got}', expected ${version}" >&2; rm -f "$upload"; exit 1; }
 
-browsers="$(docker exec "$container" sh -c 'cat /proc/[0-9]*/comm 2>/dev/null' | grep -cE '^(chrome|chromium)$' || true)"
+browsers="$(docker exec "$container" sh -c 'cat /proc/[0-9]*/comm 2>/dev/null' | grep -cE '^(chrome|chromium|camoufox|camoufox-bin|firefox|firefox-bin)$' || true)"
 if [[ "${browsers:-0}" -gt 0 && "$force" != 1 ]]; then
     echo "${browsers} browser processes are running in ${container}; rerun with --force to replace them" >&2
     rm -f "$upload"

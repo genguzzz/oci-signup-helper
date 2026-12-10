@@ -38,7 +38,7 @@ var CategoryLabels = map[string]string{
 }
 
 var (
-	BrowserNames   = []string{"chrome", "chromium", "headless_shell", "cloakbrowser"}
+	BrowserNames = []string{"chrome", "chromium", "headless_shell", "cloakbrowser", "camoufox", "camoufox-bin", "firefox", "firefox-bin"}
 	DisplayArgRE   = regexp.MustCompile(`(?:^|\s)(?:-display\s+)?:(\d+)(?:\.\d+)?(?:\s|$)`)
 	BrowserTypeRE  = regexp.MustCompile(`--type=([\w-]+)`)
 	SmapsKeys      = map[string]string{"Rss": "rss", "Pss": "pss", "Private_Clean": "priv_clean", "Private_Dirty": "priv_dirty", "Swap": "swap"}

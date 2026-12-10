@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -47,7 +48,13 @@ func (f *fakeResources) GetPreset(id string) M {
 	}
 	return nil
 }
-func (f *fakeResources) AddPreset(d M, _ func(string) bool, _ string) (M, error) { return d, nil }
+func (f *fakeResources) AddPreset(d M, _ func(string) bool, _ string) (M, error) {
+	p := CopyMap(d)
+	id := fmt.Sprintf("prs-%d", len(f.presets)+1)
+	p["id"] = id
+	f.presets[id] = CopyMap(p)
+	return p, nil
+}
 func (f *fakeResources) UpdatePreset(id string, d M, _ func(string) bool, _ string) (M, error) {
 	return d, nil
 }

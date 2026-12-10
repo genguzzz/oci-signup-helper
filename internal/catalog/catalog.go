@@ -501,6 +501,46 @@ func GenerateAutoPassword(length ...int) string {
 	return string(chars)
 }
 
+// BrowserKernels are the selectable browser engines (per-task or server default).
+var BrowserKernels = []map[string]string{
+	{
+		"id":          "cloakbrowser",
+		"label":       "CloakBrowser (Stealth Chromium)",
+		"engine":      "chromium",
+		"description": "C++-patched stealth Chromium with native Windows persona & Patchright CDP driver",
+	},
+	{
+		"id":          "camoufox",
+		"label":       "Camoufox (Stealth Firefox)",
+		"engine":      "firefox",
+		"description": "C++-patched stealth Firefox with bundled Windows fonts & distinct Gecko/TLS fingerprint",
+	},
+	{
+		"id":          "chromium",
+		"label":       "Patchright Chromium (Fallback)",
+		"engine":      "chromium",
+		"description": "Standard Patchright Chromium without C++ fingerprint overrides",
+	},
+}
+
+// NormalizeBrowserKernel validates a browser kernel id. Empty is allowed when allowEmpty=true
+// (meaning "use server default").
+func NormalizeBrowserKernel(raw string, allowEmpty bool) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(raw))
+	if k == "" {
+		if allowEmpty {
+			return "", nil
+		}
+		return "cloakbrowser", nil
+	}
+	for _, item := range BrowserKernels {
+		if item["id"] == k {
+			return k, nil
+		}
+	}
+	return "", fmt.Errorf("browser_kernel must be one of: cloakbrowser, camoufox, chromium (or empty for default)")
+}
+
 // CatalogPayload is catalog_payload.
 func CatalogPayload() map[string]any {
 	brands := make([]map[string]any, 0, len(CardBrandOrder))
@@ -509,11 +549,12 @@ func CatalogPayload() map[string]any {
 		brands = append(brands, map[string]any{"id": k, "label": v["label"], "code": v["code"]})
 	}
 	return map[string]any{
-		"countries":    Countries,
-		"locales":      Locales,
-		"timezones":    Timezones,
-		"home_regions": HomeRegions,
-		"us_states":    USStates,
-		"card_brands":  brands,
+		"countries":       Countries,
+		"locales":         Locales,
+		"timezones":       Timezones,
+		"home_regions":    HomeRegions,
+		"us_states":       USStates,
+		"card_brands":     brands,
+		"browser_kernels": BrowserKernels,
 	}
 }

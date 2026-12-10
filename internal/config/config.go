@@ -510,7 +510,7 @@ func Load(env Env) (*Config, error) {
 	}
 	headless := ParseBool(env.get("SELFHOST_BROWSER_HEADLESS"), !(novnc != "" || displayMode == "session"))
 	kernel := strings.ToLower(strings.TrimSpace(envDefault(env, "SELFHOST_BROWSER_KERNEL", "cloakbrowser")))
-	if kernel != "cloakbrowser" && kernel != "chromium" {
+	if kernel != "cloakbrowser" && kernel != "camoufox" && kernel != "chromium" {
 		kernel = "cloakbrowser"
 	}
 	sbBase := 21000

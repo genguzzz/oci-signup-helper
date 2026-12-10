@@ -116,5 +116,12 @@ func newBrowserManager(cfg *config.Config, st *store.Store, eng *engine.Engine) 
 	}
 	o.Launcher = &browser.PlaywrightLauncher{DriverDir: browser.ResolveDriverDir(cfg.DataDir)}
 	o.ProbeExitIP = proxypool.ProbeProxy
+	eng.SetKernelProbe(func() map[string]bool {
+		return map[string]bool{
+			"cloakbrowser": browser.IsCloakBrowserAvailable(cfg.DataDir),
+			"camoufox":     browser.IsCamoufoxAvailable(cfg.DataDir),
+			"chromium":     true,
+		}
+	})
 	return browser.NewManager(o), nil
 }

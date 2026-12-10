@@ -664,6 +664,10 @@ function handleRowMenu(key: string, task: TaskItem) {
             <span>{{ cardLabel(task.card_id) }}</span>
             <span class="sep">·</span>
             <span>{{ proxyDisplayName(task.proxy_url) }}</span>
+            <template v-if="task.browser_kernel">
+              <span class="sep">·</span>
+              <span class="mono">{{ task.browser_kernel }}</span>
+            </template>
           </div>
         </div>
 

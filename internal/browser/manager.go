@@ -208,7 +208,8 @@ func (m *Manager) idleSnapshot() browserapi.State {
 	return browserapi.State{
 		Status: "idle", Detail: "Browser idle", CompletedStages: []string{}, StageStates: MakeInitialStageStates(),
 		NetworkErrors: []map[string]any{}, Screenshots: []map[string]any{}, Log: []map[string]any{},
-		NovncURL: novnc, Display: m.opts.Display, ProxyURL: m.opts.ProxyURL, FilledFields: []string{},
+		NovncURL: novnc, Display: m.opts.Display, ProxyURL: m.opts.ProxyURL, BrowserKernel: m.opts.BrowserKernel,
+		FilledFields: []string{},
 	}
 }
 
@@ -310,10 +311,14 @@ func (m *Manager) Start(req browserapi.StartRequest) (browserapi.State, error) {
 	if m.opts.ScreenshotsDir != "" {
 		ssPath = filepath.Join(m.opts.ScreenshotsDir, req.TaskID+".png")
 	}
+	kernel := strings.ToLower(strings.TrimSpace(req.BrowserKernel))
+	if kernel == "" {
+		kernel = m.opts.BrowserKernel
+	}
 	cfg := SessionConfig{
 		TaskID: req.TaskID, Profile: req.Profile, Card: req.Card, Options: req.Options, ProxyURL: proxy,
 		NovncURL: strings.ReplaceAll(m.opts.NovncURL, NovncTaskPlaceholder, req.TaskID), Display: m.opts.Display,
-		Headless: m.opts.Headless, BrowserKernel: m.opts.BrowserKernel, DataDir: m.opts.DataDir,
+		Headless: m.opts.Headless, BrowserKernel: kernel, DataDir: m.opts.DataDir,
 		ScreenshotPath: ssPath, ScreenshotsDir: m.opts.ScreenshotsDir, StartStage: req.StartStage, RunID: req.RunID,
 		FingerprintSeed: req.FingerprintSeed,
 		OnEvent:         m.opts.OnEvent, OnState: m.opts.OnState, Bridge: m.opts.Bridge, Solver: m.opts.Solver, Mail: m.opts.Mail,

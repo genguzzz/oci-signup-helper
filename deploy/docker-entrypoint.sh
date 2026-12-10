@@ -189,6 +189,11 @@ if [[ "${SELFHOST_DISPLAY_MODE:-session}" == "shared" ]] && \
     sleep 0.4
 fi
 
+# Auto-detect pre-baked Camoufox stealth Firefox binary in local self-built images.
+if [[ -z "${SELFHOST_CAMOUFOX_PATH:-}" && -x /opt/camoufox/camoufox-bin ]]; then
+    export SELFHOST_CAMOUFOX_PATH="/opt/camoufox/camoufox-bin"
+fi
+
 # Licensed Windows fonts the image cannot ship (see Dockerfile) live in <data>/fonts; fontconfig
 # reads them as the user's fonts.
 if [[ -d "${DATA_DIR}/fonts" ]]; then

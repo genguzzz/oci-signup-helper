@@ -6,7 +6,12 @@
 
 services:
   oci-signup-helper:
-    image: ghcr.io/genguzzz/oci-signup-helper:latest
+    # Self-built local runtime image (public GHCR publishing is disabled).
+    image: oci-signup-helper:local
+    build:
+      context: .
+      args:
+        PREFETCH_CAMOUFOX: "true"
     container_name: oci-signup-helper
     restart: unless-stopped
     security_opt:

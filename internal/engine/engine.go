@@ -147,8 +147,9 @@ type Engine struct {
 	Probe          ProbeFunc
 	Bus            *EventBus
 
-	notifier func(string)
-	browser  browserapi.Manager
+	notifier    func(string)
+	browser     browserapi.Manager
+	kernelProbe func() map[string]bool
 
 	mu            sync.Mutex
 	events        []M
@@ -381,6 +382,16 @@ func (e *Engine) archiveRunsUnlocked(task M, runs []any) {
 func (e *Engine) SetNotifier(n func(string))                    { e.notifier = n }
 func (e *Engine) SetProxyPool(p ProxyPool)                      { e.ProxyPool = p }
 func (e *Engine) SetSolverSettings(s browserapi.SolverSettings) { e.SolverSettings = s }
+
+// SetKernelProbe registers a callback that reports which browser kernels are installed/available.
+func (e *Engine) SetKernelProbe(fn func() map[string]bool) { e.kernelProbe = fn }
+
+func (e *Engine) availableKernels() map[string]bool {
+	if e.kernelProbe != nil {
+		return e.kernelProbe()
+	}
+	return map[string]bool{"cloakbrowser": true, "camoufox": false, "chromium": true}
+}
 func (e *Engine) SetNotifyHub(h NotifyHub)                      { e.NotifyHub = h }
 func (e *Engine) SetBrowser(b browserapi.Manager)               { e.browser = b }
 func (e *Engine) Browser() browserapi.Manager                   { return e.browser }
@@ -1156,6 +1167,11 @@ func (e *Engine) CreateTaskFromPreset(presetID string, overrides M) (M, error) {
 		payload["proxy_url"] = v
 	} else {
 		payload["proxy_url"] = getOr(preset, "proxy_url", "")
+	}
+	if v, ok := ov["browser_kernel"]; ok {
+		payload["browser_kernel"] = v
+	} else {
+		payload["browser_kernel"] = getOr(preset, "browser_kernel", "")
 	}
 	if v, ok := ov["schedule"]; ok {
 		payload["schedule"] = v

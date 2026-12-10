@@ -1,34 +1,19 @@
 name: docker
 
-# Runtime image ghcr.io/<owner>/oci-signup-helper:latest (modeled on genguzzz/sbpanel).
-# It holds NO application code: the entrypoint downloads the latest verified release binary
-# on container start (SELFHOST_VERSION pins one). Thus code releases do NOT rebuild Docker —
-# only changes to Dockerfile, deploy/docker-entrypoint.sh, pw-driver-version.txt (the browser
-# driver baked into the image), or manual dispatch trigger a build.
+# Docker build validation only — public GHCR image publishing is intentionally disabled.
+# Operators build the runtime image locally via `docker compose build` (image: oci-signup-helper:local)
+# so complete Windows font packs and optional pre-baked Camoufox stay local to their host.
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "Dockerfile"
-      - "deploy/docker-entrypoint.sh"
-      - "pw-driver-version.txt"
-      - ".github/workflows/docker.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  image:
-    name: Build, Scan & Publish Runtime Image
+  validate:
+    name: Validate Dockerfile & Entrypoint (No Publish)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-      security-events: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,47 +22,16 @@ jobs:
       - name: Validate entrypoint script syntax
         run: bash -n deploy/docker-entrypoint.sh
 
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=latest
-            type=sha,prefix=runtime-
-
-      - id: push
+      - name: Build local runtime image (no push)
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          provenance: mode=max
-          sbom: true
+          platforms: linux/amd64
+          push: false
+          load: false
+          build-args: |
+            PREFETCH_CAMOUFOX=false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - uses: actions/attest-build-provenance@v2
-        with:
-          subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-
-      - name: Trivy runtime image scan
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: ghcr.io/${{ github.repository }}:latest
-          format: "table"
-          severity: "CRITICAL,HIGH"
-          ignore-unfixed: true
-          exit-code: "0"

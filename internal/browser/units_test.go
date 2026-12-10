@@ -619,7 +619,7 @@ func TestStateJSONShapeMatchesBrowserStateToDict(t *testing.T) {
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)
 	want := []string{"task_id", "run_id", "status", "detail", "current_stage", "completed_stages", "stage_states", "blocker",
-		"network_errors", "screenshots", "log", "updated_at", "novnc_url", "display", "proxy_url", "filled_fields",
+		"network_errors", "screenshots", "log", "updated_at", "novnc_url", "display", "proxy_url", "browser_kernel", "filled_fields",
 		"captcha_present", "captcha_solved", "result_summary", "error", "has_screenshot"}
 	if len(m) != len(want) {
 		t.Fatalf("keys %v", m)

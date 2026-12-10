@@ -236,8 +236,13 @@ const latestScreenshotUrl = computed(() => {
 
 const displayProxyPill = computed(() => {
   const disp = focusedSession.value?.display || state.browser?.display || ':99'
+  const kernel =
+    focusedSession.value?.browser_kernel ||
+    selectedTask.value?.browser_kernel ||
+    state.features.default_browser_kernel ||
+    ''
   const proxy = proxyDisplayName(focusedSession.value?.proxy_url ?? selectedTask.value?.proxy_url)
-  return `${disp} · ${proxy}`
+  return kernel ? `${kernel} · ${disp} · ${proxy}` : `${disp} · ${proxy}`
 })
 
 const primaryActionMode = computed<'start' | 'pause' | 'resume'>(() => {

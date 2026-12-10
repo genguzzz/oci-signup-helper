@@ -800,8 +800,21 @@ func (s *Session) fillDepartmentName(page dom.Page) {
 		filled = s.typ(page, f.sel, value, f.label, typOpts{}) || filled
 	}
 	if filled {
-		// Blur the last field so the site re-validates and enables Continue.
-		_ = s.human.PressKey(page, "Tab")
+		// Blur the last field via a neutral heading click (like a person checking the form)
+		// instead of synthetic Tab-jumping, so the site re-validates and enables Continue.
+		blurred := false
+		for _, sel := range []string{"h1", "h2", "h3"} {
+			h := page.Locator(sel).First()
+			if dom.Count(h) > 0 && dom.Visible(h) {
+				if s.human.ClickLocator(page, h, clickOpts(3000)) == nil {
+					blurred = true
+					break
+				}
+			}
+		}
+		if !blurred {
+			_ = s.human.PressKey(page, "Tab")
+		}
 	}
 }
 
@@ -1606,6 +1619,8 @@ func (s *Session) stage3Payment(page dom.Page) {
 	s.wait(500)
 	shotOpen := s.captureMilestone("payment_frame_opened", "CyberSource payment iframe loaded", "stage3_payment")
 	s.emitShot("info", "CyberSource payment frame loaded", shotID(shotOpen))
+	// Give ThreatMetrix / CyberSource device profiling time to settle before card keystrokes begin.
+	s.human.Pause(1400, 2400)
 
 	first := strings.TrimSpace(cardStr(card, "cardholder_first"))
 	if first == "" {
@@ -1616,10 +1631,20 @@ func (s *Session) stage3Payment(page dom.Page) {
 		last = strings.TrimSpace(s.prof("last_name"))
 	}
 	if first != "" && countOrPanic(pframe.Locator("#bill_to_forename")) > 0 {
-		s.typ(pframe, "#bill_to_forename", first, "Cardholder First Name", typOpts{redact: true})
+		existing, err := pframe.Locator("#bill_to_forename").First().InputValue(2000)
+		if err == nil && strings.EqualFold(strings.TrimSpace(existing), first) {
+			s.emit("info", "Cardholder First Name already prefilled and matches; leaving untouched")
+		} else {
+			s.typ(pframe, "#bill_to_forename", first, "Cardholder First Name", typOpts{redact: true})
+		}
 	}
 	if last != "" && countOrPanic(pframe.Locator("#bill_to_surname")) > 0 {
-		s.typ(pframe, "#bill_to_surname", last, "Cardholder Last Name", typOpts{redact: true})
+		existing, err := pframe.Locator("#bill_to_surname").First().InputValue(2000)
+		if err == nil && strings.EqualFold(strings.TrimSpace(existing), last) {
+			s.emit("info", "Cardholder Last Name already prefilled and matches; leaving untouched")
+		} else {
+			s.typ(pframe, "#bill_to_surname", last, "Cardholder Last Name", typOpts{redact: true})
+		}
 	}
 	s.selectCardBrand(pframe, brand)
 	s.wait(400)
@@ -1631,15 +1656,17 @@ func (s *Session) stage3Payment(page dom.Page) {
 		for _, sel := range []struct{ id, key string }{{"#card_expiry_month", "exp_month"}, {"#card_expiry_year", "exp_year"}} {
 			loc := pframe.Locator(sel.id).First()
 			s.human.Hover(s.pageOr(pframe), loc)
-			s.human.Pause(180, 420)
+			s.human.Pause(220, 480)
 			must(loc.SelectOption(cardStr(card, sel.key), 8000))
+			s.human.Pause(180, 360)
 		}
 		s.emit("info", "Selected card expiry [redacted]")
 	}); err != nil {
 		s.emit("warn", "Failed to select card expiry: "+jsonval.TruncRunes(err.Error(), 120))
 	}
 	s.typ(pframe, "#card_cvn", cardStr(card, "cvv"), "Security Code (CVV)", typOpts{redact: true, delay: 105, mode: "card"})
-	s.wait(900)
+	// Natural brief review pause before submitting card details.
+	s.human.Pause(1200, 2200)
 
 	// Submit the CyberSource form (commit #1).
 	commit := pframe.Locator("input[type='submit'][name='commit']").First()

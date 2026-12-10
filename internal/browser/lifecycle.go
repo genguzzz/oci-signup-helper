@@ -600,7 +600,15 @@ func environMap() map[string]string {
 }
 
 func (s *Session) driveBrowser() {
-	s.set(func(st *browserState) { st.status = "starting"; st.detail = "Launching Chromium browser" })
+	requestedKernel := strings.ToLower(strings.TrimSpace(s.browserKernel))
+	if requestedKernel == "" {
+		requestedKernel = "cloakbrowser"
+	}
+	s.set(func(st *browserState) {
+		st.status = "starting"
+		st.browserKernel = requestedKernel
+		st.detail = "Launching browser (" + requestedKernel + ")"
+	})
 	proxyShown := s.ProxyURL
 	if proxyShown == "" {
 		proxyShown = "direct"
@@ -609,7 +617,7 @@ func (s *Session) driveBrowser() {
 	if dispShown == "" {
 		dispShown = "headless"
 	}
-	s.emit("info", fmt.Sprintf("Launching Chromium (proxy=%s, display=%s, start_stage=%s)", proxyShown, dispShown, s.StartStage))
+	s.emit("info", fmt.Sprintf("Launching browser (kernel=%s, proxy=%s, display=%s, start_stage=%s)", requestedKernel, proxyShown, dispShown, s.StartStage))
 
 	country := s.prof("country")
 	if country == "" {
@@ -619,7 +627,13 @@ func (s *Session) driveBrowser() {
 	fp := s.buildFingerprint(country, localeDefault, tzDefault)
 	s.warnGeoInconsistency(country)
 
+	env := environMap()
+	if dn := s.displayName(); dn != "" && !s.headless {
+		env["DISPLAY"] = dn
+	}
+
 	opts := LaunchOptions{
+		Engine:   "chromium",
 		Headless: s.headless,
 		Args: []string{
 			"--no-sandbox",
@@ -632,12 +646,43 @@ func (s *Session) driveBrowser() {
 			"--webrtc-ip-handling-policy=disable_non_proxied_udp",
 			"--force-webrtc-ip-handling-policy",
 		},
+		Env: env,
 	}
-	usedCloak := false
-	if s.browserKernel == "cloakbrowser" && s.isRealLauncher() {
+
+	usedStealth := false
+	activeKernel := "chromium"
+
+	if requestedKernel == "camoufox" && s.isRealLauncher() {
+		if bin := EnsureCamoufoxBinary(s.dataDir, CamoufoxOptions{}); bin != "" {
+			extraEnv, prefs, seed, err := CamoufoxLaunchEnv(bin, s.dataDir, s.fingerprintSeed, fp, ScreenWidth, ScreenHeight, s.ProxyURL != "")
+			if err != nil {
+				s.emit("warn", fmt.Sprintf("Failed to prepare Camoufox environment (%v); falling back to CloakBrowser/Chromium", err))
+				requestedKernel = "cloakbrowser"
+			} else {
+				for k, v := range extraEnv {
+					env[k] = v
+				}
+				opts.Engine = "firefox"
+				opts.ExecutablePath = bin
+				opts.Args = []string{"--width", strconv.Itoa(ScreenWidth), "--height", strconv.Itoa(ScreenHeight)}
+				opts.IgnoreDefaultArgs = nil
+				opts.FirefoxUserPrefs = prefs
+				opts.Env = env
+				usedStealth = true
+				activeKernel = "camoufox"
+				s.emit("info", fmt.Sprintf("Using Camoufox stealth Firefox kernel (%s, seed=%d)", baseName(dirName(bin)), seed))
+			}
+		} else {
+			s.emit("warn", "Camoufox kernel unavailable; falling back to CloakBrowser/Chromium")
+			requestedKernel = "cloakbrowser"
+		}
+	}
+
+	if activeKernel != "camoufox" && requestedKernel == "cloakbrowser" && s.isRealLauncher() {
 		if bin := EnsureCloakBrowserBinary(s.dataDir, CloakOptions{}); bin != "" {
 			stealth, ignore, seed := CloakBrowserLaunchOptions(s.fingerprintSeed)
 			stealth = append(stealth, fp.kernelArgs()...)
+			opts.Engine = "chromium"
 			opts.ExecutablePath = bin
 			for _, a := range stealth {
 				if !inList(a, opts.Args) {
@@ -645,13 +690,14 @@ func (s *Session) driveBrowser() {
 				}
 			}
 			opts.IgnoreDefaultArgs = ignore
-			usedCloak = true
+			usedStealth = true
+			activeKernel = "cloakbrowser"
 			s.emit("info", fmt.Sprintf("Using CloakBrowser stealth Chromium kernel (%s, seed=%d)", baseName(dirName(bin)), seed))
 		} else {
 			s.emit("warn", "CloakBrowser kernel unavailable; falling back to default Chromium")
 		}
 	}
-	if !usedCloak {
+	if !usedStealth {
 		if p := strings.TrimSpace(os.Getenv("SELFHOST_CHROMIUM_PATH")); p != "" && fileExists(p) {
 			opts.ExecutablePath = p
 		} else if fileExists("/usr/bin/chromium") {
@@ -661,11 +707,7 @@ func (s *Session) driveBrowser() {
 	if s.ProxyURL != "" {
 		opts.ProxyServer = s.ProxyURL
 	}
-	env := environMap()
-	if dn := s.displayName(); dn != "" && !s.headless {
-		env["DISPLAY"] = dn
-	}
-	opts.Env = env
+	s.set(func(st *browserState) { st.browserKernel = activeKernel })
 
 	browser, err := s.launcher.Launch(opts)
 	must(err)
@@ -680,12 +722,12 @@ func (s *Session) driveBrowser() {
 		s.pageMu.Unlock()
 	}()
 
-	// Never hardcode a user agent: CloakBrowser (or Chromium) sends its own consistent UA and
-	// client hints. With CloakBrowser the timezone/locale go in through kernel flags (above), so
-	// the context sets neither (CDP Emulation would only add an inconsistent second source).
-	// Headed mode uses no viewport, so CDP device-metrics emulation is never used.
+	// Never hardcode a user agent: CloakBrowser / Camoufox (or Chromium) sends its own consistent UA
+	// and platform persona. With stealth kernels, timezone/locale go in natively (flags or CAMOU_CONFIG),
+	// so the context sets neither (CDP/Juggler emulation would add an inconsistent second source).
+	// Headed mode uses no viewport, so device-metrics emulation is never used.
 	co := ContextOptions{}
-	if !usedCloak {
+	if !usedStealth {
 		co.Locale, co.TimezoneID = fp.Locale, fp.Timezone
 	}
 	if s.headless {

@@ -88,6 +88,7 @@ export interface BrowserState {
   novnc_url: string
   display?: string
   proxy_url?: string
+  browser_kernel?: string
   filled_fields: string[]
   captcha_present: boolean
   captcha_solved: boolean
@@ -122,6 +123,13 @@ export interface CatalogItem {
   group?: string
 }
 
+export interface BrowserKernelInfo {
+  id: string
+  label: string
+  engine: string
+  description?: string
+}
+
 export interface CatalogData {
   countries: CountryInfo[]
   locales: CatalogItem[]
@@ -129,6 +137,7 @@ export interface CatalogData {
   home_regions: HomeRegionInfo[]
   us_states: string[]
   card_brands: CardBrandInfo[]
+  browser_kernels?: BrowserKernelInfo[]
 }
 
 export interface FeaturesInfo {
@@ -139,6 +148,8 @@ export interface FeaturesInfo {
   novnc: boolean
   telegram: boolean
   default_proxy: string
+  default_browser_kernel?: string
+  available_kernels?: Record<string, boolean>
   scheduler: boolean
   max_concurrent_sessions?: number
   bark?: boolean
@@ -273,6 +284,7 @@ export interface TaskItem {
   profile: TaskProfile
   card_id: string
   proxy_url: string
+  browser_kernel?: string
   options: TaskOptions
   schedule?: TaskSchedule
   run_count?: number
@@ -293,6 +305,7 @@ export interface PresetItem {
   email_id?: string
   phone_id?: string
   proxy_url: string
+  browser_kernel?: string
   options: TaskOptions
   created_at?: string
   updated_at?: string
@@ -598,6 +611,7 @@ export interface TaskPayload {
   profile: TaskProfile
   card_id: string
   proxy_url: string
+  browser_kernel?: string
   options: TaskOptions
   schedule?: Partial<TaskSchedule>
 }
@@ -611,6 +625,7 @@ export interface PresetPayload {
   email_id?: string
   phone_id?: string
   proxy_url: string
+  browser_kernel?: string
   options: TaskOptions
 }
 

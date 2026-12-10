@@ -27,6 +27,7 @@ const props = defineProps<{
   options: TaskOptions
   cardId: string
   proxyUrl: string
+  browserKernel?: string
   addressId?: string
   emailId?: string
   phoneId?: string
@@ -35,6 +36,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:cardId', value: string): void
   (e: 'update:proxyUrl', value: string): void
+  (e: 'update:browserKernel', value: string): void
   (e: 'update:addressId', value: string): void
   (e: 'update:emailId', value: string): void
   (e: 'update:phoneId', value: string): void
@@ -157,6 +159,26 @@ const proxyOptions = computed<SelectOption[]>(() => {
     out.push({ type: 'group', label: `代理池 · ${name}`, key: `grp-${name}`, children: items.map(toOption) })
   }
   return out
+})
+
+const kernelOptions = computed<SelectOption[]>(() => {
+  const def = state.features.default_browser_kernel || 'cloakbrowser'
+  const avail = state.features.available_kernels || {}
+  const list = state.catalog.browser_kernels?.length
+    ? state.catalog.browser_kernels
+    : [
+        { id: 'cloakbrowser', label: 'CloakBrowser (Stealth Chromium)', engine: 'chromium' },
+        { id: 'camoufox', label: 'Camoufox (Stealth Firefox)', engine: 'firefox' },
+        { id: 'chromium', label: 'Patchright Chromium (Fallback)', engine: 'chromium' },
+      ]
+  return [
+    { label: `跟随服务端默认 (${def})`, value: '' },
+    ...list.map((k) => {
+      const installed = avail[k.id]
+      const suffix = installed === false ? ' · 未预装（运行时自动下载/回退）' : installed === true ? ' · 已就绪' : ''
+      return { label: `${k.label}${suffix}`, value: k.id }
+    }),
+  ]
 })
 
 function onCountryChange(val: string) {
@@ -479,6 +501,15 @@ async function saveQuickCard() {
           tag
           placeholder="选择或输入本地回环代理（留空直连）"
           @update:value="(v) => emit('update:proxyUrl', v || '')"
+        />
+      </NFormItem>
+
+      <NFormItem label="浏览器内核" class="form-span-2">
+        <NSelect
+          :value="browserKernel || ''"
+          :options="kernelOptions"
+          placeholder="跟随服务端默认"
+          @update:value="(v) => emit('update:browserKernel', v || '')"
         />
       </NFormItem>
     </div>

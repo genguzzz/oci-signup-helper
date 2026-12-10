@@ -51,8 +51,10 @@ type StartRequest struct {
 	// the manager's default proxy applies.
 	ProxyURL        string
 	UseDefaultProxy bool
-	// FingerprintSeed is the CloakBrowser --fingerprint seed (the device identity); 0 picks a new one.
+	// FingerprintSeed is the CloakBrowser/Camoufox device identity seed; 0 picks a new one.
 	FingerprintSeed int
+	// BrowserKernel overrides the server default kernel ("cloakbrowser" | "camoufox" | "chromium").
+	BrowserKernel string
 }
 
 // Fingerprint seeds for the CloakBrowser kernel (--fingerprint=<seed>).
@@ -79,6 +81,7 @@ type State struct {
 	NovncURL        string                    `json:"novnc_url"`
 	Display         string                    `json:"display"`
 	ProxyURL        string                    `json:"proxy_url"`
+	BrowserKernel   string                    `json:"browser_kernel,omitempty"`
 	FilledFields    []string                  `json:"filled_fields"`
 	CaptchaPresent  bool                      `json:"captcha_present"`
 	CaptchaSolved   bool                      `json:"captcha_solved"`

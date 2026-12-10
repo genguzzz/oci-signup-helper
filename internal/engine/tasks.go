@@ -28,8 +28,8 @@ func cleanPhoneDigits(raw string) string {
 }
 
 type sanitized struct {
-	name, cardID, proxyURL, presetID string
-	profile, options, schedule       M
+	name, cardID, proxyURL, browserKernel, presetID string
+	profile, options, schedule                      M
 }
 
 func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
@@ -142,6 +142,20 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 		proxyURL = e.Cfg.BrowserProxyURL
 	}
 
+	var browserKernel string
+	switch {
+	case has(raw, "browser_kernel"):
+		k, err := catalog.NormalizeBrowserKernel(jsonval.String(raw["browser_kernel"]), true)
+		if err != nil {
+			return nil, &ValidationError{err.Error()}
+		}
+		browserKernel = k
+	case existing != nil:
+		browserKernel = strings.TrimSpace(jsonval.String(existing["browser_kernel"]))
+	case presetDefaults != nil:
+		browserKernel = strings.TrimSpace(jsonval.String(presetDefaults["browser_kernel"]))
+	}
+
 	var prevOpts M
 	if existing != nil {
 		prevOpts = AsMap(existing["options"])
@@ -197,7 +211,7 @@ func (e *Engine) sanitizeTaskPayload(raw M, existing M) (*sanitized, error) {
 	}
 	return &sanitized{
 		name: jsonval.TruncRunes(name, 100), profile: profile, cardID: cardID, proxyURL: proxyURL,
-		options: options, presetID: presetID, schedule: schedule,
+		browserKernel: browserKernel, options: options, presetID: presetID, schedule: schedule,
 	}, nil
 }
 
@@ -328,7 +342,7 @@ func (e *Engine) CreateTask(payload M) (M, error) {
 		"id": TokenHex(6), "name": s.name, "tags": tagsAny(NormalizeTags(tags)), "preset_id": s.presetID,
 		"status": "draft", "detail": "Ready to start", "current_stage": "", "completed_stages": []any{},
 		"stage_states": M{}, "blocker": nil, "schedule": s.schedule, "runs": []any{}, "last_run_id": "",
-		"profile": s.profile, "card_id": s.cardID, "proxy_url": s.proxyURL, "options": s.options,
+		"profile": s.profile, "card_id": s.cardID, "proxy_url": s.proxyURL, "browser_kernel": s.browserKernel, "options": s.options,
 		"result_summary": "", "last_error": "", "last_email_check": nil,
 		"created_at": now, "updated_at": now, "started_at": nil, "finished_at": nil,
 	}
@@ -372,6 +386,7 @@ func (e *Engine) UpdateTask(taskID string, payload M) (M, error) {
 	existing["profile"] = s.profile
 	existing["card_id"] = s.cardID
 	existing["proxy_url"] = s.proxyURL
+	existing["browser_kernel"] = s.browserKernel
 	existing["options"] = s.options
 	existing["schedule"] = s.schedule
 	existing["updated_at"] = jsonval.NowISO()
@@ -437,9 +452,10 @@ func (e *Engine) CloneTask(taskID string) (M, error) {
 		"tags":      copyList(src["tags"]),
 		"preset_id": getOr(src, "preset_id", ""),
 		"profile":   CopyMap(AsMap(src["profile"])),
-		"card_id":   getOr(src, "card_id", ""),
-		"proxy_url": getOr(src, "proxy_url", ""),
-		"options":   CopyMap(AsMap(src["options"])),
+		"card_id":        getOr(src, "card_id", ""),
+		"proxy_url":      getOr(src, "proxy_url", ""),
+		"browser_kernel": getOr(src, "browser_kernel", ""),
+		"options":        CopyMap(AsMap(src["options"])),
 		"schedule":  scheduler.DefaultSchedule(),
 	}
 	e.mu.Unlock()
@@ -456,6 +472,7 @@ func (e *Engine) TaskToPreset(taskID, name, description string, extractResources
 	profile := CopyMap(AsMap(task["profile"]))
 	cardID := jsonval.String(task["card_id"])
 	proxyURL := jsonval.String(task["proxy_url"])
+	browserKernel := jsonval.String(task["browser_kernel"])
 	options := CopyMap(AsMap(task["options"]))
 	presetName := strings.TrimSpace(name)
 	if presetName == "" {
@@ -471,7 +488,7 @@ func (e *Engine) TaskToPreset(taskID, name, description string, extractResources
 	return e.CreatePreset(M{
 		"name": presetName, "description": presetDesc, "profile": profile, "card_id": cardID,
 		"address_id": addressID, "phone_id": phoneID, "email_id": emailID, "proxy_url": proxyURL,
-		"options": options, "auto_save_resources": extractResources,
+		"browser_kernel": browserKernel, "options": options, "auto_save_resources": extractResources,
 	})
 }
 
@@ -629,6 +646,7 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 		opts[k] = v
 	}
 	proxyURL := jsonval.String(task["proxy_url"])
+	browserKernel := strings.TrimSpace(jsonval.String(task["browser_kernel"]))
 	taskName := jsonval.String(task["name"])
 	e.mu.Unlock()
 
@@ -643,7 +661,7 @@ func (e *Engine) StartTask(taskID, startStage, trigger string) (M, error) {
 	}
 	_, err := e.browser.Start(browserapi.StartRequest{
 		TaskID: taskID, RunID: runID, StartStage: stageClean, Profile: profile, Card: card,
-		Options: opts, ProxyURL: proxyURL, FingerprintSeed: seed,
+		Options: opts, ProxyURL: proxyURL, FingerprintSeed: seed, BrowserKernel: browserKernel,
 	})
 	e.mu.Lock()
 	delete(e.starting, taskID)

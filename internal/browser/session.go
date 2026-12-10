@@ -222,6 +222,7 @@ type browserState struct {
 	screenshots                                 []map[string]any
 	log                                         []map[string]any
 	updatedAt, novncURL, display, proxyURL      string
+	browserKernel                               string
 	filledFields                                []string
 	captchaPresent, captchaSolved               bool
 	resultSummary, err                          string
@@ -296,6 +297,7 @@ func (b *browserState) toState() browserapi.State {
 		NovncURL:        b.novncURL,
 		Display:         b.display,
 		ProxyURL:        b.proxyURL,
+		BrowserKernel:   b.browserKernel,
 		FilledFields:    append([]string{}, b.filledFields...),
 		CaptchaPresent:  b.captchaPresent,
 		CaptchaSolved:   b.captchaSolved,
@@ -524,7 +526,7 @@ func NewSession(c SessionConfig) (*Session, error) {
 		taskID: c.TaskID, runID: s.RunID, status: "idle", currentStage: start, stageStates: stageStates,
 		completedStages: []string{}, networkErrors: []map[string]any{}, screenshots: []map[string]any{},
 		log: []map[string]any{}, updatedAt: jsonval.NowISO(), novncURL: c.NovncURL, display: c.Display,
-		proxyURL: c.ProxyURL, filledFields: []string{},
+		proxyURL: c.ProxyURL, browserKernel: s.browserKernel, filledFields: []string{},
 	}
 	s.human = &human.Input{WaitScale: s.waitScale, Sleep: s.sleepExact, CheckControl: s.checkControl}
 	// Verbose per-action log (every scroll / click / type) to the process log (console), always on;
@@ -1431,16 +1433,38 @@ func (s *Session) typ(target dom.Target, selector, value, label string, o typOpt
 		if terr := try(func() {
 			must(s.human.TypeText(page, loc, value, human.TypeOpts{BaseDelayMs: o.delay, Mode: o.mode}))
 		}); terr != nil {
-			// A floating label or overlay over an empty input fails the click's hit test
-			// (e.g. Department Name in its error state). fill() needs no pointer hit.
-			s.emit("warn", fmt.Sprintf("Could not type into %s (%s); filling it directly", label, jsonval.TruncRunes(firstLine(terr.Error()), 80)))
-			if s.human.Debug != nil {
-				s.human.Debug("fill (click failed): " + label)
+			// For strict card inputs (CyberSource), retry human click+type once before falling back
+			// to fill(), since instant fill() on PAN/CVV is a strong behavioral bot signal.
+			retriedOK := false
+			if o.mode == "card" {
+				s.human.Pause(180, 360)
+				if rerr := try(func() {
+					must(s.human.TypeText(page, loc, value, human.TypeOpts{BaseDelayMs: o.delay + 15, Mode: o.mode}))
+				}); rerr == nil && typedValueMatches(loc, value) {
+					retriedOK = true
+				}
 			}
-			s.noteFillFallback(label)
-			must(loc.Fill(value, 5_000))
+			if !retriedOK {
+				// A floating label or overlay over an empty input fails the click's hit test
+				// (e.g. Department Name in its error state). fill() needs no pointer hit.
+				s.emit("warn", fmt.Sprintf("Could not type into %s (%s); filling it directly", label, jsonval.TruncRunes(firstLine(terr.Error()), 80)))
+				if s.human.Debug != nil {
+					s.human.Debug("fill (click failed): " + label)
+				}
+				s.noteFillFallback(label)
+				must(loc.Fill(value, 5_000))
+			}
 		}
 		s.human.Pause(150, 380)
+		if !typedValueMatches(loc, value) {
+			if o.mode == "card" {
+				s.human.Pause(180, 360)
+				_ = try(func() {
+					must(s.human.TypeText(page, loc, value, human.TypeOpts{BaseDelayMs: o.delay + 15, Mode: o.mode}))
+				})
+				s.human.Pause(150, 320)
+			}
+		}
 		if !typedValueMatches(loc, value) {
 			// Human typing goes to whatever has focus; when the click did not focus this input the
 			// text lands elsewhere or is cut short. Put the value in directly.

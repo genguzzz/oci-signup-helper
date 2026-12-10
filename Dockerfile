@@ -58,13 +58,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 COPY --from=pwdriver /opt/pw-driver /opt/pw-driver
 
-# Runtime tools + virtual display + noVNC stack + fonts, then Chromium system deps and the
-# Chromium build of this driver version, installed by the driver's own CLI (as `patchright
-# install-deps` / `patchright install` did). The driver must report the pinned version.
+# Runtime tools + virtual display + noVNC stack + fonts + Chromium & Firefox/Camoufox system deps,
+# then the Chromium build of this driver version, installed by the driver's own CLI.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
       tar \
+      unzip \
       tini \
       xvfb \
       x11vnc \
@@ -73,9 +73,31 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       websockify \
       fluxbox \
       x11-xserver-utils \
+      libgtk-3-0 \
+      libdbus-glib-1-2 \
+      libxt6 \
+      libasound2 \
+      libx11-xcb1 \
+      libpci3 \
+      libegl1 \
+      libgl1-mesa-dri \
+      libxcomposite1 \
+      libxdamage1 \
+      libxfixes3 \
+      libxrandr2 \
+      libgbm1 \
+      libpango-1.0-0 \
+      libcairo2 \
       fonts-liberation \
+      fonts-liberation2 \
+      fonts-dejavu-core \
+      fonts-dejavu-extra \
+      fonts-freefont-ttf \
+      fonts-noto-core \
       fonts-noto-color-emoji \
       fonts-noto-cjk \
+      fonts-ipafont-gothic \
+      fonts-wqy-zenhei \
     && want="$(cat /opt/pw-driver/.version)" \
     && /opt/pw-driver/node /opt/pw-driver/package/cli.js --version | grep -F "$want" \
     && /opt/pw-driver/node /opt/pw-driver/package/cli.js install-deps chromium \
@@ -86,14 +108,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Windows font set: the browser presents itself as Windows, and font probes (ThreatMetrix on the
-# payment step, hCaptcha) measure which fonts exist. Included here, all redistributable:
+# payment step, hCaptcha) measure which fonts exist. Included here:
 #  - Microsoft's core fonts for the web (Verdana, Georgia, Trebuchet MS, Comic Sans MS, Impact,
 #    Arial Black, Webdings, ...), fetched by ttf-mscorefonts-installer under their EULA;
-#  - Carlito and Caladea, which Chromium treats as the metric-compatible Calibri and Cambria;
-#  - Wine's Tahoma, Marlett, Wingdings and Symbol.
-# Fonts that only ship with Windows (Segoe UI, Consolas, Microsoft YaHei, SimSun, ...) may not be
-# redistributed in a public image: put licensed copies in <SELFHOST_DATA_DIR>/fonts and the
-# entrypoint links them in as the user's fonts at container start.
+#  - Carlito and Caladea (metric-compatible Calibri and Cambria) + Liberation 2 / DejaVu / CJK;
+#  - Wine's Tahoma, Marlett, Wingdings and Symbol;
+#  - Metric-compatible fontconfig aliases (deploy/fonts-local.conf) + optional /data/fonts mount.
+COPY deploy/fonts-local.conf /etc/fonts/local.conf
 RUN sed -i 's/^Components: main$/Components: main contrib/' /etc/apt/sources.list.d/debian.sources \
     && echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" | debconf-set-selections \
     && apt-get update && apt-get install -y --no-install-recommends \
@@ -105,13 +126,44 @@ RUN sed -i 's/^Components: main$/Components: main contrib/' /etc/apt/sources.lis
     && for f in Verdana Georgia Trebuchet_MS Comic_Sans_MS Impact Arial_Black Webdings; do \
          test -s "/usr/share/fonts/truetype/msttcorefonts/$f.ttf" || { echo "missing core font $f" >&2; exit 1; }; \
        done \
-    && mkdir -p /usr/share/fonts/truetype/wine \
+    && mkdir -p /usr/share/fonts/truetype/wine /usr/local/share/fonts/windows \
     && for f in tahoma tahomabd marlett wingding symbol; do \
          ln -sf "/usr/share/wine/fonts/$f.ttf" /usr/share/fonts/truetype/wine/; \
        done \
     && fc-cache -f \
     && fc-list : family | grep -qx Tahoma \
     && rm -rf /var/lib/apt/lists/*
+
+# Optional local self-build prefetch of Camoufox (stealth Firefox kernel) + its bundled Windows
+# font groups (LMW/LW/MW/W), shared into /usr/local/share/fonts/windows so BOTH CloakBrowser and
+# Camoufox expose rich Windows font metrics without pushing any public container image.
+ARG TARGETARCH
+ARG PREFETCH_CAMOUFOX=false
+ARG CAMOUFOX_TAG=v159.0-beta.43
+RUN if [ "$PREFETCH_CAMOUFOX" = "true" ]; then \
+      set -eux; \
+      ver="${CAMOUFOX_TAG#v}"; \
+      case "${TARGETARCH}" in \
+        amd64) asset="camoufox-${ver}-lin.x86_64.zip"; sha="591952946d0e3c721254848e01f536e43263d86b6811d3ad8d903e2f5b4a79fb" ;; \
+        arm64) asset="camoufox-${ver}-lin.arm64.zip";  sha="82a797e71216c51c53944140e001f4d97b96be24c89069103f179c24f881644b" ;; \
+        *) echo "unsupported arch for camoufox: ${TARGETARCH}" >&2; exit 1 ;; \
+      esac; \
+      url="https://github.com/daijro/camoufox/releases/download/${CAMOUFOX_TAG}/${asset}"; \
+      curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 600 -o /tmp/camoufox.zip "$url"; \
+      echo "${sha}  /tmp/camoufox.zip" | sha256sum -c -; \
+      mkdir -p /opt/camoufox; \
+      unzip -q /tmp/camoufox.zip -d /opt/camoufox; \
+      rm -f /tmp/camoufox.zip; \
+      chmod -R a+rX /opt/camoufox; \
+      chmod 0755 /opt/camoufox/camoufox-bin; \
+      mkdir -p /usr/local/share/fonts/windows; \
+      for grp in LMW LW MW W; do \
+        if [ -d "/opt/camoufox/fonts/${grp}" ]; then \
+          ln -sfn "/opt/camoufox/fonts/${grp}" "/usr/local/share/fonts/windows/${grp}"; \
+        fi; \
+      done; \
+      fc-cache -f; \
+    fi
 
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN groupadd -g 1000 appuser \

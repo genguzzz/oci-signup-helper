@@ -42,6 +42,7 @@ const form = reactive<{
   preset_id: string
   card_id: string
   proxy_url: string
+  browser_kernel: string
   address_id: string
   email_id: string
   phone_id: string
@@ -54,6 +55,7 @@ const form = reactive<{
   preset_id: '',
   card_id: '',
   proxy_url: '',
+  browser_kernel: '',
   address_id: '',
   email_id: '',
   phone_id: '',
@@ -86,6 +88,7 @@ watch(
       form.preset_id = task.preset_id || ''
       form.card_id = task.card_id || ''
       form.proxy_url = task.proxy_url ?? ''
+      form.browser_kernel = task.browser_kernel || ''
       form.address_id = ''
       form.email_id = ''
       form.phone_id = ''
@@ -98,6 +101,7 @@ watch(
       form.preset_id = ''
       form.card_id = state.cards[0]?.id || ''
       form.proxy_url = state.features.default_proxy || ''
+      form.browser_kernel = ''
       form.address_id = ''
       form.email_id = ''
       form.phone_id = ''
@@ -118,6 +122,7 @@ function applyPreset(presetId: string | null) {
   form.preset_id = preset.id
   form.card_id = preset.card_id || ''
   form.proxy_url = preset.proxy_url ?? ''
+  form.browser_kernel = preset.browser_kernel || ''
   form.address_id = preset.address_id || ''
   form.email_id = preset.email_id || ''
   form.phone_id = preset.phone_id || ''
@@ -136,6 +141,7 @@ async function handleSave() {
       profile: { ...form.profile },
       card_id: form.card_id,
       proxy_url: form.proxy_url,
+      browser_kernel: form.browser_kernel,
       options: { ...form.options },
       schedule: { ...form.schedule },
     }
@@ -199,11 +205,13 @@ async function handleSave() {
           :options="form.options"
           :card-id="form.card_id"
           :proxy-url="form.proxy_url"
+          :browser-kernel="form.browser_kernel"
           :address-id="form.address_id"
           :email-id="form.email_id"
           :phone-id="form.phone_id"
           @update:card-id="(v) => (form.card_id = v)"
           @update:proxy-url="(v) => (form.proxy_url = v)"
+          @update:browser-kernel="(v) => (form.browser_kernel = v)"
           @update:address-id="(v) => (form.address_id = v)"
           @update:email-id="(v) => (form.email_id = v)"
           @update:phone-id="(v) => (form.phone_id = v)"

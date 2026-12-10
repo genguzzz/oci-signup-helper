@@ -34,14 +34,16 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/browser/dom"
 )
 
-// LaunchOptions mirror the chromium.launch() keyword arguments the driver uses.
+// LaunchOptions mirror the browser.launch() keyword arguments the driver uses.
 type LaunchOptions struct {
+	Engine            string // "" | "chromium" | "firefox"
 	Headless          bool
 	Args              []string
 	ExecutablePath    string
 	IgnoreDefaultArgs []string
 	ProxyServer       string
 	Env               map[string]string
+	FirefoxUserPrefs  map[string]any
 }
 
 // ContextOptions mirror browser.new_context() keyword arguments.
@@ -230,7 +232,7 @@ func (l *PlaywrightLauncher) runOptions() (*playwright.RunOptions, error) {
 	return prep.opts, prep.err
 }
 
-// Launch starts a driver and launches Chromium.
+// Launch starts a driver and launches Chromium or Firefox (Camoufox).
 func (l *PlaywrightLauncher) Launch(o LaunchOptions) (BrowserHandle, error) {
 	opts, err := l.runOptions()
 	if err != nil {
@@ -252,7 +254,15 @@ func (l *PlaywrightLauncher) Launch(o LaunchOptions) (BrowserHandle, error) {
 	if o.ProxyServer != "" {
 		lo.Proxy = &playwright.Proxy{Server: o.ProxyServer}
 	}
-	b, err := pw.Chromium.Launch(lo)
+	if len(o.FirefoxUserPrefs) > 0 {
+		lo.FirefoxUserPrefs = o.FirefoxUserPrefs
+	}
+	var b playwright.Browser
+	if strings.EqualFold(o.Engine, "firefox") {
+		b, err = pw.Firefox.Launch(lo)
+	} else {
+		b, err = pw.Chromium.Launch(lo)
+	}
 	if err != nil {
 		_ = pw.Stop()
 		return nil, err
