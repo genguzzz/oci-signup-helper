@@ -22,7 +22,7 @@ jobs:
       - name: Validate entrypoint script syntax
         run: bash -n deploy/docker-entrypoint.sh
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Build local runtime image (no push)
         uses: docker/build-push-action@v6
