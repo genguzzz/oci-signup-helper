@@ -11,7 +11,7 @@
 # pw-driver-version.txt, as scripts/deploy_go.sh prepares it. Python is used only here, to fetch
 # the wheel and unzip it; nothing from the wheel runs in this stage. It runs on the build platform
 # and picks the wheel of the target architecture.
-FROM --platform=$BUILDPLATFORM python:3.12-slim-bookworm AS pwdriver
+FROM --platform=$BUILDPLATFORM python:3.13-slim-bookworm AS pwdriver
 ARG TARGETARCH
 COPY pw-driver-version.txt /tmp/pw-driver-version.txt
 RUN set -eux; \
@@ -32,7 +32,7 @@ RUN set -eux; \
 
 # Unmodified Playwright driver of the same protocol version for Camoufox (stealth Firefox):
 # Patchright patches Chromium CDP internals (_sessionForFrame) that do not exist on Firefox/Juggler.
-FROM --platform=$BUILDPLATFORM python:3.12-slim-bookworm AS pwfirefox
+FROM --platform=$BUILDPLATFORM python:3.13-slim-bookworm AS pwfirefox
 ARG TARGETARCH
 COPY pw-driver-version.txt /tmp/pw-driver-version.txt
 RUN set -eux; \
