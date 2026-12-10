@@ -144,8 +144,8 @@ RUN if [ "$PREFETCH_CAMOUFOX" = "true" ]; then \
       set -eux; \
       ver="${CAMOUFOX_TAG#v}"; \
       case "${TARGETARCH}" in \
-        amd64) asset="camoufox-${ver}-lin.x86_64.zip"; sha="591952946d0e3c721254848e01f536e43263d86b6811d3ad8d903e2f5b4a79fb" ;; \
-        arm64) asset="camoufox-${ver}-lin.arm64.zip";  sha="82a797e71216c51c53944140e001f4d97b96be24c89069103f179c24f881644b" ;; \
+        amd64) asset="camoufox-${ver}-lin.x86_64.zip"; sha="9315ff337b730b697a17298b37575945036a2607b888759e900bc31f7f910cb2" ;; \
+        arm64) asset="camoufox-${ver}-lin.arm64.zip";  sha="4b57cba5ae88388c2440200daf2257be240cf1eac2c2b3adff1e2ecda1900c16" ;; \
         *) echo "unsupported arch for camoufox: ${TARGETARCH}" >&2; exit 1 ;; \
       esac; \
       url="https://github.com/daijro/camoufox/releases/download/${CAMOUFOX_TAG}/${asset}"; \
