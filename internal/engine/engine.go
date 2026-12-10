@@ -157,6 +157,8 @@ type Engine struct {
 	runArchive    []M
 	queue         []string
 	starting      map[string]bool
+	// schedulerPaused is the panel's global switch: while set, no schedule fires.
+	schedulerPaused bool
 
 	schedStop chan struct{}
 	schedDone chan struct{}
@@ -199,6 +201,7 @@ func (e *Engine) loadState() error {
 	if raw == nil {
 		return nil
 	}
+	e.schedulerPaused = jsonval.Bool(raw["scheduler_paused"])
 	dirty := false
 	for _, it := range AsList(raw["tasks"]) {
 		item := AsMap(it)
@@ -342,7 +345,10 @@ func (e *Engine) saveState() error {
 	if ra == nil {
 		ra = []M{}
 	}
-	return e.Store.SaveNamed("tasks", M{"tasks": ordered, "custom_proxies": cp, "run_archive": ra})
+	return e.Store.SaveNamed("tasks", M{
+		"tasks": ordered, "custom_proxies": cp, "run_archive": ra,
+		"scheduler_paused": e.schedulerPaused,
+	})
 }
 
 // save logs instead of propagating, for paths where Python would raise from inside the lock
@@ -592,6 +598,9 @@ func (e *Engine) RunSchedulerTick(now time.Time) []string {
 	active := e.busyUnlocked()
 	maxConc := e.browserMaxConcurrent()
 	changed := false
+	if e.schedulerPaused {
+		cands = nil // global switch off: queued tasks still dispatch, no schedule fires
+	}
 	for _, task := range cands {
 		tid := jsonval.String(task["id"])
 		if tid == "" || active[tid] || containsStr(e.queue, tid) {
@@ -656,6 +665,54 @@ func (e *Engine) RunSchedulerTick(now time.Time) []string {
 		}
 	}
 	return acted
+}
+
+// SchedulerEnabled reports the global schedule switch.
+func (e *Engine) SchedulerEnabled() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.schedulerPaused
+}
+
+// SetSchedulerEnabled flips the global schedule switch. Turning it back on re-plans every
+// enabled recurring schedule from now, so runs missed while it was off do not all fire at once.
+// One-time schedules keep their run_at.
+func (e *Engine) SetSchedulerEnabled(enabled bool) (M, error) {
+	e.mu.Lock()
+	if e.schedulerPaused == !enabled {
+		e.mu.Unlock()
+		return M{"enabled": enabled}, nil
+	}
+	e.schedulerPaused = !enabled
+	if enabled {
+		now := time.Now().UTC()
+		for tid, task := range e.tasks {
+			sched := AsMap(task["schedule"])
+			if sched == nil || !jsonval.Bool(sched["enabled"]) || jsonval.String(sched["mode"]) == "once" {
+				continue
+			}
+			next, err := scheduler.ComputeNextRun(sched, now)
+			if err != nil {
+				log.Error(fmt.Sprintf("re-planning schedule of task %s failed: %s", tid, err))
+				continue
+			}
+			upd := CopyMap(sched)
+			upd["next_run_at"] = next
+			task["schedule"] = upd
+		}
+	}
+	err := e.saveState()
+	e.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		e.recordEvent("scheduler_enabled", "Scheduled tasks enabled globally", "", "info")
+	} else {
+		e.recordEvent("scheduler_paused", "All scheduled tasks paused globally", "", "warn")
+	}
+	e.publishState()
+	return M{"enabled": enabled}, nil
 }
 
 func (e *Engine) dispatchAvailableQueued() []string {

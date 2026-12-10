@@ -504,6 +504,10 @@ function handleRowMenu(key: string, task: TaskItem) {
 
 <template>
   <div class="page-container">
+    <div v-if="!state.features.scheduler" class="sched-paused-banner">
+      定时任务已全局暂停，所有定时都不会触发。
+      <RouterLink to="/settings">去设置开启</RouterLink>
+    </div>
     <!-- Compact Status Pills + Actions -->
     <div class="tasks-toolbar">
       <div class="pill-group">
@@ -812,6 +816,21 @@ function handleRowMenu(key: string, task: TaskItem) {
 </template>
 
 <style scoped>
+.sched-paused-banner {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--sh-warn-soft);
+  color: var(--sh-warn);
+}
+
+.sched-paused-banner a {
+  color: inherit;
+  font-weight: 600;
+  margin-left: 6px;
+}
+
 .tasks-toolbar {
   display: flex;
   align-items: center;

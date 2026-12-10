@@ -75,6 +75,12 @@ func (f *fakeEngine) TrimCache() (map[string]any, error) {
 	}
 	return M{"files": 0, "bytes": 0, "seconds": 0.0, "freed": 0}, nil
 }
+func (f *fakeEngine) SetSchedulerEnabled(enabled bool) (map[string]any, error) {
+	if err := f.rec("SetSchedulerEnabled", enabled); err != nil {
+		return nil, err
+	}
+	return M{"enabled": enabled}, nil
+}
 func (f *fakeEngine) ListTasks() ([]map[string]any, error) { return f.l("ListTasks") }
 func (f *fakeEngine) GetTask(id string) (map[string]any, error) {
 	return f.m("GetTask", id)

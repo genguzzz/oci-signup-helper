@@ -18,6 +18,8 @@ type Engine interface {
 	Events() ([]map[string]any, error)
 	SystemStatus() (map[string]any, error)
 	TrimCache() (map[string]any, error)
+	// SetSchedulerEnabled is the global switch for all task schedules.
+	SetSchedulerEnabled(enabled bool) (map[string]any, error)
 
 	// Tasks
 	ListTasks() ([]map[string]any, error)

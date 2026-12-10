@@ -379,7 +379,7 @@ func (e *Engine) BootstrapSnapshot() (M, error) {
 			"bark":                    e.NotifyHub != nil && e.NotifyHub.ChannelState("bark") == "ok",
 			"singbox":                 singbox,
 			"default_proxy":           e.Cfg.BrowserProxyURL,
-			"scheduler":               true,
+			"scheduler":               e.SchedulerEnabled(),
 			"max_concurrent_sessions": e.browserMaxConcurrent(),
 		},
 	}, nil

@@ -950,6 +950,22 @@ func (q *request) apiPUT() error {
 		q.sendJSON(200, map[string]any{"solver": solver})
 		return nil
 	}
+	if path == "/api/settings/scheduler" {
+		body, err := q.readJSON()
+		if err != nil {
+			return err
+		}
+		v, ok := body["enabled"].(bool)
+		if !ok {
+			return &engine.ValidationError{Msg: "enabled must be a boolean"}
+		}
+		sched, err := eng.SetSchedulerEnabled(v)
+		if err != nil {
+			return err
+		}
+		q.sendJSON(200, map[string]any{"scheduler": sched})
+		return nil
+	}
 	if path == "/api/settings/notify" {
 		if err := q.hub(); err != nil {
 			return err

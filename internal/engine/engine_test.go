@@ -444,3 +444,37 @@ func TestProxiesAndBootstrap(t *testing.T) {
 	}
 	_ = browserapi.Stages
 }
+
+func TestSchedulerGlobalSwitch(t *testing.T) {
+	eng, _ := newTestEngine(t)
+	p := samplePayload("G1", "g@example.com", "14085550201", "1 Oak St", "")
+	p["schedule"] = M{"mode": "interval", "enabled": true, "interval_minutes": 5}
+	task, err := eng.CreateTask(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SetSchedulerEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if acted := eng.RunSchedulerTick(time.Now().UTC().Add(time.Hour)); len(acted) != 0 {
+		t.Fatal("paused scheduler fired", acted)
+	}
+	// The switch is persisted.
+	eng2, err := New(eng.Cfg, eng.Store, eng.Cards, eng.Resources, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eng2.SchedulerEnabled() {
+		t.Fatal("paused state not persisted")
+	}
+	// Re-enabling re-plans from now instead of firing the missed run.
+	if _, err := eng.SetSchedulerEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if acted := eng.RunSchedulerTick(time.Now().UTC()); len(acted) != 0 {
+		t.Fatal("missed run fired right after resume", acted)
+	}
+	if acted := eng.RunSchedulerTick(time.Now().UTC().Add(10 * time.Minute)); len(acted) != 1 || acted[0] != task["id"] {
+		t.Fatal(acted)
+	}
+}

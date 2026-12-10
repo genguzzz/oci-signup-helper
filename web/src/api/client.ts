@@ -486,6 +486,16 @@ export const solverApi = {
   },
 }
 
+export const schedulerApi = {
+  /** 全局定时开关：关闭后所有任务的定时都不触发（已排队/手动启动不受影响） */
+  setEnabled(enabled: boolean) {
+    return apiFetch<{ scheduler: { enabled: boolean } }>('/api/settings/scheduler', {
+      method: 'PUT',
+      body: { enabled },
+    })
+  },
+}
+
 export const browserApi = {
   focus(taskId: string) {
     return apiFetch<{
