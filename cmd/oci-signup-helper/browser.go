@@ -114,7 +114,10 @@ func newBrowserManager(cfg *config.Config, st *store.Store, eng *engine.Engine) 
 	if sessionMode {
 		o.DisplayPool = browser.NewXDisplayPool(cfg.RuntimeDir, "", "")
 	}
-	o.Launcher = &browser.PlaywrightLauncher{DriverDir: browser.ResolveDriverDir(cfg.DataDir)}
+	o.Launcher = &browser.PlaywrightLauncher{
+		DriverDir:        browser.ResolveDriverDir(cfg.DataDir),
+		FirefoxDriverDir: browser.ResolveFirefoxDriverDir(cfg.DataDir),
+	}
 	o.ProbeExitIP = proxypool.ProbeProxy
 	eng.SetKernelProbe(func() map[string]bool {
 		return map[string]bool{

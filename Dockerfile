@@ -30,6 +30,27 @@ RUN set -eux; \
     chmod 0755 /opt/pw-driver/node; \
     echo "$ver" > /opt/pw-driver/.version
 
+# Unmodified Playwright driver of the same protocol version for Camoufox (stealth Firefox):
+# Patchright patches Chromium CDP internals (_sessionForFrame) that do not exist on Firefox/Juggler.
+FROM --platform=$BUILDPLATFORM python:3.12-slim-bookworm AS pwfirefox
+ARG TARGETARCH
+COPY pw-driver-version.txt /tmp/pw-driver-version.txt
+RUN set -eux; \
+    ver="$(tr -d '[:space:]' < /tmp/pw-driver-version.txt)"; \
+    case "${TARGETARCH}" in \
+      amd64) plat="--platform manylinux1_x86_64 --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64" ;; \
+      arm64) plat="--platform manylinux2014_aarch64 --platform manylinux_2_17_aarch64" ;; \
+      *) echo "unsupported arch: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /tmp/pw-wheel /tmp/pw-x; \
+    pip download --quiet --no-cache-dir --no-deps --only-binary=:all: $plat \
+      --python-version 3.12 -d /tmp/pw-wheel "playwright==${ver}"; \
+    cd /tmp/pw-x; \
+    python3 -I -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); z.extractall(".", [n for n in z.namelist() if n.startswith("playwright/driver/")])' /tmp/pw-wheel/*.whl; \
+    mv /tmp/pw-x/playwright/driver /opt/pw-firefox-driver; \
+    rm -f /opt/pw-firefox-driver/node && ln -s /opt/pw-driver/node /opt/pw-firefox-driver/node; \
+    echo "$ver" > /opt/pw-firefox-driver/.version
+
 # --- Runtime
 FROM debian:bookworm-slim AS runtime
 
@@ -165,13 +186,15 @@ RUN if [ "$PREFETCH_CAMOUFOX" = "true" ]; then \
       fc-cache -f; \
     fi
 
+ENV SELFHOST_PW_FIREFOX_DRIVER_DIR=/opt/pw-firefox-driver
+COPY --from=pwfirefox /opt/pw-firefox-driver /opt/pw-firefox-driver
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN groupadd -g 1000 appuser \
     && useradd -m -u 1000 -g 1000 -s /bin/bash appuser \
     && chmod +x /usr/local/bin/docker-entrypoint.sh \
     && mkdir -p /data /data/bin /tmp/.X11-unix \
     && chmod 1777 /tmp/.X11-unix \
-    && chmod -R a+rX /ms-playwright /opt/pw-driver \
+    && chmod -R a+rX /ms-playwright /opt/pw-driver /opt/pw-firefox-driver \
     && chown -R appuser:appuser /data
 
 USER appuser

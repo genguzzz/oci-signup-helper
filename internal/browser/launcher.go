@@ -72,15 +72,21 @@ type ContextHandle interface {
 	NewPage() (dom.Page, error)
 }
 
-// PlaywrightLauncher launches Chromium through playwright-go. It is the "real" launcher: the
-// session only downloads CloakBrowser and probes the exit IP's timezone with it.
+// PlaywrightLauncher launches Chromium (via Patchright) or Firefox/Camoufox (via stock Playwright)
+// through playwright-go. It is the "real" launcher: the session only downloads stealth kernels and
+// probes the exit IP's timezone with it.
 type PlaywrightLauncher struct {
-	// DriverDir overrides ResolveDriverDir.
+	// DriverDir overrides ResolveDriverDir (Patchright driver for Chromium/CloakBrowser).
 	DriverDir string
+	// FirefoxDriverDir overrides ResolveFirefoxDriverDir (stock Playwright driver for Camoufox/Firefox).
+	FirefoxDriverDir string
 }
 
 // DriverDirName is the driver directory under the data dir.
-const DriverDirName = "pw-driver"
+const (
+	DriverDirName        = "pw-driver"
+	FirefoxDriverDirName = "pw-firefox-driver"
+)
 
 // ResolveDriverDir is SELFHOST_PW_DRIVER_DIR, else <dataDir>/pw-driver when it holds a driver,
 // else "" (stock driver). dataDir "" means SELFHOST_DATA_DIR (default /data).
@@ -97,6 +103,26 @@ func ResolveDriverDir(dataDir string) string {
 	dir := filepath.Join(dataDir, DriverDirName)
 	if fi, err := os.Stat(filepath.Join(dir, "package", "cli.js")); err == nil && !fi.IsDir() {
 		return dir
+	}
+	return ""
+}
+
+// ResolveFirefoxDriverDir resolves the unmodified Playwright driver used for Firefox/Camoufox
+// (Patchright patches Chromium CDP internals that do not exist on Firefox/Juggler).
+func ResolveFirefoxDriverDir(dataDir string) string {
+	if d := strings.TrimSpace(os.Getenv("SELFHOST_PW_FIREFOX_DRIVER_DIR")); d != "" {
+		return d
+	}
+	if dataDir == "" {
+		dataDir = strings.TrimSpace(os.Getenv("SELFHOST_DATA_DIR"))
+		if dataDir == "" {
+			dataDir = "/data"
+		}
+	}
+	for _, dir := range []string{filepath.Join(dataDir, FirefoxDriverDirName), "/opt/pw-firefox-driver"} {
+		if fi, err := os.Stat(filepath.Join(dir, "package", "cli.js")); err == nil && !fi.IsDir() {
+			return dir
+		}
 	}
 	return ""
 }
@@ -191,10 +217,18 @@ func jsString(s string) string {
 }
 
 // runOptions resolves the driver directory once per directory.
-func (l *PlaywrightLauncher) runOptions() (*playwright.RunOptions, error) {
-	dir := l.DriverDir
-	if dir == "" {
-		dir = ResolveDriverDir("")
+func (l *PlaywrightLauncher) runOptions(engine string) (*playwright.RunOptions, error) {
+	var dir string
+	if strings.EqualFold(engine, "firefox") {
+		dir = l.FirefoxDriverDir
+		if dir == "" {
+			dir = ResolveFirefoxDriverDir("")
+		}
+	} else {
+		dir = l.DriverDir
+		if dir == "" {
+			dir = ResolveDriverDir("")
+		}
 	}
 	v, _ := driverOnce.LoadOrStore(dir, &driverPrep{})
 	prep := v.(*driverPrep)
@@ -234,7 +268,7 @@ func (l *PlaywrightLauncher) runOptions() (*playwright.RunOptions, error) {
 
 // Launch starts a driver and launches Chromium or Firefox (Camoufox).
 func (l *PlaywrightLauncher) Launch(o LaunchOptions) (BrowserHandle, error) {
-	opts, err := l.runOptions()
+	opts, err := l.runOptions(o.Engine)
 	if err != nil {
 		return nil, err
 	}
