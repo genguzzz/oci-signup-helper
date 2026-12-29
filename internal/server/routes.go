@@ -10,6 +10,7 @@ import (
 	"github.com/genguzzz/oci-signup-helper/internal/catalog"
 	"github.com/genguzzz/oci-signup-helper/internal/engine"
 	"github.com/genguzzz/oci-signup-helper/internal/jsonval"
+	"github.com/genguzzz/oci-signup-helper/internal/sso"
 	"github.com/genguzzz/oci-signup-helper/internal/version"
 )
 
@@ -125,6 +126,10 @@ func (q *request) doGET() {
 			return
 		}
 		q.proxyNovnc(path, q.query)
+		return
+	}
+	if path == sso.Path || strings.HasPrefix(path, sso.Path+"/") {
+		q.s.sso.ServeHTTP(q.w, q.r)
 		return
 	}
 	if strings.HasPrefix(path, "/api/") {

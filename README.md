@@ -76,6 +76,7 @@ In `network_mode: host`, `selfhost-helper` directly reaches `127.0.0.1:8096` (`m
 | `SELFHOST_ALLOW_NON_LOCAL` | `false` | Set `true` in bridge Docker to allow `0.0.0.0` bind and container service hostnames |
 | `SELFHOST_PASSWORD` | *(required)* | Vault master encryption passphrase (>= 8 chars) |
 | `SELFHOST_ADMIN_PASSWORD` | `SELFHOST_PASSWORD` | Separate panel login password |
+| `SELFHOST_SSO_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_OWNER` | - | Optional sign-in through an OpenID Connect provider (e.g. Pocket ID) next to the password; `OWNER` is the `sub` of the only identity let in. Callback: `<public URL>/api/auth/sso/callback` |
 | `SELFHOST_DATA_DIR` | `/var/lib/selfhost` | Persistent encrypted vault & screenshots directory (`/data` in Docker) |
 | `MAILHUB_URL` | *(empty)* | Mailhub endpoint (e.g. `http://mailhub:8096` or `http://127.0.0.1:8096`) |
 | `MAILHUB_TOKEN` | *(empty)* | Mailhub bearer token |

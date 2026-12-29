@@ -24,6 +24,7 @@ import (
 
 	"github.com/genguzzz/oci-signup-helper/internal/browserapi"
 	"github.com/genguzzz/oci-signup-helper/internal/config"
+	"github.com/genguzzz/oci-signup-helper/internal/sso"
 )
 
 const (
@@ -196,6 +197,7 @@ type Server struct {
 	sseMu     sync.Mutex
 	sseActive int
 
+	sso        *sso.Handler // optional second way to sign in
 	sessionKey []byte
 	revokedMu  sync.Mutex
 	revoked    map[string]int64
@@ -225,6 +227,15 @@ func NewServer(cfg *config.Config, eng Engine, sessionSecret []byte, browser bro
 		revoked:    map[string]int64{},
 		webDist:    WebDistDir(),
 		now:        time.Now,
+	}
+	var err error
+	s.sso, err = sso.New(cfg.SSO, sso.Options{SignIn: func(w http.ResponseWriter, r *http.Request) error {
+		q := &request{s: s, w: w, r: r}
+		w.Header().Add("Set-Cookie", q.newSessionCookie())
+		return nil
+	}})
+	if err != nil {
+		Logger.Printf("%v; single sign-on stays off", err)
 	}
 	s.httpSrv = &http.Server{
 		Handler:           s,

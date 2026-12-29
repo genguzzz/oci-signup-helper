@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/genguzzz/oci-signup-helper/internal/pyurl"
+	"github.com/genguzzz/oci-signup-helper/internal/sso"
 )
 
 var (
@@ -62,6 +63,7 @@ type Config struct {
 	ListenPort            int
 	VaultPassword         string
 	AdminPassword         string
+	SSO                   sso.Config // SELFHOST_SSO_*: optional sign-in through an OpenID Connect provider
 	DataDir               string
 	DataTTLMinutes        int
 	PublicURL             string
@@ -546,6 +548,7 @@ func Load(env Env) (*Config, error) {
 	}
 	return &Config{
 		ListenHost: host, ListenPort: port, VaultPassword: vaultPassword, AdminPassword: adminPassword,
+		SSO:     sso.FromEnv(env.get, "SELFHOST_"),
 		DataDir: dataDir, DataTTLMinutes: ttl,
 		PublicURL:        strings.TrimRight(strings.TrimSpace(env.get("SELFHOST_PUBLIC_URL")), "/"),
 		DraftProfileFile: draft, PurgeDraftFile: ParseBool(env.get("SELFHOST_PURGE_DRAFT_FILE"), false),

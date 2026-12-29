@@ -21,6 +21,9 @@ const { isDark, toggleTheme } = useTheme()
 const password = ref('')
 const loading = ref(false)
 const errorText = ref('')
+const sso = ref('') // what its button says, when one is set up
+fetch('/api/auth/sso').then((r) => (r.ok ? r.json() : null)).then((v) => v?.enabled && (sso.value = v.name ? `使用 ${v.name} 登录` : '统一登录')).catch(() => {})
+const withSSO = () => location.assign('/api/auth/sso/start')
 
 async function handleSubmit() {
   if (!password.value.trim()) {
@@ -92,6 +95,7 @@ async function handleSubmit() {
           >
             登录
           </NButton>
+          <NButton v-if="sso" block size="large" style="margin-top: 12px" @click="withSSO">{{ sso }}</NButton>
         </NForm>
       </NSpace>
     </NCard>

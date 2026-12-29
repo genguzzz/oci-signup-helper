@@ -106,7 +106,7 @@ func panelMain(argv []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	secrets := &dynamicSecrets{static: []string{cfg.AdminPassword, cfg.VaultPassword, cfg.MailhubToken, cfg.TelegramBotToken, cfg.CaptchaAPIKey}}
+	secrets := &dynamicSecrets{static: []string{cfg.AdminPassword, cfg.VaultPassword, cfg.MailhubToken, cfg.TelegramBotToken, cfg.CaptchaAPIKey, cfg.SSO.ClientSecret}}
 	slog.SetDefault(slog.New(newPyLogHandler(os.Stdout, secrets.all)))
 	logRoot := slog.Default().With("logger", "root")
 

@@ -31,6 +31,12 @@ func (q *request) handleLogin() error {
 		return nil
 	}
 	q.s.Limiter.Reset(ip)
+	q.sendJSON(200, map[string]any{"ok": true}, [2]string{"Set-Cookie", q.newSessionCookie()})
+	return nil
+}
+
+// newSessionCookie signs a session and returns its Set-Cookie value.
+func (q *request) newSessionCookie() string {
 	expires := q.s.now().Unix() + SessionTTLSeconds
 	token := q.s.SignSession(expires, "")
 	cookieParts := []string{
@@ -43,8 +49,7 @@ func (q *request) handleLogin() error {
 	if q.isHTTPS() {
 		cookieParts = append(cookieParts, "Secure")
 	}
-	q.sendJSON(200, map[string]any{"ok": true}, [2]string{"Set-Cookie", strings.Join(cookieParts, "; ")})
-	return nil
+	return strings.Join(cookieParts, "; ")
 }
 
 // handleLogout is _handle_logout.
